@@ -14,6 +14,19 @@ POSE_MODEL_PATH = "models/pose_landmarker_heavy.task"
 # this process, as before. --jobs overrides it per run.
 DETECT_JOBS = 0
 DETECT_MAX_AUTO_JOBS = 4
+# (ours) A video counts as read to the end when stage 1 got all but at most
+# max(DETECT_SHORT_READ_FRAMES, DETECT_SHORT_READ_FRACTION * frame count) of
+# the frames its container reports. Complete videos fall a little short: an
+# iPhone .MOV counts the frames stamped before the start of its trimmed
+# recording, which OpenCV skips (3 iPhone takes of 2026-11-02, 120 fps, ~27 s:
+# 0, 5 and 12 frames short of 3242, 3226 and 3061). That gap does not grow with
+# the length, so the floor is 30 frames (0.25 s at 120 fps) rather than a few.
+# A read that fails partway (a network share dropping, a computer waking from
+# sleep; 906 of 3242 frames on 2026-11-08) falls far shorter. Detection then
+# fails rather than save joints for part of a video, and --resume detects
+# again a saved keypoints file that is that short.
+DETECT_SHORT_READ_FRAMES = 30
+DETECT_SHORT_READ_FRACTION = 0.01
 
 # ---- Cameras (ours) ----------------------------------------------------------
 # At least two cameras in a front arc, iPhones and webcams mixed; no upper

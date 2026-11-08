@@ -524,10 +524,19 @@ def _run_stages(
                     f"({fingerprint.get('detector_settings') or 'defaults'}), detecting again"
                 )
             else:
-                print(f"Using saved joints for {video} ({kp_path.name})")
-                saved.camera_id = cid
-                keypoints[i] = saved
-                continue
+                # a file saved before detection checked for a read that stopped
+                # partway can hold only part of the video
+                total = detect.video_frame_count(video)
+                if detect.frames_missing(len(saved.timestamps), total):
+                    print(
+                        f"{kp_path.name} has only {len(saved.timestamps)} of the {total} frames "
+                        f"in {video} (an earlier read stopped partway), detecting again"
+                    )
+                else:
+                    print(f"Using saved joints for {video} ({kp_path.name})")
+                    saved.camera_id = cid
+                    keypoints[i] = saved
+                    continue
         todo.append(
             (video, cid, kp_path, {**io.video_fingerprint(video), "detector": detector,
                                    **({"detector_settings": settings} if settings else {})})

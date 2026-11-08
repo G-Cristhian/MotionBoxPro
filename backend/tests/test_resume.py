@@ -270,3 +270,21 @@ def test_changing_detect_every_detects_again(fakes, fake_videos, tmp_path):
 def test_detect_every_must_be_positive(fakes, fake_videos, tmp_path):
     with pytest.raises(ValueError, match="rtmpose_detect_every must be 1 or more"):
         run(fake_videos, tmp_path, detector="rtmpose", rtmpose_detect_every=0)
+
+
+def test_short_saved_keypoints_are_detected_again(fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    # A keypoints file saved before detect_video checked for a read that stopped
+    # partway: 40 frames of a video whose container says 100.
+    monkeypatch.setattr(detect, "video_frame_count", lambda path: 100)
+    run(fake_videos, tmp_path)
+    paths = io.stage_paths(str(tmp_path / "output" / "out3d.json"), ["cam0", "cam1"])
+    for cid, frames in (("cam0", 40), ("cam1", 100)):
+        _, fingerprint = io.load_keypoints(str(paths["keypoints"][cid]), with_fingerprint=True)
+        io.save_keypoints(make_keypoints(camera_id=cid, video_path=fake_videos[int(cid[-1])], frames=frames),
+                          str(paths["keypoints"][cid]), fingerprint)
+    capsys.readouterr()
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4", "cam0.mp4"]   # only the short one again
+    out = capsys.readouterr().out
+    assert "out3d.keypoints.cam0.npz has only 40 of the 100 frames" in out
+    assert "Using saved joints for" in out and "cam1.mp4 (out3d.keypoints.cam1.npz)" in out

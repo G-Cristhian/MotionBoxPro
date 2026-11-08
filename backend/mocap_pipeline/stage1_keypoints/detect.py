@@ -18,9 +18,40 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .. import config
 from ..joints import NUM_JOINTS
 from ..schemas import Keypoints2D
 from .backends import DEFAULT_BACKEND, create_backend
+
+
+class IncompleteVideoError(ValueError):
+    """The video stopped giving frames well before the frame count its container reports."""
+
+
+def video_frame_count(video_path: str) -> int:
+    """The frame count the video's container reports; 0 when the video cannot be opened or does not say."""
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        if not cap.isOpened():
+            return 0
+        return max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
+    finally:
+        cap.release()
+
+
+def frames_missing(frames_read: int, total_frames: int) -> int:
+    """
+    How many of the container's total_frames are missing from frames_read,
+    or 0 when the shortfall is within what an estimated count can be off by
+    (config.DETECT_SHORT_READ_FRAMES, DETECT_SHORT_READ_FRACTION) or the
+    count is unknown (0 or less).
+    """
+    if total_frames <= 0:
+        return 0
+    allowed = max(config.DETECT_SHORT_READ_FRAMES,
+                  int(config.DETECT_SHORT_READ_FRACTION * total_frames))
+    short = total_frames - frames_read
+    return short if short > allowed else 0
 
 
 def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKEND,
@@ -36,6 +67,10 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
     Frames with no person get NaN points and 0 confidence; no frame is ever
     dropped, so the arrays stay aligned with timestamps. Low-confidence joints
     are kept (with their confidence), later stages decide what to ignore.
+
+    Raises IncompleteVideoError when the frames stop well before the count
+    the container reports (frames_missing): a read that failed partway is
+    not returned as if it were the whole video.
     """
 
     cap = cv2.VideoCapture(str(video_path))
@@ -60,7 +95,7 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
         while True:     # while video can still be read, continues
             ok, frame = cap.read()
             if not ok:
-                break
+                break   # the end, or a failed read: checked against total_frames below
 
             # calculates based from decoded frame
             height, width = frame.shape[:2]
@@ -86,6 +121,12 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
 
     if frame_idx == 0:
         raise ValueError(f"No frames could be read from video: {video_path}")
+    if frames_missing(frame_idx, total_frames):
+        raise IncompleteVideoError(
+            f"Read only {frame_idx} of {total_frames} frames of {video_path}: the video "
+            f"stopped partway (is the file complete, and is its drive or network share "
+            f"still connected?). Its joints were not saved."
+        )
 
     return Keypoints2D(
         camera_id=Path(video_path).stem,
