@@ -250,6 +250,14 @@ class QualityFileTests(TestCase):
         self.assertIn("the arrays could not be rebuilt", body["quality_reason"])
         self.assertEqual(self.get(1, "quality").status_code, 404)
 
+    def test_a_failed_pipeline_write_shows_words_and_keeps_the_error_in_metrics(self):
+        skipped = "the quality file could not be written (PermissionError: [Errno 13] Permission denied: '/tmp/x')"
+        version = self.rendered(quality=None, metrics={"quality": {"skipped": skipped}})
+        reason = self.get(1, "results").json()["quality_reason"]
+        self.assertIn("could not write the file", reason)
+        self.assertNotIn("/tmp/x", reason)
+        self.assertEqual(version.metrics["quality"]["skipped"], skipped)
+
     def test_a_corrupt_quality_file_still_saves_the_version_with_a_reason(self):
         with self.assertLogs("motionboxpro.apps.motions.quality_files", level="WARNING"):
             version = self.rendered(quality="{not json")

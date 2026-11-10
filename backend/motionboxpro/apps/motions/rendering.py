@@ -106,8 +106,12 @@ def _keep_quality_file(version, folder: Path, frames: int) -> None:
     reason = save(version, folder / "out3d.quality.json", frames)
     metrics = version.metrics if isinstance(version.metrics, dict) else {}
     quality = metrics.get("quality") if isinstance(metrics.get("quality"), dict) else {}
-    if reason and quality.get("skipped"):
-        reason = f"{reason}: {quality['skipped']}"
+    skipped = quality.get("skipped")
+    if reason and skipped:
+        # the pipeline's own reasons are words, except a failed write, which carries the error text
+        # (a type and possibly a server path); that stays in metrics, the page gets words
+        shown = "it could not write the file" if "could not be written (" in skipped else skipped
+        reason = f"{reason}: {shown}"
     quality.update({"stored": reason is None, "stored_reason": reason})
     metrics["quality"] = quality
     version.metrics = metrics
