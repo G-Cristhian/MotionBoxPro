@@ -175,6 +175,8 @@ def test_estimated_cameras_stand_where_the_scene_put_them(tmp_path):
     save_rig(rig, str(tmp_path / "calibration.json"))
     view = cameras_for_view(json.loads((tmp_path / "calibration.json").read_text()))
     R, t = rigid_align(pose.points, scene.truth())
+    # every camera of the take is drawn, none dropped
+    assert len(view["cameras"]) == len(scene.rig().cameras) == scene.n_cameras
     for est, true in zip(view["cameras"], scene.rig().cameras):
         position = R @ np.asarray(est["position"]) + t
         forward = R @ np.asarray(est["forward"])
