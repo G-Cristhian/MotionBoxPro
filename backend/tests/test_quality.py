@@ -1,0 +1,147 @@
+"""
+Per-frame, per-joint quality for the website's results view (SPEC.md: limb colour from reprojection
+error per joint per frame; a joint no camera saw, filled in by the pipeline, is its own state).
+mocap_pipeline/quality.py turns what triangulation keeps into out3d.quality.json.
+"""
+import json
+
+import numpy as np
+import pytest
+
+from mocap_pipeline import config, io, quality
+from mocap_pipeline.joints import JOINT_INDEX, MEDIAPIPE_JOINTS
+from mocap_pipeline.schemas import Pose3D
+from mocap_pipeline.stage2_reconstruct import smooth, triangulate
+from tests.synthetic_scene import Scene
+
+J = len(MEDIAPIPE_JOINTS)
+KNEE = JOINT_INDEX["LEFT_KNEE"]
+
+
+def raw_pose(frames, cams=2):
+    """A triangulated pose of `frames` frames where every joint is measured by every camera at 1.5 px."""
+    points = np.zeros((frames, J, 3))
+    return Pose3D(fps=30.0, points=points, num_views=np.full((frames, J), cams),
+                  view_error_px=np.full((cams, frames, J), 1.5), view_used=np.ones((cams, frames, J), bool))
+
+
+def test_states_mark_measured_filled_and_untracked_frames():
+    raw = raw_pose(6)
+    # the knee is lost in frames 2-3 (a short gap, filled) and from frame 5 on (at the end, never filled)
+    for f in (2, 3, 5):
+        raw.points[f, KNEE] = np.nan
+        raw.num_views[f, KNEE] = 0
+        raw.view_used[:, f, KNEE] = False
+        raw.view_error_px[:, f, KNEE] = np.nan
+    final = smooth.fill_gaps(raw)
+    q = quality.build(raw, final, ["a", "b"])
+    assert q["state"]["LEFT_KNEE"] == "mmffmu"
+    assert q["state"]["NOSE"] == "mmmmmm"
+
+
+def test_a_long_gap_stays_untracked():
+    raw = raw_pose(config.MAX_GAP_FILL_FRAMES + 4)
+    gap = range(1, config.MAX_GAP_FILL_FRAMES + 2)   # one longer than fill_gaps fills
+    for f in gap:
+        raw.points[f, KNEE] = np.nan
+        raw.num_views[f, KNEE] = 0
+    q = quality.build(raw, smooth.fill_gaps(raw), ["a", "b"])
+    assert q["state"]["LEFT_KNEE"] == "m" + "u" * len(gap) + "mm"
+
+
+def test_the_file_carries_the_numbers_in_tenths_of_a_pixel_with_null_for_none():
+    raw = raw_pose(3)
+    raw.view_error_px[0, 1, KNEE] = 2.04
+    raw.view_error_px[1, 1, KNEE] = 23.0
+    raw.view_used[1, 1, KNEE] = False          # dropped by the outlier check
+    raw.view_error_px[:, 2, KNEE] = np.nan     # no camera saw it
+    raw.view_used[:, 2, KNEE] = False
+    q = quality.build(raw, raw, ["a", "b"])
+    assert q["format"] == 1 and q["frames"] == 3 and q["fps"] == 30.0
+    assert q["thresholds_px"] == {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX}
+    assert q["joints"] == MEDIAPIPE_JOINTS and q["cameras"] == ["a", "b"]
+    # the joint's error is the mean over the views triangulation kept: the dropped 23 px view is left out
+    assert q["error_dpx"]["LEFT_KNEE"] == [15, 20, None]
+    assert q["per_camera_dpx"]["b"]["LEFT_KNEE"] == [15, 230, None]
+    assert q["used"]["b"]["LEFT_KNEE"] == "10-"
+    json.dumps(q)   # plain JSON, no numpy types
+
+
+def test_triangulation_keeps_each_cameras_error_and_drops_a_bad_view(tmp_path):
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    f = 10
+    kps[2].points[f, KNEE] += 60.0     # one camera sees the knee 60 px off
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    assert pose.view_error_px.shape == pose.view_used.shape == (3, len(pose.points), J)
+    assert not pose.view_used[2, f, KNEE] and pose.view_used[0, f, KNEE] and pose.view_used[1, f, KNEE]
+    assert pose.view_error_px[2, f, KNEE] > config.MAX_REPROJECTION_ERROR_PX
+    assert pose.view_error_px[0, f, KNEE] < 0.5
+    q = quality.build(pose, pose, [k.camera_id for k in kps])
+    assert q["error_dpx"]["LEFT_KNEE"][f] <= 5       # the bad view does not count
+    assert q["used"][kps[2].camera_id]["LEFT_KNEE"][f] == "0"
+
+
+def test_the_saved_pose_keeps_the_new_arrays_and_an_old_file_still_loads(tmp_path):
+    raw = raw_pose(4)
+    raw.view_error_px[1, 2, KNEE] = np.nan
+    io.save_pose3d(raw, str(tmp_path / "new.npz"))
+    back = io.load_pose3d(str(tmp_path / "new.npz"))
+    assert np.allclose(back.view_error_px, raw.view_error_px, equal_nan=True)
+    assert (back.view_used == raw.view_used).all()
+    old = Pose3D(fps=30.0, points=raw.points, num_views=raw.num_views)
+    io.save_pose3d(old, str(tmp_path / "old.npz"))
+    back = io.load_pose3d(str(tmp_path / "old.npz"))
+    assert back.view_error_px is None and back.view_used is None
+
+
+def test_view_errors_rebuild_the_arrays_for_a_pose_saved_before_this_change():
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    errors, used = quality.view_errors(pose.points, kps, scene.rig())
+    assert np.allclose(errors, pose.view_error_px, equal_nan=True, atol=1e-6)
+    assert (used == pose.view_used).all()
+
+
+def test_trimmed_to_the_joints_the_skeleton_uses_a_minute_with_four_cameras_stays_under_1_mb():
+    frames, cams = int(60 * config.TARGET_FPS), 4
+    rng = np.random.default_rng(0)
+    raw = Pose3D(fps=30.0, points=np.zeros((frames, J, 3)), num_views=np.full((frames, J), cams),
+                 view_error_px=rng.uniform(0, 30, (cams, frames, J)), view_used=rng.uniform(size=(cams, frames, J)) > 0.1)
+    q = quality.build(raw, raw, [f"cam{i}" for i in range(cams)])
+    trimmed = quality.trim_joints(q, quality.SKELETON_SOURCE_JOINTS)
+    assert set(trimmed["joints"]) == set(quality.SKELETON_SOURCE_JOINTS)
+    assert set(trimmed["state"]) == set(trimmed["error_dpx"]) == set(quality.SKELETON_SOURCE_JOINTS)
+    size = len(json.dumps(trimmed, separators=(",", ":")))
+    print(f"one minute, four cameras, {len(trimmed['joints'])} joints: {size / 1e6:.2f} MB")
+    assert size < 1_000_000
+
+
+def test_build_refuses_a_pose_without_the_arrays():
+    raw = Pose3D(fps=30.0, points=np.zeros((2, J, 3)), num_views=np.full((2, J), 2))
+    with pytest.raises(ValueError, match="view_errors"):
+        quality.build(raw, raw, ["a", "b"])
+
+
+def test_writing_skips_with_a_reason_when_the_arrays_cannot_be_rebuilt(tmp_path):
+    """A quality problem must never cost the skeleton: the run goes on without the file, and a stale one is removed."""
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    old = Pose3D(fps=pose.fps, points=pose.points[:-5], num_views=pose.num_views[:-5])   # frames do not match
+    path = tmp_path / "out3d.quality.json"
+    path.write_text("{}")                                                              # stale from an earlier run
+    reason = quality.write(str(path), old, old, kps, scene.rig())
+    assert reason and "frames" in reason
+    assert not path.exists()
+
+
+def test_writing_rebuilds_missing_arrays_and_writes_the_file(tmp_path):
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    old = Pose3D(fps=pose.fps, points=pose.points, num_views=pose.num_views)
+    path = tmp_path / "out3d.quality.json"
+    assert quality.write(str(path), old, old, kps, scene.rig()) is None
+    assert json.loads(path.read_text())["frames"] == len(pose.points)

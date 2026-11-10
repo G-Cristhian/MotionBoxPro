@@ -116,6 +116,12 @@ CALIB_MAX_ERROR_PX = 10.0
 # marked "check" in the website's results view. Source: the "under 3 px" rule
 # in docs/procedures/processing-a-take.md, section 4.
 CALIB_GOOD_PX = 3.0
+# Colour cut-offs for each joint's reprojection error per frame in the
+# website's results view (quality.py): good under QUALITY_GOOD_PX, so-so from
+# there to QUALITY_BAD_PX, bad over it. Decided by the project owner, SPEC.md
+# "Decided", 10 November 2026 ("3 approved as listed").
+QUALITY_GOOD_PX = 3.0
+QUALITY_BAD_PX = 10.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------
 # Height is measured from the heels to the ears, then these are added: the

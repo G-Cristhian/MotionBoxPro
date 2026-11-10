@@ -30,7 +30,7 @@ import numpy as np
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from . import config, io, metrics
+from . import config, io, metrics, quality
 from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
                                         check_rtmpose_device, joints_provided)
@@ -688,6 +688,7 @@ def _run_stages(
     if _stop("triangulate", stop_after):
         return "triangulate"
 
+    raw_pose = pose
     if smoothing:
         with metrics.time("smooth"):
             pose = smooth.smooth(smooth.fill_gaps(pose), smoother)
@@ -695,6 +696,16 @@ def _run_stages(
 
     io.save_pose3d_json(pose, out_path, sync_result.common_timestamps)
     print(f"Saved {len(pose.points)} frames of 3D joints to {out_path}")
+
+    # Per-frame joint quality for the website's results view. A pose.npz saved before
+    # triangulation kept each camera's error has it rebuilt (an approximation, see quality.py).
+    # Optional: the take goes on without it rather than fail.
+    skipped = quality.write(str(paths["quality"]), raw_pose, pose, keypoints, rig)
+    metrics.record("quality.skipped", skipped)
+    if skipped:
+        print(f"Per-frame joint quality not written: {skipped}")
+    else:
+        print(f"Saved per-frame joint quality to {paths['quality']}")
 
     # Stage 3: skeleton rig file (.bvh next to the JSON, same name).
     if bvh:

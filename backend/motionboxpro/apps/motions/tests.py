@@ -119,6 +119,10 @@ class ResultsEndpointTests(TestCase):
         self.version(status="done", calibration=calibration({}))
         self.assertIs(self.results().json()["has_quality"], False)
 
+    def test_the_colour_cut_offs_come_from_the_pipeline_config(self):
+        self.version(status="done", calibration=calibration({}))
+        self.assertEqual(self.results().json()["thresholds_px"], {"good": 3.0, "bad": 10.0})
+
     def test_someone_elses_motion_or_an_unknown_version_is_not_found(self):
         self.version(status="done", calibration=calibration({}))
         stranger = APIClient()

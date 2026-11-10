@@ -289,3 +289,8 @@
   color: #8a3c00;
   font-weight: 700;
 }
+
+/* marks quality data that comes from the development sample file, not from the take */
+.results__sample {
+  font-weight: 700;
+}

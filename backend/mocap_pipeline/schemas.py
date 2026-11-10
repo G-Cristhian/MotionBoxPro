@@ -67,3 +67,10 @@ class Pose3D:
     points: "np.ndarray"        # (F, J, 3)
     # (F, J) number of cameras that contributed to each joint; 0 = gap.
     num_views: "np.ndarray"
+    # Kept by triangulate_sequence for the results view's quality data (quality.py); None
+    # for poses built elsewhere or saved before they existed. Not carried through smoothing.
+    # (n_cams, F, J) each camera's reprojection error (px) for each joint it saw
+    # confidently, including a view the outlier check then dropped; NaN otherwise.
+    view_error_px: "np.ndarray | None" = None
+    # (n_cams, F, J) True where that view counted in the triangulated point.
+    view_used: "np.ndarray | None" = None

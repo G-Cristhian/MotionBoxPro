@@ -310,10 +310,31 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
     hips = (np.array([first["LEFT_HIP"][k] for k in "xyz"]) + np.array([first["RIGHT_HIP"][k] for k in "xyz"])) / 2
     print(f"BVH root vs out3d.json hips, frame 0: {np.linalg.norm(fk['Hip'][0] - hips) * 100:.2f} cm")
     assert np.linalg.norm(fk["Hip"][0] - hips) < 0.01
+    # the quality file (results view): one entry per frame, the same frames as the JSON and the BVH,
+    # and its per-joint mean over measured frames is the number metrics.json reports
+    q = json.loads(out.with_suffix(".quality.json").read_text())
+    assert q["frames"] == len(frames) == len(fk["Hip"])
+    assert all(len(row) == q["frames"] for row in q["state"].values())
+    reported = json.loads(out.with_suffix(".metrics.json").read_text())["triangulate"]["mean_reprojection_px_per_joint"]
+    for name, mean in reported.items():
+        values = [e / 10 for e, s in zip(q["error_dpx"][name], q["state"][name]) if s == "m" and e is not None]
+        if mean is not None and values:
+            assert abs(np.mean(values) - mean) < 0.1, name
     # resume works on the files it just wrote
     run_pipeline.run(list(recorded), str(out), performer_height_m=PERFORMER_HEIGHT_M, model_path="unused",
                      camera=["webcam"] * 3, fov=[65.0] * 3, clap_times=scene.clap_times(),
                      calibration_path=str(tmp_path / "output" / "calibration.json"), resume=True, jobs=1)
+    # and on a pose.npz saved before the per-camera errors existed: the quality file is still written
+    from mocap_pipeline import io as pipeline_io
+    pose_path = tmp_path / "output" / "take.pose.npz"
+    old = pipeline_io.load_pose3d(str(pose_path))
+    old.view_error_px = old.view_used = None
+    pipeline_io.save_pose3d(old, str(pose_path))
+    out.with_suffix(".quality.json").unlink()
+    run_pipeline.run(list(recorded), str(out), performer_height_m=PERFORMER_HEIGHT_M, model_path="unused",
+                     camera=["webcam"] * 3, fov=[65.0] * 3, clap_times=scene.clap_times(),
+                     calibration_path=str(tmp_path / "output" / "calibration.json"), resume=True, jobs=1)
+    assert json.loads(out.with_suffix(".quality.json").read_text())["frames"] == len(frames)
 
 
 def scene_joint_names():

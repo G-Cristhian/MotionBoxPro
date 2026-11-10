@@ -155,6 +155,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "cameras": cameras,
             "cameras_problem": problem,
             "calibration_good_px": config.CALIB_GOOD_PX,
+            # the joint colour cut-offs (good under, bad over), the same numbers the quality file carries
+            "thresholds_px": {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX},
             # per-frame quality is not stored yet (no database field: SPEC "Decided", 10 November 2026)
             "has_quality": False,
             "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
