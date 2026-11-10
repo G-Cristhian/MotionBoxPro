@@ -23,6 +23,9 @@ Someone who has uploaded a take (one video per phone) and wants to know whether 
 - Colour cut-offs: good under 3 px, so-so 3 to 10 px, bad over 10 px. "3 approved as listed", 10 November 2026.
 - Left and right: option B, quality colours everywhere and side shown by dot shape (filled dots left, rings right, diamonds for the centre line). "B tentatively. We will probably change the design later." 10 November 2026. So the look must stay cheap to change.
 - Playback keys, active only while the viewer or panel has focus: K or Space play and pause; J and L jump back and forward 10 seconds; Comma and Period step one frame back and forward; arrow keys move between cells in the quality panel, and on the time bar jump 5 seconds. "Keys are good", then the corrected set "Keys ok", 10 November 2026 (J and L mean a 10-second jump on YouTube, so they do not step frames; see the notebook's shortcut-conventions, Media playback).
+- Quality colours: good is sky blue `#56B4E9`, so-so is yellow `#F0E442`, bad is vermillion `#D55E00` (the colour-blind-safe Okabe-Ito hues; blue rather than green so that good and bad also differ in lightness, 1.68:1 instead of 1.13:1). "3 sky blue", 10 November 2026.
+- Database: no new database field and no migration for now. "2 hold off", 10 November 2026. Build every part that does not need one; for the per-frame quality data, build the pipeline side and the website side against a sample file, and stop before storing it in Django. Report what is left.
+- Two build arms, each from its own plan: "1. Both", 10 November 2026.
 - Checks during the build: two Opus agents and one Fable agent per check step; maybe one Opus and one Fable later "if our results prove it". "I think the diversity of models is more important."
 
 ## Out of scope (later steps, in Gianni's order)
