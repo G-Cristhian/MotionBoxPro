@@ -1,4 +1,5 @@
 import { DJANGO_URL, DjangoError, djangoJson } from '@/lib/django'
+import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
 import type { ViewCamera } from '@/features/results/cameras'
 
@@ -174,10 +175,36 @@ export interface ApiVersionResults {
   calibration_good_px: number
   /** joint colour cut-offs, px: good under `good`, bad over `bad` */
   thresholds_px: { good: number; bad: number }
-  /** false until per-frame quality is stored for versions */
+  /** true when the version has a stored per-frame quality file (GET .../quality/) */
   has_quality: boolean
+  /** why it has none, in words for the page; null when it has one or is not finished */
+  quality_reason: string | null
+  /** the pipeline's whole-take summary (metrics quality.summary); null for versions without one */
+  quality_summary: QualitySummary | null
   /** skeleton joint -> the measured (MediaPipe) joints it is made from */
   rig_sources: Record<string, string[]>
+}
+
+/**
+ * The per-frame quality file of one finished version, parsed but not yet checked (the page checks it
+ * against the skeleton with checkQualityFile). The server sends it gzip-encoded; the browser unpacks
+ * it. Throws a DjangoError whose status is null when the server did not answer.
+ */
+export async function getVersionQuality(motionUuid: string, number: number, signal?: AbortSignal): Promise<unknown> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/quality/`, { credentials: 'include', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new DjangoError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`, null)
+  }
+  if (!response.ok) throw new DjangoError(`HTTP ${response.status}`, response.status)
+  try {
+    return await response.json()
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new DjangoError('the file the server sent is not valid JSON', response.status)
+  }
 }
 
 /** The results view's data for one version, whatever its status. Fails (404) for an unknown version or someone else's motion. */

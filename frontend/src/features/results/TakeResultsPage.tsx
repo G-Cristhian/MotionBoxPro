@@ -21,8 +21,8 @@ import { frameAt } from './playback'
 import { buildQualityTable } from './quality'
 import { QualityPanel } from './QualityPanel'
 import { QualityLegend } from './QualityLegend'
-import { checkQualityFile } from './qualityFile'
-import type { QualityFile } from './qualityFile'
+import { JointSummary } from './JointSummary'
+import { useVersionQuality } from './useVersionQuality'
 import { createPlayback } from './playback'
 import type { Playback } from './playback'
 import { startPlaybackLoop } from './playbackLoop'
@@ -40,21 +40,6 @@ import './results.css'
 
 // the 3D scene and the skeleton parser pull in three.js, so they load only when a take is shown
 const ResultsScene = lazy(() => import('./ResultsScene').then((m) => ({ default: m.ResultsScene })))
-
-/**
- * Per-frame quality is not stored per version yet (SPEC "Decided", 10 November 2026: no database
- * field for now), so in development the view can be pointed at a sample file instead.
- */
-const QUALITY_SAMPLE_URL = import.meta.env.VITE_QUALITY_SAMPLE_URL
-
-type QualityLoad =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'ready'; file: QualityFile; source: 'sample' }
-  | { kind: 'missing'; reason: string }
-
-const QUALITY_NOT_STORED =
-  'Per-frame quality is not stored for takes yet, so the skeleton is shown in a neutral colour.'
 
 /** How often a take that is still processing is asked about again. */
 const POLL_MS = 3000
@@ -238,36 +223,14 @@ export function TakeResultsPage() {
     return startPlaybackLoop(loadedPlayback)
   }, [loadedPlayback])
 
-  // per-frame quality: from the sample file in development, otherwise missing (not stored yet)
-  const [quality, setQuality] = useState<QualityLoad>({ kind: 'idle' })
-  const skeletonFrames = skeleton.kind === 'ready' ? skeleton.playback.frames : null
-  useEffect(() => {
-    if (skeletonFrames === null) {
-      setQuality({ kind: 'idle' })
-      return
-    }
-    if (!QUALITY_SAMPLE_URL) {
-      setQuality({ kind: 'missing', reason: QUALITY_NOT_STORED })
-      return
-    }
-    const controller = new AbortController()
-    setQuality({ kind: 'loading' })
-    fetch(QUALITY_SAMPLE_URL, { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((data: unknown) => {
-        if (controller.signal.aborted) return
-        const check = checkQualityFile(data, skeletonFrames)
-        setQuality(check.ok ? { kind: 'ready', file: check.file, source: 'sample' } : { kind: 'missing', reason: check.reason })
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setQuality({
-          kind: 'missing',
-          reason: `The quality sample file could not be loaded (${err instanceof Error ? err.message : String(err)}).`,
-        })
-      })
-    return () => controller.abort()
-  }, [skeletonFrames])
+  // per-frame quality: the version's stored file, the development sample, or a reason (useVersionQuality.ts)
+  const { quality, retry: retryQuality } = useVersionQuality({
+    motionId,
+    number: readyNumber,
+    frames: skeleton.kind === 'ready' ? skeleton.playback.frames : null,
+    results,
+    resultsProblem,
+  })
 
   // every joint's and bone's class on every frame, built once per take
   const table = useMemo(() => {
@@ -507,16 +470,20 @@ export function TakeResultsPage() {
                 table={table}
                 file={quality.kind === 'ready' ? quality.file : null}
                 playback={skeleton.playback}
-                missingReason={
-                  quality.kind === 'missing'
-                    ? quality.reason
-                    : quality.kind === 'loading'
-                      ? 'Loading the joint quality…'
-                      : QUALITY_NOT_STORED
-                }
+                missingReason={quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'}
                 onJump={jumpTo}
                 onPlaybackKey={onKeyDown}
                 cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}
+              />
+            )}
+            {skeleton.kind === 'ready' && (
+              <JointSummary
+                table={table}
+                rows={rows}
+                // the stored summary stands in only once the per-frame file is known to be missing
+                summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
+                fps={skeleton.playback.fps}
+                onJump={jumpTo}
               />
             )}
             </div>
@@ -559,12 +526,19 @@ export function TakeResultsPage() {
                   {quality.file.rebuilt && (
                     <> Approximate: rebuilt from an older run, so a few joints may differ from a fresh one.</>
                   )}
-                  <span className="results__sample"> From a sample file (development only).</span>
+                  {quality.source === 'sample' && (
+                    <span className="results__sample"> From a sample file (development only).</span>
+                  )}
                 </p>
               ) : quality.kind === 'missing' ? (
-                <p className="results__muted" role="status">
-                  {quality.reason}
-                </p>
+                <div className="results__muted" role="status">
+                  <p>{quality.reason}</p>
+                  {quality.canRetry && (
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={retryQuality}>
+                      Try again
+                    </button>
+                  )}
+                </div>
               ) : quality.kind === 'loading' ? (
                 <p className="results__muted" role="status">
                   Loading the joint quality…

@@ -7,7 +7,7 @@ import type { QualityClass, QualityTable } from './quality.ts'
 import type { QualityFile } from './qualityFile.ts'
 
 /** Skeleton joints top to bottom: the centre line from the head down, then the left limbs, then the right. */
-const ROW_ORDER = [
+export const ROW_ORDER = [
   'Head',
   'Neck',
   'Thorax',
@@ -38,7 +38,7 @@ export interface PanelRow {
 }
 
 /** "LeftKnee" -> "Left knee". */
-function labelOf(rig: string) {
+export function labelOf(rig: string) {
   if (CENTRE_LABEL[rig]) return CENTRE_LABEL[rig]
   const m = rig.match(/^(Left|Right)(.+)$/)
   return m ? `${m[1]} ${m[2].toLowerCase()}` : rig

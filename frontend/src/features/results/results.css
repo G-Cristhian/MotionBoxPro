@@ -475,3 +475,85 @@
     max-width: calc(100% - 20px);
   }
 }
+
+/* the whole-take table under the panel (JointSummary.tsx, SPEC done check 14) */
+.jsummary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+}
+.jsummary .results__muted {
+  margin: 0;
+}
+.jsummary__scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+}
+.jsummary__scroll:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.jsummary__table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+}
+.jsummary__table th,
+.jsummary__table td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line-control);
+}
+.jsummary__table tbody tr:last-child th,
+.jsummary__table tbody tr:last-child td {
+  border-bottom: none;
+}
+.jsummary__table thead th {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+  font-weight: 700;
+  background: var(--surface-2);
+}
+.jsummary__table tbody th {
+  font-weight: 700;
+}
+.jsummary__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.jsummary__table .jsummary__num {
+  text-align: right;
+}
+.jsummary__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  border: 1px solid var(--line-control);
+  vertical-align: -1px;
+}
+.jsummary__jump {
+  background: none;
+  border: none;
+  padding: 4px 0;
+  min-height: 24px;
+  font: inherit;
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.jsummary__jump:hover {
+  text-decoration-thickness: 2px;
+}
+.jsummary__jump:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
