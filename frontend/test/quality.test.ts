@@ -33,9 +33,15 @@ test('a skeleton joint made of several measured joints takes the worst measured 
 
 test('it is filled in only when none of its sources was measured (round 2, finding 2.2)', () => {
   assert.equal(combineSources([Q.Good, Q.Filled]), Q.Good)
-  assert.equal(combineSources([Q.Bad, Q.Untracked]), Q.Bad)
-  assert.equal(combineSources([Q.Filled, Q.Untracked]), Q.Filled)
+  assert.equal(combineSources([Q.Filled, Q.Filled]), Q.Filled)
   assert.equal(combineSources([Q.Untracked, Q.Untracked]), Q.Untracked)
+})
+
+test('a source with no position at all makes the joint guessed, so it is filled in (round 3, finding 3.1)', () => {
+  // the skeleton averages its sources, so one missing source leaves the joint to a straight-line fill
+  assert.equal(combineSources([Q.Bad, Q.Untracked]), Q.Filled)
+  assert.equal(combineSources([Q.Good, Q.Good, Q.Good, Q.Untracked]), Q.Filled)
+  assert.equal(combineSources([Q.Filled, Q.Untracked]), Q.Filled)
 })
 
 test('a bone takes the worse of its two ends', () => {
@@ -86,8 +92,8 @@ test('the per-frame table holds every skeleton joint and bone, built once', () =
   assert.deepEqual(t.jointsAt(0), [Q.Bad, Q.Good, Q.Good, Q.Good, Q.Unknown])
   // frame 1: knee 4.5 so-so; the end site follows the knee
   assert.deepEqual(t.jointsAt(1), [Q.Good, Q.Good, Q.SoSo, Q.SoSo, Q.Unknown])
-  // frame 2: knee filled; right hip untracked but left hip measured, so Hip is good
-  assert.deepEqual(t.jointsAt(2), [Q.Good, Q.Good, Q.Filled, Q.Filled, Q.Unknown])
+  // frame 2: knee filled; right hip has no position, so the Hip is guessed: filled in (round 3, 3.1)
+  assert.deepEqual(t.jointsAt(2), [Q.Filled, Q.Good, Q.Filled, Q.Filled, Q.Unknown])
   assert.deepEqual(t.bonesAt(1), [Q.Good, Q.SoSo, Q.SoSo, Q.Unknown])
   // the number behind a joint, for hover text: the worst source's error in px
   assert.equal(t.errorAt(0, 0), 15)

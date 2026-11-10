@@ -6,8 +6,10 @@
 // - a joint's class is the pipeline's letter for that frame (out3d.quality.json format 2), classed
 //   there on the exact error with SPEC's cut-offs; a joint the cameras saw but disagreed on so
 //   much that triangulation dropped it counts as bad;
-// - a skeleton joint built from several measured joints takes the worst measured one, and is
-//   filled in (or untracked) only when none of them was measured;
+// - a skeleton joint built from several measured joints takes the worst measured one; it is
+//   filled in when none was measured, or when any source has no position at all, because the
+//   skeleton then has no position for the joint and draws a straight line across the gap
+//   (stage3_rig/skeleton.py, rig_joint_positions); untracked only when every source is;
 // - a bone takes the worse of its two ends.
 import type { QualityFile } from './qualityFile'
 
@@ -20,7 +22,7 @@ export const Q = {
   Bad: 3,
   /** no usable measurement; the pipeline filled the gap */
   Filled: 4,
-  /** no position at all; the skeleton holds its last pose */
+  /** no position at all; the skeleton draws a straight line across the gap */
   Untracked: 5,
 } as const
 export type QualityClass = (typeof Q)[keyof typeof Q]
@@ -50,13 +52,15 @@ const isMeasured = (q: QualityClass) => q === Q.Good || q === Q.SoSo || q === Q.
 
 /**
  * A skeleton joint made from several measured joints is only as good as the worst one that was
- * measured. Only when none was measured is it filled in, or untracked if every source is.
+ * measured. It is filled in when none was measured, or when any source has no position, since the
+ * skeleton cannot place the joint then and fills it in; untracked only if every source is.
  */
 export function combineSources(classes: QualityClass[]): QualityClass {
+  if (classes.length > 0 && classes.every((q) => q === Q.Untracked)) return Q.Untracked
+  if (classes.some((q) => q === Q.Untracked)) return Q.Filled
   const measured = classes.filter(isMeasured)
   if (measured.length > 0) return measured.reduce<QualityClass>(worse, Q.Good)
   if (classes.some((q) => q === Q.Filled)) return Q.Filled
-  if (classes.length > 0 && classes.every((q) => q === Q.Untracked)) return Q.Untracked
   return Q.Unknown
 }
 

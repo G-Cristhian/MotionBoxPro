@@ -47,7 +47,7 @@ export const QUALITY_LOOK: Record<QualityClass, QualityLook> = {
   },
   [Q.Untracked]: {
     name: 'Not tracked',
-    meaning: 'no position; the skeleton holds its last pose',
+    meaning: 'no position; the skeleton draws a straight line across the gap, or copies the nearest pose at the ends',
     colour: '#FFFFFF',
     opacity: 0.4,
     boneRadius: 0.005,
