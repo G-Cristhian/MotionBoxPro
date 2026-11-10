@@ -103,6 +103,18 @@ class ResultsEndpointTests(TestCase):
         self.assertIsNone(body["cameras_problem"])
         self.assertEqual(len(body["cameras"]), 3)
 
+    def test_the_field_of_view_comes_from_the_calibration_not_the_stored_video_size(self):
+        """
+        Calibration never refines the lens (calibrate.py, only_extrinsics=True), so its principal
+        point gives the decoded frame size. The recordings' stored sizes can disagree (a deleted
+        recording shifts them; rotated phone video may report the unrotated size), so they are not used.
+        """
+        self.version(status="done", calibration=calibration({}))
+        Recording.objects.filter(owner=self.user).update(width=1080, height=1920)
+        for camera in self.results().json()["cameras"]:
+            self.assertAlmostEqual(camera["hfov_deg"], 65.0, places=3)
+            self.assertAlmostEqual(camera["aspect"], 16 / 9, places=6)
+
     def test_no_quality_data_is_stored_yet(self):
         self.version(status="done", calibration=calibration({}))
         self.assertIs(self.results().json()["has_quality"], False)

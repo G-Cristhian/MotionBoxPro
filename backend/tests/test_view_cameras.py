@@ -49,14 +49,6 @@ def test_field_of_view_and_aspect_come_from_the_intrinsics(tmp_path):
     assert abs(cam["aspect"] - 16 / 9) < 1e-6
 
 
-def test_the_recording_size_wins_over_the_principal_point(tmp_path):
-    K = initial_intrinsics(1920, 1080, 65.0)
-    K[0, 2] += 40  # a principal point moved off centre by calibration
-    data = calibration_dict([look_at_camera("cam0", (0, 1, 3), (0, 1, 0), K)], tmp_path=tmp_path)
-    cam = cameras_for_view(data, sizes=[(1920, 1080)])["cameras"][0]
-    assert abs(cam["hfov_deg"] - 65.0) < 0.01
-
-
 def test_a_camera_at_or_over_three_pixels_is_flagged_and_one_under_is_not(tmp_path):
     K = initial_intrinsics(1920, 1080, 65.0)
     cams = [look_at_camera("a", (0, 1, 3), (0, 1, 0), K), look_at_camera("b", (3, 1, 0), (0, 1, 0), K),
@@ -90,6 +82,16 @@ def test_a_calibration_not_in_metres_gives_no_positions_and_says_why(tmp_path):
                                              tmp_path=tmp_path))
     assert view["cameras"] is None
     assert "metres" in view["problem"]
+
+
+@pytest.mark.parametrize("errors", [[1.0], "4.8", 7])
+def test_a_malformed_error_table_is_ignored_not_a_crash(tmp_path, errors):
+    K = initial_intrinsics(1920, 1080, 65.0)
+    data = calibration_dict([look_at_camera("a", (0, 1, 3), (0, 1, 0), K)], tmp_path=tmp_path)
+    data["reprojection_error_px"] = errors
+    view = cameras_for_view(data)
+    assert view["problem"] is None
+    assert view["cameras"][0]["calibration_error_px"] is None and view["cameras"][0]["calibration_ok"] is None
 
 
 @pytest.mark.parametrize("data", [None, {}, {"cameras": []}, {"cameras": "nonsense"},

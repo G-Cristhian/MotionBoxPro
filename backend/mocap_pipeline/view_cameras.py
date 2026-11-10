@@ -17,16 +17,18 @@ import numpy as np
 from . import config
 
 
-def cameras_for_view(calibration: dict | None, sizes: list[tuple[int, int] | None] | None = None) -> dict:
+def cameras_for_view(calibration: dict | None) -> dict:
     """
     {"cameras": [...] or None, "problem": None or a sentence for the user}. Each camera:
     index, camera_id, position, forward, up (unit vectors, metres), hfov_deg, aspect,
     calibration_error_px (None if not recorded) and calibration_ok (error under
     config.CALIB_GOOD_PX; None if not recorded).
 
-    `sizes` gives each camera's video width and height, in camera order, when known; the
-    field of view then comes from the width. Without it, the image is taken to be twice the
-    principal point, which holds for this pipeline's intrinsics (centred principal point).
+    The picture size is twice the principal point: the pipeline puts the principal point at the
+    centre of the decoded frame (calibrate.initial_intrinsics, iphone_camera.py) and calibration
+    never refines intrinsics (bundle adjustment runs with only_extrinsics=True). The recordings'
+    stored sizes are not used: they can belong to another camera once a recording is deleted,
+    and rotated phone video may report its unrotated size.
     """
     if not isinstance(calibration, dict) or not isinstance(calibration.get("cameras"), list) \
             or not calibration["cameras"]:
@@ -35,15 +37,16 @@ def cameras_for_view(calibration: dict | None, sizes: list[tuple[int, int] | Non
         return {"cameras": None,
                 "problem": "Camera positions are not in metres for this take, so they are not drawn."}
 
-    errors = calibration.get("reprojection_error_px") or {}
+    errors = calibration.get("reprojection_error_px")
+    # anything but a table of camera -> error (a hand edit, say) counts as not recorded
+    errors = errors if isinstance(errors, dict) else {}
     cameras = []
     try:
         for index, cam in enumerate(calibration["cameras"]):
             K = np.asarray(cam["K"], dtype=float).reshape(3, 3)
             R = np.asarray(cam["R"], dtype=float).reshape(3, 3)
             t = np.asarray(cam["t"], dtype=float).reshape(3)
-            size = sizes[index] if sizes and index < len(sizes) else None
-            width, height = size if size and size[0] and size[1] else (2 * K[0, 2], 2 * K[1, 2])
+            width, height = 2 * K[0, 2], 2 * K[1, 2]
             if not (np.isfinite(K).all() and np.isfinite(R).all() and np.isfinite(t).all()) \
                     or K[0, 0] <= 0 or width <= 0 or height <= 0:
                 raise ValueError("bad camera")

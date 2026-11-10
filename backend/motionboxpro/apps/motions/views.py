@@ -133,13 +133,11 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
 
         cameras, problem = None, None
         if version.status == MotionVersion.Status.DONE:
-            links = motion.motion_recordings.select_related("recording").order_by("camera_slot")
-            sizes = [(link.recording.width, link.recording.height) for link in links]
             # a manual edit keeps no calibration of its own and reads its parent's (models.py)
             calibration = version.calibration
             if calibration is None and version.parent is not None:
                 calibration = version.parent.calibration
-            view = cameras_for_view(calibration, sizes)
+            view = cameras_for_view(calibration)
             cameras, problem = view["cameras"], view["problem"]
             if cameras is not None:
                 for camera, label in zip(cameras, camera_labels(motion, len(cameras))):
