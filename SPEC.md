@@ -22,7 +22,7 @@ Someone who has uploaded a take (one video per phone) and wants to know whether 
 - Limb colour comes from how far each joint is off, in pixels, when the 3D joint is projected back into each camera's picture (reprojection error), per joint per frame; a joint no camera saw (filled in by the pipeline) is its own state. Answer "1A", 10 November 2026.
 - Colour cut-offs: good under 3 px, so-so 3 to 10 px, bad over 10 px. "3 approved as listed", 10 November 2026.
 - Left and right: option B, quality colours everywhere and side shown by dot shape (filled dots left, rings right, diamonds for the centre line). "B tentatively. We will probably change the design later." 10 November 2026. So the look must stay cheap to change.
-- Playback keys: K or Space play and pause, J and L step back and forward, active only while the viewer has focus. "Keys are good." 10 November 2026.
+- Playback keys, active only while the viewer or panel has focus: K or Space play and pause; J and L jump back and forward 10 seconds; Comma and Period step one frame back and forward; arrow keys move between cells in the quality panel, and on the time bar jump 5 seconds. "Keys are good", then the corrected set "Keys ok", 10 November 2026 (J and L mean a 10-second jump on YouTube, so they do not step frames; see the notebook's shortcut-conventions, Media playback).
 - Checks during the build: two Opus agents and one Fable agent per check step; maybe one Opus and one Fable later "if our results prove it". "I think the diversity of models is more important."
 
 ## Out of scope (later steps, in Gianni's order)
