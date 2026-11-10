@@ -251,7 +251,8 @@ class QualityFileTests(TestCase):
         self.assertEqual(self.get(1, "quality").status_code, 404)
 
     def test_a_corrupt_quality_file_still_saves_the_version_with_a_reason(self):
-        version = self.rendered(quality="{not json")
+        with self.assertLogs("motionboxpro.apps.motions.quality_files", level="WARNING"):
+            version = self.rendered(quality="{not json")
         self.assertIs(version.metrics["quality"]["stored"], False)
         self.assertTrue(version.metrics["quality"]["stored_reason"])
         self.assertFalse(self.get(1, "results").json()["has_quality"])
@@ -262,20 +263,56 @@ class QualityFileTests(TestCase):
         self.assertIn("frame", version.metrics["quality"]["stored_reason"])
         self.assertFalse(self.get(1, "results").json()["has_quality"])
 
-    def test_a_storage_error_while_saving_never_fails_the_render(self):
-        with mock.patch.object(default_storage, "save", side_effect=OSError("disk full")):
+    def test_a_storage_error_while_saving_never_fails_the_render_and_shows_plain_words(self):
+        with mock.patch.object(default_storage, "save", side_effect=OSError("/srv/media: disk full")), \
+                self.assertLogs("motionboxpro.apps.motions.quality_files", level="ERROR") as logged:
             version = self.rendered()
         self.assertIs(version.metrics["quality"]["stored"], False)
-        self.assertIn("disk full", version.metrics["quality"]["stored_reason"])
         self.assertEqual(version.frame_count, 8)
+        # the page gets words; the error itself, with its path, goes to the log only
+        reason = self.get(1, "results").json()["quality_reason"]
+        self.assertIn("could not save", reason)
+        self.assertNotIn("/srv/media", reason)
+        self.assertNotIn("OSError", reason)
+        self.assertIn("disk full", "\n".join(logged.output))
 
     def test_saving_again_replaces_the_file_under_the_same_name(self):
         version = self.rendered()
+        changed = json.loads(QUALITY_SMALL.read_text())
+        changed["state"]["LEFT_KNEE"] = "bbbbbbbb"
         with tempfile.TemporaryDirectory() as folder:
-            render_folder(Path(folder))
+            render_folder(Path(folder), quality=changed)
             self.assertIsNone(quality_files.save(version, Path(folder) / "out3d.quality.json", frames=8))
         names = default_storage.listdir(f"motionversion/{version.uuid}")[1]
         self.assertEqual(names, ["out3d.quality.json.gz"])
+        served = json.loads(gzip.decompress(self.get(1, "quality").content))
+        self.assertEqual(served["state"]["LEFT_KNEE"], "bbbbbbbb")
+
+    def test_a_second_render_without_a_valid_file_removes_the_earlier_one(self):
+        """Check round 1, finding 1: the first run's colours must never show on a later skeleton."""
+        for second in ({"quality": None}, {"frames": 9}, {"quality": "{not json"}):
+            with self.subTest(**{k: str(v) for k, v in second.items()}):
+                MotionVersion.objects.filter(motion=self.motion).delete()
+                version = self.rendered()
+                self.assertTrue(quality_files.exists(version))
+                with tempfile.TemporaryDirectory() as folder, self.assertNoLogs(level="ERROR"):
+                    render_folder(Path(folder), **second)
+                    with mock.patch.object(quality_files.logger, "warning"):
+                        rendering._keep_outputs(version, Path(folder))
+                version.save()
+                self.assertFalse(quality_files.exists(version))
+                body = self.get(1, "results").json()
+                self.assertIs(body["has_quality"], False)
+                self.assertTrue(body["quality_reason"])
+                self.assertEqual(self.get(1, "quality").status_code, 404)
+
+    def test_a_render_that_recorded_not_stored_never_serves_a_file(self):
+        version = self.rendered()
+        version.metrics["quality"].update({"stored": False, "stored_reason": "the server could not save the quality file"})
+        version.save()
+        self.assertTrue(quality_files.exists(version))  # left behind, say by a failed delete
+        self.assertIs(self.get(1, "results").json()["has_quality"], False)
+        self.assertEqual(self.get(1, "quality").status_code, 404)
 
     def test_a_manual_edit_has_no_file_and_says_why(self):
         parent = self.rendered()
@@ -302,17 +339,37 @@ class QualityFileTests(TestCase):
     def test_deleting_a_version_removes_its_file(self):
         version = self.rendered()
         path = quality_files.path_for(version)
-        version.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            version.delete()
         self.assertFalse(default_storage.exists(path))
 
     def test_deleting_a_motion_removes_every_versions_file(self):
         paths = [quality_files.path_for(self.rendered(n)) for n in (1, 2)]
-        self.motion.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.motion.delete()
         self.assertFalse(any(default_storage.exists(p) for p in paths))
+
+    def test_a_delete_that_is_rolled_back_keeps_the_file(self):
+        from django.db import transaction
+
+        version = self.rendered()
+        path = quality_files.path_for(version)
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            try:
+                with transaction.atomic():
+                    version.delete()
+                    raise RuntimeError("roll back")
+            except RuntimeError:
+                pass
+        self.assertEqual(callbacks, [])
+        self.assertTrue(default_storage.exists(path))
+        self.assertTrue(MotionVersion.objects.filter(uuid=version.uuid).exists())
 
     def test_a_storage_error_on_delete_does_not_stop_the_delete(self):
         version = self.rendered()
+        pk = version.pk
         with mock.patch.object(default_storage, "delete", side_effect=OSError("storage down")), \
-                self.assertLogs("motionboxpro.apps.motions.quality_files", level="WARNING"):
+                self.assertLogs("motionboxpro.apps.motions.quality_files", level="WARNING"), \
+                self.captureOnCommitCallbacks(execute=True):
             version.delete()
-        self.assertFalse(MotionVersion.objects.filter(pk=version.pk).exists())
+        self.assertFalse(MotionVersion.objects.filter(pk=pk).exists())

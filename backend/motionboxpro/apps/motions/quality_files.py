@@ -37,30 +37,44 @@ def save(version, source: Path, frames: int | None) -> str | None:
     Stores the pipeline's quality file at `source` for this version, replacing any earlier one.
     `frames` is the skeleton's frame count; a file for another count is not stored, since the
     page could not line it up with the skeleton. Returns None when stored, or the reason it was
-    not. Never raises: a quality problem must not cost the version its skeleton.
+    not, in words for the page (the error itself goes to the log). Never raises: a quality
+    problem must not cost the version its skeleton.
+
+    Any earlier file is removed first, whatever happens next, so a file from an earlier run can
+    never be shown against a newer skeleton (check round 1, finding 1).
     """
+    path = path_for(version)
+    try:
+        if default_storage.exists(path):
+            default_storage.delete(path)
+    except Exception:  # noqa: BLE001 - see the docstring
+        logger.exception("Could not remove the earlier quality file of version %s", version.uuid)
+        return "the server could not replace the earlier quality file"
     try:
         if not source.exists():
             return "the pipeline did not write a quality file"
         from mocap_pipeline import quality  # imported here: Django loads this module at start-up
 
-        data = json.loads(source.read_text())
+        try:
+            data = json.loads(source.read_text())
+        except (OSError, ValueError):
+            logger.warning("Version %s's quality file could not be read", version.uuid, exc_info=True)
+            return "the pipeline's quality file could not be read"
         if data.get("format") != quality.FORMAT:
             return f"the quality file has format {data.get('format')!r}, not {quality.FORMAT}"
         if frames is not None and data.get("frames") != frames:
             return f"the quality file has {data.get('frames')} frames but the skeleton has {frames}"
         trimmed = quality.trim_joints(data, quality.SKELETON_SOURCE_JOINTS)
         body = gzip.compress(json.dumps(trimmed, separators=(",", ":")).encode(), mtime=0)
-        path = path_for(version)
-        # the default storage renames rather than overwrites, so the old file goes first
-        if default_storage.exists(path):
-            default_storage.delete(path)
+        # the default storage renames rather than overwrites, which is why the old file went first
         saved = default_storage.save(path, ContentFile(body))
         if saved != path:
+            logger.error("Version %s's quality file was saved as %s, not %s", version.uuid, saved, path)
             default_storage.delete(saved)
-            return f"the storage saved the quality file under another name ({saved})"
-    except Exception as error:  # noqa: BLE001 - optional output, never fatal (see the docstring)
-        return f"the quality file could not be stored ({type(error).__name__}: {error})"
+            return "the server could not save the quality file under its name"
+    except Exception:  # noqa: BLE001 - optional output, never fatal (see the docstring)
+        logger.exception("Could not store the quality file of version %s", version.uuid)
+        return "the server could not save the quality file"
     return None
 
 
@@ -69,7 +83,7 @@ def exists(version) -> bool:
     try:
         return default_storage.exists(path_for(version))
     except Exception:  # noqa: BLE001 - the page then shows the neutral skeleton with a reason
-        logger.warning("Could not check the quality file of version %s", version.pk, exc_info=True)
+        logger.warning("Could not check the quality file of version %s", version.uuid, exc_info=True)
         return False
 
 
@@ -88,4 +102,4 @@ def delete(version) -> None:
     try:
         default_storage.delete(path_for(version))
     except Exception:  # noqa: BLE001 - must never block deleting the version itself
-        logger.warning("Could not delete the quality file of version %s", version.pk, exc_info=True)
+        logger.warning("Could not delete the quality file of version %s", version.uuid, exc_info=True)

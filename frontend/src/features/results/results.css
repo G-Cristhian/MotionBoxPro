@@ -534,6 +534,15 @@
   white-space: normal;
   min-width: 9em;
 }
+.jsummary__status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 1.6em;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+}
 .jsummary__swatch {
   display: inline-block;
   width: 10px;

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { QUALITY_LOOK } from './appearance'
 import type { PanelRow } from './panel'
 import { Q } from './quality'
@@ -41,26 +41,37 @@ export function JointSummary({
   summary,
   fps,
   onJump,
+  onShowPlayer,
 }: {
   table: QualityTable | null
   rows: PanelRow[]
   summary: QualitySummary | null
   fps: number
   onJump: (row: PanelRow, frame: number) => void
+  /** scrolls the player into view and focuses it, for after a jump (check round 1, finding 6) */
+  onShowPlayer: () => void
 }) {
   const lines: SummaryRow[] = useMemo(() => {
     if (table) return rowsFromTable(table, rows)
     if (summary) return rowsFromSummary(summary, rows.length > 0 ? rows : null)
     return []
   }, [table, rows, summary])
+  // where the last jump went, said next to the table: the player and panel that moved are above it
+  const [jumped, setJumped] = useState<string | null>(null)
+  useEffect(() => setJumped(null), [table, summary])
   if (lines.length === 0) return null
+
+  const jump = (target: PanelRow, frame: number, what: string) => {
+    onJump(target, frame)
+    setJumped(`Jumped to ${target.label}, ${what}, at ${seconds(frame, fps)}. The player and the panel above show it.`)
+  }
 
   const perFrame = table !== null
   // columns for states no joint is ever in would only add width, except the five the legend always shows
   const columns = COLUMNS.filter((c) => c.key !== 'unknown' || lines.some((l) => l.shares.unknown > 0))
 
   return (
-    <section className="jsummary" aria-labelledby="jsummary-title">
+    <section className="jsummary">
       <h2 id="jsummary-title" className="qpanel__title">
         Whole take, per joint
       </h2>
@@ -70,7 +81,7 @@ export function JointSummary({
           : 'The share of frames each joint spent in each state, from the take’s stored summary. The per-frame data is not available, so there is nothing to jump to.'}
       </p>
       <div className="jsummary__scroll" tabIndex={0} role="region" aria-labelledby="jsummary-title">
-        <table className="jsummary__table">
+        <table className="jsummary__table" aria-labelledby="jsummary-title">
           <thead>
             <tr>
               <th scope="col">Joint</th>
@@ -112,8 +123,9 @@ export function JointSummary({
                           <button
                             type="button"
                             className="jsummary__jump"
-                            onClick={() => onJump(target, line.largestError!.frame)}
-                            aria-label={`${line.label}: largest error, ${line.largestError.error.toFixed(1)} px at ${seconds(line.largestError.frame, fps)}. Jump there.`}
+                            onClick={() => jump(target, line.largestError!.frame, 'its largest error')}
+                            // the name starts with the visible text, so speech control finds it (WCAG 2.5.3)
+                            aria-label={`${line.largestError.error.toFixed(1)} px, ${seconds(line.largestError.frame, fps)}: ${line.label}, largest error. Jump there.`}
                           >
                             {line.largestError.error.toFixed(1)} px, {seconds(line.largestError.frame, fps)}
                           </button>
@@ -126,8 +138,8 @@ export function JointSummary({
                           <button
                             type="button"
                             className="jsummary__jump"
-                            onClick={() => onJump(target, line.longestGap!.frame)}
-                            aria-label={`${line.label}: longest gap, ${gapText(line.longestGap)} at ${seconds(line.longestGap.frame, fps)}. Jump there.`}
+                            onClick={() => jump(target, line.longestGap!.frame, 'the start of its longest gap')}
+                            aria-label={`${gapText(line.longestGap)}, ${seconds(line.longestGap.frame, fps)}: ${line.label}, longest gap. Jump there.`}
                           >
                             {gapText(line.longestGap)}, {seconds(line.longestGap.frame, fps)}
                           </button>
@@ -143,6 +155,18 @@ export function JointSummary({
           </tbody>
         </table>
       </div>
+      {perFrame && (
+        <div className="jsummary__status" role="status">
+          {jumped && (
+            <>
+              <span>{jumped}</span>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={onShowPlayer}>
+                Go to the player
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </section>
   )
 }

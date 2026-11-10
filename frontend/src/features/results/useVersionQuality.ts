@@ -3,6 +3,7 @@
 // chooseQualitySource (qualitySource.ts, tested); this hook only fetches and checks what it picks.
 import { useEffect, useState } from 'react'
 import type { ApiVersionResults } from '@/lib/motions'
+import { DjangoError } from '@/lib/django'
 import { getVersionQuality } from '@/lib/motions'
 import { checkQualityFile } from './qualityFile'
 import type { QualityFile } from './qualityFile'
@@ -19,6 +20,22 @@ export type QualityLoad =
   | { kind: 'missing'; reason: string; canRetry?: boolean }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/**
+ * Words for a failed load of the server's file, and whether asking again could help: not after the
+ * login has ended, nor when the file is gone (check round 1, Fable's note on a 401 or 403).
+ */
+function serverFailure(err: unknown): QualityLoad {
+  const status = err instanceof DjangoError ? err.status : null
+  const neutral = 'The skeleton is shown in a neutral colour.'
+  if (status === 401 || status === 403) {
+    return { kind: 'missing', reason: `Your login session has ended, so the joint quality could not be loaded. Log in again to see it. ${neutral}` }
+  }
+  if (status === 404) {
+    return { kind: 'missing', reason: `The quality file is no longer on the server. ${neutral}` }
+  }
+  return { kind: 'missing', canRetry: true, reason: `The joint quality could not be loaded (${message(err)}). ${neutral}` }
+}
 
 export function useVersionQuality(input: {
   motionId: string | undefined
@@ -71,14 +88,11 @@ export function useVersionQuality(input: {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setLoad({
-          kind: 'missing',
-          canRetry: from === 'server',
-          reason:
-            from === 'server'
-              ? `The joint quality could not be loaded (${message(err)}). The skeleton is shown in a neutral colour.`
-              : `The quality sample file could not be loaded (${message(err)}).`,
-        })
+        if (from === 'sample') {
+          setLoad({ kind: 'missing', reason: `The quality sample file could not be loaded (${message(err)}).` })
+          return
+        }
+        setLoad(serverFailure(err))
       })
     return () => controller.abort()
     // `source` is summed up by `key`

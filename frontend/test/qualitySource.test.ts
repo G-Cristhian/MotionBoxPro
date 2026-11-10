@@ -45,6 +45,8 @@ test('when the results call failed, the reason says so', () => {
   const none = chooseQualitySource({ frames: 10, results: null, resultsProblem: 'Camera positions could not be loaded (x).' })
   assert.equal(none.kind, 'none')
   assert.ok(none.kind === 'none' && /could not be checked/.test(none.reason))
+  // the server may have answered with an error, so the words must not blame the connection
+  assert.ok(none.kind === 'none' && !/did not answer/.test(none.reason) && /try again/.test(none.reason))
 })
 
 test('when the results call failed and the development sample is set, the sample is used', () => {

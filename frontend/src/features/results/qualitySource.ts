@@ -27,7 +27,11 @@ export function chooseQualitySource(input: {
   if (!results && !resultsProblem) return { kind: 'wait' }
   if (sampleUrl) return { kind: 'sample', url: sampleUrl }
   if (!results) {
-    return { kind: 'none', reason: `Whether this take has joint quality could not be checked (the server did not answer). ${NEUTRAL}` }
+    // the server may have answered with an error, so the words do not guess why (check round 1, finding 2)
+    return {
+      kind: 'none',
+      reason: `Whether this take has joint quality could not be checked, because its details did not load (see the message on the 3D view, which can try again). ${NEUTRAL}`,
+    }
   }
   const why = results.quality_reason ?? 'This take has no per-frame joint quality.'
   return { kind: 'none', reason: `${why} ${NEUTRAL}` }

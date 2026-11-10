@@ -135,7 +135,7 @@ def quality_reason(version) -> str | None:
     if quality.get("stored") is False:
         return f"The quality data was not stored: {quality.get('stored_reason') or 'no reason was recorded'}."
     if quality.get("stored") is True:
-        return "The quality file is missing from storage."
+        return "The quality file could not be found or read in storage."
     return "This version was rendered before quality data was stored."
 
 
@@ -169,7 +169,10 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
                 for camera, label in zip(cameras, camera_labels(motion, len(cameras))):
                     camera["label"] = label
 
-        has_quality = version.status == MotionVersion.Status.DONE and quality_files.exists(version)
+        # a render that recorded "not stored" never shows a file, even one that somehow remained
+        has_quality = (version.status == MotionVersion.Status.DONE
+                       and _quality_metrics(version).get("stored") is not False
+                       and quality_files.exists(version))
 
         return Response({
             "number": version.number,
@@ -203,7 +206,9 @@ class MotionVersionQualityView(OneMotionMixin, APIView):
 
     def get(self, request, motion_uuid, number):
         version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
-        body = quality_files.read(version) if version.status == MotionVersion.Status.DONE else None
+        servable = (version.status == MotionVersion.Status.DONE
+                    and _quality_metrics(version).get("stored") is not False)
+        body = quality_files.read(version) if servable else None
         if body is None:
             raise NotFound("This version has no quality file.")
 

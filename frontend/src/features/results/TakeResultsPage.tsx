@@ -259,11 +259,21 @@ export function TakeResultsPage() {
     show()
     return playback.subscribe(show)
   }, [pointed, skeleton, table])
-  // a pick in the whole-take table also moves the panel's cursor and read-out there
-  const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number } | null>(null)
+  // a pick in the whole-take table also moves the panel's cursor and read-out there; it is stamped
+  // with its take, so another version opened in place never starts on it (check round 1, flag A)
+  const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number; take: Motion } | null>(null)
   const jumpFromTable = (row: PanelRow, frame: number) => {
+    if (skeleton.kind !== 'ready') return
     jumpTo(row, frame)
-    setPanelGoTo((g) => ({ row: rows.indexOf(row), frame, seq: (g?.seq ?? 0) + 1 }))
+    const take = skeleton.motion
+    setPanelGoTo((g) => ({ row: rows.indexOf(row), frame, seq: (g?.seq ?? 0) + 1, take }))
+  }
+  const viewerRef = useRef<HTMLDivElement>(null)
+  const showPlayer = () => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    viewer.scrollIntoView({ block: 'start', behavior: lessMotion ? 'auto' : 'smooth' })
+    viewer.querySelector<HTMLElement>('.results__canvaswrap, button')?.focus({ preventScroll: true })
   }
   const jumpTo = (row: PanelRow, frame: number) => {
     if (skeleton.kind !== 'ready') return
@@ -390,6 +400,7 @@ export function TakeResultsPage() {
             <div className="results__main">
             <div
               className="results__viewer"
+              ref={viewerRef}
               onKeyDown={onKeyDown}
               role="group"
               aria-label="Take player"
@@ -480,7 +491,7 @@ export function TakeResultsPage() {
                 onJump={jumpTo}
                 onPlaybackKey={onKeyDown}
                 cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}
-                goTo={panelGoTo}
+                goTo={panelGoTo && skeleton.kind === 'ready' && panelGoTo.take === skeleton.motion ? panelGoTo : null}
               />
             )}
             {skeleton.kind === 'ready' && (
@@ -491,6 +502,7 @@ export function TakeResultsPage() {
                 summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
                 fps={skeleton.playback.fps}
                 onJump={jumpFromTable}
+                onShowPlayer={showPlayer}
               />
             )}
             </div>
