@@ -116,4 +116,8 @@ What must keep working: every existing backend, Django and website test (arm O a
 
 ## Changes during the build
 
-(empty)
+- 10 November 2026, slice 1: the summary also counts an "unknown" share (a skeleton joint whose sources are not in the file, or an unknown letter), so every joint's shares add up to 1, and the summary carries `format: 1`. The render's notes are `metrics.quality.stored` and `metrics.quality.stored_reason` (the plan said "`quality.stored: false` with a reason"). A quality file whose frame count differs from the skeleton's is not stored (a reason is recorded), the same check the page makes.
+- 10 November 2026, slice 2: the quality choice lives in a pure function, `qualitySource.ts`, with its own test, and the hook (`useVersionQuality.ts`) only fetches what it picks; the plan allowed either. The hook adds "Try again" when the server's file fails to load. The table's summary-rows code is a new `summary.ts`, as the plan allowed. `.env.example` now describes the sample setting as a fallback.
+- 10 November 2026, stage 5: a table jump moved the player and picked the joint, but the panel's cursor and read-out stayed where they were. Plan 1.7 asks for the jump to reach "the view and the panel", so `QualityPanel` gained a `goTo` prop that moves its cursor. The gap wording now says "filled in", "not tracked", or "filled in or not tracked" by what the run holds, and the jump links may wrap so the table fits a desktop panel without scrolling.
+- 10 November 2026, stage 5 set-up: stopping arm O's Vite on 5173 was refused by the session's permission check, so this branch's Vite ran on 5175 with a local proxy config (`frontend/.vite.o2.local.mjs`, not committed) that sends `/api` to Django on 8002. No settings change.
+- 10 November 2026, stage 5: the planted 72 s take was run again through this branch's pipeline (`checks/arm-o2/take-o2/`, 8 s), so its metrics carry the real summary.

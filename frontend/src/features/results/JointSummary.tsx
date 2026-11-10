@@ -3,7 +3,7 @@ import { QUALITY_LOOK } from './appearance'
 import type { PanelRow } from './panel'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
-import { percent, rowsFromSummary, rowsFromTable } from './summary'
+import { gapText, percent, rowsFromSummary, rowsFromTable } from './summary'
 import type { QualitySummary, Shares, SummaryRow } from './summary'
 
 const COLUMNS: { key: keyof Shares; q: QualityClass }[] = [
@@ -98,16 +98,16 @@ export function JointSummary({
                 <tr key={line.rig}>
                   <th scope="row">{line.label}</th>
                   {columns.map((c) => (
-                    <td key={c.key} className="jsummary__num mono">
+                    <td key={c.key} className="jsummary__num">
                       {percent(line.shares[c.key])}
                     </td>
                   ))}
-                  <td className="jsummary__num mono">
+                  <td className="jsummary__num">
                     {line.meanError === null ? 'none' : `${line.meanError.toFixed(1)} px`}
                   </td>
                   {perFrame && (
                     <>
-                      <td>
+                      <td className="jsummary__jumpcell">
                         {line.largestError && target ? (
                           <button
                             type="button"
@@ -115,13 +115,13 @@ export function JointSummary({
                             onClick={() => onJump(target, line.largestError!.frame)}
                             aria-label={`${line.label}: largest error, ${line.largestError.error.toFixed(1)} px at ${seconds(line.largestError.frame, fps)}. Jump there.`}
                           >
-                            {line.largestError.error.toFixed(1)} px at {seconds(line.largestError.frame, fps)}
+                            {line.largestError.error.toFixed(1)} px, {seconds(line.largestError.frame, fps)}
                           </button>
                         ) : (
                           'never measured'
                         )}
                       </td>
-                      <td>
+                      <td className="jsummary__jumpcell">
                         {line.longestGap && target ? (
                           <button
                             type="button"
@@ -129,7 +129,7 @@ export function JointSummary({
                             onClick={() => onJump(target, line.longestGap!.frame)}
                             aria-label={`${line.label}: longest gap, ${gapText(line.longestGap)} at ${seconds(line.longestGap.frame, fps)}. Jump there.`}
                           >
-                            {gapText(line.longestGap)} at {seconds(line.longestGap.frame, fps)}
+                            {gapText(line.longestGap)}, {seconds(line.longestGap.frame, fps)}
                           </button>
                         ) : (
                           'none'
@@ -145,9 +145,4 @@ export function JointSummary({
       </div>
     </section>
   )
-}
-
-function gapText(gap: { frames: number; untracked: boolean }) {
-  const what = gap.untracked ? 'not tracked or filled in' : 'filled in'
-  return `${gap.frames} ${gap.frames === 1 ? 'frame' : 'frames'} ${what}`
 }

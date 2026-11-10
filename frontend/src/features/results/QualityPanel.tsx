@@ -43,6 +43,7 @@ export function QualityPanel({
   onJump,
   onPlaybackKey,
   cameraLabels,
+  goTo,
 }: {
   rows: PanelRow[]
   table: QualityTable | null
@@ -55,6 +56,8 @@ export function QualityPanel({
   onPlaybackKey: (e: KeyboardEvent<HTMLElement>) => void
   /** camera id -> the page's name for it ("Camera 2 · Left phone"), as in the scene and the camera list */
   cameraLabels: Record<string, string>
+  /** a cell picked elsewhere (the whole-take table): the cursor and the read-out move there; `seq` repeats a pick */
+  goTo?: { row: number; frame: number; seq: number } | null
 }) {
   const [camera, setCamera] = useState('all')
   const [cursor, setCursor] = useState<Cursor>({ row: 0, frame: 0 })
@@ -65,6 +68,13 @@ export function QualityPanel({
   const nowLine = useRef<HTMLDivElement>(null)
   const frames = playback.frames
   const ready = table !== null && file !== null
+
+  useEffect(() => {
+    if (!goTo || goTo.row < 0 || goTo.row >= rows.length) return
+    setCursor({ row: goTo.row, frame: Math.min(Math.max(goTo.frame, 0), Math.max(frames - 1, 0)) })
+    setHover(null)
+    // rows and frames only bound the pick; a new pick is a new seq
+  }, [goTo?.seq])
 
   // each row's class on every frame, for the picked view (all cameras, or one)
   const classes = useMemo(() => {

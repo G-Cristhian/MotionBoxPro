@@ -259,6 +259,12 @@ export function TakeResultsPage() {
     show()
     return playback.subscribe(show)
   }, [pointed, skeleton, table])
+  // a pick in the whole-take table also moves the panel's cursor and read-out there
+  const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number } | null>(null)
+  const jumpFromTable = (row: PanelRow, frame: number) => {
+    jumpTo(row, frame)
+    setPanelGoTo((g) => ({ row: rows.indexOf(row), frame, seq: (g?.seq ?? 0) + 1 }))
+  }
   const jumpTo = (row: PanelRow, frame: number) => {
     if (skeleton.kind !== 'ready') return
     skeleton.playback.scrub(frame / skeleton.playback.fps)
@@ -474,6 +480,7 @@ export function TakeResultsPage() {
                 onJump={jumpTo}
                 onPlaybackKey={onKeyDown}
                 cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}
+                goTo={panelGoTo}
               />
             )}
             {skeleton.kind === 'ready' && (
@@ -483,7 +490,7 @@ export function TakeResultsPage() {
                 // the stored summary stands in only once the per-frame file is known to be missing
                 summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
                 fps={skeleton.playback.fps}
-                onJump={jumpTo}
+                onJump={jumpFromTable}
               />
             )}
             </div>

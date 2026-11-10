@@ -9,7 +9,7 @@ import { panelRows } from '../src/features/results/panel.ts'
 import { buildQualityTable } from '../src/features/results/quality.ts'
 import { checkQualityFile } from '../src/features/results/qualityFile.ts'
 import type { QualityFile } from '../src/features/results/qualityFile.ts'
-import { percent, rowsFromSummary, rowsFromTable } from '../src/features/results/summary.ts'
+import { gapText, percent, rowsFromSummary, rowsFromTable } from '../src/features/results/summary.ts'
 import type { QualitySummary } from '../src/features/results/summary.ts'
 
 const DATA = new URL('../../backend/tests/data/', import.meta.url)
@@ -57,11 +57,11 @@ test('the largest error points at the frame with the largest measured error', ()
 
 test('the longest gap points at the start of the longest run of filled-in or untracked frames', () => {
   const knee = tableRows().find((r) => r.rig === 'LeftKnee')!
-  assert.deepEqual(knee.longestGap, { frame: 6, frames: 2, untracked: true })
+  assert.deepEqual(knee.longestGap, { frame: 6, frames: 2, untrackedFrames: 1 })
   const head = tableRows().find((r) => r.rig === 'Head')!
-  assert.deepEqual(head.longestGap, { frame: 4, frames: 1, untracked: false })
+  assert.deepEqual(head.longestGap, { frame: 4, frames: 1, untrackedFrames: 0 })
   const hip = tableRows().find((r) => r.rig === 'Hip')!
-  assert.deepEqual(hip.longestGap, { frame: 0, frames: 8, untracked: true })
+  assert.deepEqual(hip.longestGap, { frame: 0, frames: 8, untrackedFrames: 8 })
   // a joint with no quality data has no gap to point at
   assert.equal(tableRows().find((r) => r.rig === 'Spine')!.longestGap, null)
 })
@@ -71,7 +71,7 @@ test('the earliest of two equal gaps or errors is the one pointed at', () => {
   file.state.LEFT_KNEE = 'gfgfgggg'
   file.error_cpx.LEFT_KNEE = [500, null, 500, null, 100, 100, 100, 100]
   const knee = tableRows(file).find((r) => r.rig === 'LeftKnee')!
-  assert.deepEqual(knee.longestGap, { frame: 1, frames: 1, untracked: false })
+  assert.deepEqual(knee.longestGap, { frame: 1, frames: 1, untrackedFrames: 0 })
   assert.deepEqual(knee.largestError, { frame: 0, error: 5 })
 })
 
@@ -113,4 +113,10 @@ test('a tiny share never reads as 0% and a nearly whole one never as 100%', () =
   assert.equal(percent(0.25), '25%')
   assert.equal(percent(0.996), '>99%')
   assert.equal(percent(1), '100%')
+})
+
+test('a gap is worded by what it holds', () => {
+  assert.equal(gapText({ frames: 2, untrackedFrames: 0 }), '2 frames filled in')
+  assert.equal(gapText({ frames: 1, untrackedFrames: 1 }), '1 frame not tracked')
+  assert.equal(gapText({ frames: 41, untrackedFrames: 9 }), '41 frames filled in or not tracked')
 })

@@ -529,6 +529,11 @@
 .jsummary__table .jsummary__num {
   text-align: right;
 }
+.jsummary__table .jsummary__jumpcell {
+  /* the jump links may wrap, so the table fits a desktop panel without scrolling */
+  white-space: normal;
+  min-width: 9em;
+}
 .jsummary__swatch {
   display: inline-block;
   width: 10px;
@@ -542,6 +547,7 @@
   background: none;
   border: none;
   padding: 4px 0;
+  text-align: left;
   min-height: 24px;
   font: inherit;
   color: var(--purple);

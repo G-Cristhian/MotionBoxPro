@@ -39,8 +39,8 @@ export interface SummaryRow {
   meanError: number | null
   /** the measured frame with the largest error (the earliest on a tie); null if never measured or unknown */
   largestError: { frame: number; error: number } | null
-  /** the longest run of filled-in or untracked frames (the earliest on a tie), and whether any of it had no position */
-  longestGap: { frame: number; frames: number; untracked: boolean } | null
+  /** the longest run of filled-in or untracked frames (the earliest on a tie), and how many of them had no position */
+  longestGap: { frame: number; frames: number; untrackedFrames: number } | null
   /** the panel row to jump to, when the skeleton has loaded */
   panelRow: PanelRow | null
 }
@@ -67,20 +67,21 @@ export function rowsFromTable(table: QualityTable, rows: PanelRow[]): SummaryRow
     let largestError: SummaryRow['largestError'] = null
     let longestGap: SummaryRow['longestGap'] = null
     let runStart = -1
-    let runUntracked = false
+    let runUntracked = 0
     const closeRun = (end: number) => {
       if (runStart < 0) return
       const length = end - runStart
-      if (!longestGap || length > longestGap.frames) longestGap = { frame: runStart, frames: length, untracked: runUntracked }
+      if (!longestGap || length > longestGap.frames)
+        longestGap = { frame: runStart, frames: length, untrackedFrames: runUntracked }
       runStart = -1
-      runUntracked = false
+      runUntracked = 0
     }
     for (let f = 0; f < frames; f++) {
       const cls = table.jointClass(f, row.jointIndex)
       counts[SHARE_OF[cls] ?? 'unknown']++
       if (isGap(cls)) {
         if (runStart < 0) runStart = f
-        if (cls === Q.Untracked) runUntracked = true
+        if (cls === Q.Untracked) runUntracked++
         continue
       }
       closeRun(f)
@@ -141,6 +142,13 @@ export function rowsFromSummary(summary: QualitySummary, rows: PanelRow[] | null
       panelRow: rows?.find((r) => r.rig === rig) ?? null,
     }
   })
+}
+
+/** "2 frames filled in", "1 frame not tracked", "41 frames filled in or not tracked". */
+export function gapText(gap: { frames: number; untrackedFrames: number }): string {
+  const what =
+    gap.untrackedFrames === 0 ? 'filled in' : gap.untrackedFrames === gap.frames ? 'not tracked' : 'filled in or not tracked'
+  return `${gap.frames} ${gap.frames === 1 ? 'frame' : 'frames'} ${what}`
 }
 
 /**
