@@ -14,6 +14,7 @@ import {
   type ApiVersionResults,
 } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
+import { loadTake } from './loadTake'
 import { createPlayback } from './playback'
 import type { Playback } from './playback'
 import { startPlaybackLoop } from './playbackLoop'
@@ -44,6 +45,10 @@ type SkeletonLoad =
 function errorLoad(err: unknown): MotionLoad {
   if (err instanceof DjangoError) return { kind: 'error', status: err.status, message: err.message }
   return { kind: 'error', status: 0, message: err instanceof Error ? err.message : String(err) }
+}
+
+function camerasFailed(err: unknown) {
+  return `Camera positions could not be loaded (${err instanceof Error ? err.message : String(err)}).`
 }
 
 /** True when the user asked for less movement, in the browser or in this site's settings. */
@@ -78,31 +83,42 @@ export function TakeResultsPage() {
   const [sceneCrashed, setSceneCrashed] = useState(false)
   const webgl = useMemo(hasWebGL, [])
 
+  // each load gets a number; a reply that arrives after a newer one has been applied is dropped,
+  // so a slow poll cannot put an old status back on screen
+  const latestLoad = useRef(0)
+  // a poll that failed while waiting: the page keeps waiting and keeps asking, and says so
+  const [pollProblem, setPollProblem] = useState<string | null>(null)
+
   const fetchMotion = useCallback(
-    async (signal: { cancelled: boolean }) => {
+    async (signal: { cancelled: boolean }, mode: 'load' | 'poll') => {
       if (!motionId) return
-      const number = numberParam && /^\d+$/.test(numberParam) ? Number(numberParam) : null
-      const [motion, versionResults] = await Promise.allSettled([
-        getMotion(motionId),
-        number === null ? Promise.reject(new Error('No such version')) : getVersionResults(motionId, number),
-      ])
-      if (signal.cancelled) return
-      if (motion.status === 'rejected') {
-        setLoad(errorLoad(motion.reason))
+      const id = ++latestLoad.current
+      const out = await loadTake(
+        { getMotion: () => getMotion(motionId), getResults: (number) => getVersionResults(motionId, number) },
+        numberParam,
+      )
+      if (signal.cancelled || id !== latestLoad.current) return
+      if (!out.motion) {
+        if (mode === 'poll') {
+          const reason = out.motionError
+          setPollProblem(
+            `Lost contact with the server (${reason instanceof Error ? reason.message : String(reason)}). Still trying every few seconds.`,
+          )
+        } else {
+          setLoad(errorLoad(out.motionError))
+        }
         return
       }
-      setDetail(motion.value)
-      if (versionResults.status === 'fulfilled') {
-        setResults(versionResults.value)
+      setPollProblem(null)
+      setDetail(out.motion)
+      if (out.results) {
+        setResults(out.results)
         setResultsProblem(null)
-      } else {
+      } else if (out.resultsError !== undefined) {
         setResults(null)
-        const reason = versionResults.reason
-        setResultsProblem(
-          `Camera positions could not be loaded (${reason instanceof Error ? reason.message : String(reason)}).`,
-        )
+        setResultsProblem(camerasFailed(out.resultsError))
       }
-      setLoad({ kind: 'loaded', versions: motion.value.versions })
+      setLoad({ kind: 'loaded', versions: out.motion.versions })
     },
     [motionId, numberParam],
   )
@@ -111,11 +127,29 @@ export function TakeResultsPage() {
   useEffect(() => {
     const signal = { cancelled: false }
     setLoad({ kind: 'loading' })
-    void fetchMotion(signal)
+    setResults(null)
+    setResultsProblem(null)
+    setPollProblem(null)
+    void fetchMotion(signal, 'load')
     return () => {
       signal.cancelled = true
     }
   }, [fetchMotion, attempt])
+
+  // "Try again" on the cameras: asks results/ alone, leaving the skeleton playing
+  const [retryingCameras, setRetryingCameras] = useState(false)
+  const retryCameras = async () => {
+    if (!motionId || !numberParam) return
+    setRetryingCameras(true)
+    try {
+      setResults(await getVersionResults(motionId, Number(numberParam)))
+      setResultsProblem(null)
+    } catch (err) {
+      setResultsProblem(camerasFailed(err))
+    } finally {
+      setRetryingCameras(false)
+    }
+  }
 
   const state = viewState(load, numberParam)
 
@@ -124,7 +158,7 @@ export function TakeResultsPage() {
   useEffect(() => {
     if (!processing) return
     const signal = { cancelled: false }
-    const id = window.setInterval(() => void fetchMotion(signal), POLL_MS)
+    const id = window.setInterval(() => void fetchMotion(signal, 'poll'), POLL_MS)
     return () => {
       signal.cancelled = true
       window.clearInterval(id)
@@ -260,6 +294,11 @@ export function TakeResultsPage() {
             ). The results will show here when it has finished.
           </p>
         )}
+        {state.kind === 'processing' && pollProblem && (
+          <p className="results__notice results__notice--problem" role="alert">
+            {pollProblem}
+          </p>
+        )}
         {state.kind === 'failed' && (
           <div className="results__notice results__notice--problem" role="alert">
             <AlertIcon />
@@ -331,9 +370,20 @@ export function TakeResultsPage() {
                 )}
                 {webgl && !sceneCrashed && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
                 {skeleton.kind === 'ready' && cameraProblem && (
-                  <p className="results__scene-notice" role="status">
-                    {cameraProblem}
-                  </p>
+                  <div className="results__scene-notice" role="status">
+                    <span>{cameraProblem}</span>
+                    {/* a failed call can be asked again; a take without camera data cannot */}
+                    {!results && resultsProblem && (
+                      <button
+                        type="button"
+                        className="btn btn--white btn--sm"
+                        onClick={() => void retryCameras()}
+                        disabled={retryingCameras}
+                      >
+                        {retryingCameras ? 'Trying…' : 'Try again'}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}

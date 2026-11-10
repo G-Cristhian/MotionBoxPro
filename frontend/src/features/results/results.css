@@ -240,6 +240,10 @@
   background: rgba(14, 17, 22, 0.9);
   color: #f2f3f6;
   font-size: calc(13px * var(--font-scale));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 /* the camera list beside the view */
