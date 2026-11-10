@@ -167,3 +167,36 @@ export function readout(
   const note = rejected ? ' (the cameras disagreed so much it was dropped)' : ''
   return `${where}: ${error.toFixed(2)} px, ${className(cls)}${note}; ${counted} of ${file.cameras.length} cameras counted`
 }
+
+/** What the pointer is over in the 3D view. */
+export type SceneTarget = { kind: 'joint'; index: number } | { kind: 'bone'; index: number }
+
+/** The skeleton joint a .bvh joint name shows, in words ("RightAnkleEnd" reads as the right ankle). */
+function jointWords(bvhName: string) {
+  if (bvhName === 'NeckEnd') return 'Head'
+  return labelOf(bvhName.endsWith('End') ? bvhName.slice(0, -3) : bvhName)
+}
+
+/**
+ * The words for the joint or bone under the pointer in the 3D view, on this frame, so a limb's
+ * colour never stands alone (SPEC done check 8): "Right knee: 7.20 px, so-so".
+ */
+export function sceneReadout(
+  table: QualityTable | null,
+  joints: string[],
+  bones: [number, number][],
+  target: SceneTarget,
+  frame: number,
+): string {
+  if (target.kind === 'joint') {
+    const name = jointWords(joints[target.index] ?? '')
+    if (!table) return `${name}: quality not recorded`
+    const cls = table.jointClass(frame, target.index)
+    const error = table.errorAt(frame, target.index)
+    return error === null ? `${name}: ${className(cls)}` : `${name}: ${error.toFixed(2)} px, ${className(cls)}`
+  }
+  const [a, b] = bones[target.index] ?? [0, 0]
+  const words = `${jointWords(joints[a] ?? '')} to ${jointWords(joints[b] ?? '').toLowerCase()}`
+  if (!table) return `${words}: quality not recorded`
+  return `${words}: ${className(table.boneClass(frame, target.index))} (the worse of its two joints)`
+}

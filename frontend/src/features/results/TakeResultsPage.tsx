@@ -15,8 +15,9 @@ import {
 } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { createReplyGate, loadTake } from './loadTake'
-import { panelRows } from './panel'
-import type { PanelRow } from './panel'
+import { panelRows, sceneReadout } from './panel'
+import type { PanelRow, SceneTarget } from './panel'
+import { frameAt } from './playback'
 import { buildQualityTable } from './quality'
 import { QualityPanel } from './QualityPanel'
 import { QualityLegend } from './QualityLegend'
@@ -273,6 +274,21 @@ export function TakeResultsPage() {
   // the panel's rows, and the joint picked in it (drawn larger in the 3D view)
   const rows = useMemo(() => (skeleton.kind === 'ready' ? panelRows(skeleton.motion.joints) : []), [skeleton])
   const [selectedJoint, setSelectedJoint] = useState<number | null>(null)
+  // the joint or bone under the pointer in the 3D view, and its words, kept current during playback
+  const [pointed, setPointed] = useState<SceneTarget | null>(null)
+  const pointedText = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (!pointed || skeleton.kind !== 'ready') return
+    const { motion, playback } = skeleton
+    const show = () => {
+      if (pointedText.current) {
+        const f = frameAt(playback.get().time, playback.fps, playback.frames)
+        pointedText.current.textContent = sceneReadout(table, motion.joints, motion.bones, pointed, f)
+      }
+    }
+    show()
+    return playback.subscribe(show)
+  }, [pointed, skeleton, table])
   const jumpTo = (row: PanelRow, frame: number) => {
     if (skeleton.kind !== 'ready') return
     skeleton.playback.scrub(frame / skeleton.playback.fps)
@@ -434,6 +450,7 @@ export function TakeResultsPage() {
                           calibrationGoodPx={results?.calibration_good_px ?? 3}
                           table={table}
                           selectedJoint={selectedJoint}
+                          onPoint={setPointed}
                         />
                       </div>
                     </Suspense>
@@ -452,6 +469,8 @@ export function TakeResultsPage() {
                   </div>
                 )}
                 {webgl && !sceneCrashed && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+                {/* the number behind what the pointer is over; keyboard and screen-reader users get the same from the panel */}
+                {pointed && <p ref={pointedText} className="results__pointed" aria-hidden="true" />}
                 {skeleton.kind === 'ready' && cameraProblem && (
                   <div className="results__scene-notice" role="status">
                     <span>{cameraProblem}</span>

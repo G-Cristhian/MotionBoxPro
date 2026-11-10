@@ -30,6 +30,7 @@ import { frameAt } from './playback'
 import type { Playback } from './playback'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
+import type { SceneTarget } from './panel'
 import type { ViewControls } from './sceneSupport'
 
 /** The desktop preview's look (desktop/src/renderer/viewer.ts): dark background, 6 m grid, 0.5 m cells, axes. */
@@ -58,6 +59,7 @@ export function ResultsScene({
   calibrationGoodPx,
   table,
   selectedJoint,
+  onPoint,
 }: {
   motion: Motion
   playback: Playback
@@ -69,6 +71,8 @@ export function ResultsScene({
   table: QualityTable | null
   /** the joint picked in the panel, drawn larger; null for none */
   selectedJoint: number | null
+  /** the joint or bone under the pointer, or null when it leaves */
+  onPoint: (target: SceneTarget | null) => void
 }) {
   return (
     // flat: no tone mapping, so every colour on screen is exactly its hex in appearance.ts and the
@@ -81,7 +85,7 @@ export function ResultsScene({
       <axesHelper args={[0.5]} />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
-      <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} />
+      <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} />
       {cameras?.map((camera) => (
         <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
       ))}
@@ -166,12 +170,26 @@ function Skeleton({
   playback,
   table,
   selectedJoint,
+  onPoint,
 }: {
   motion: Motion
   playback: Playback
   table: QualityTable | null
   selectedJoint: number | null
+  onPoint: (target: SceneTarget | null) => void
 }) {
+  const point = (target: SceneTarget) => (e: { stopPropagation: () => void }) => {
+    e.stopPropagation()
+    document.body.style.cursor = 'help'
+    onPoint(target)
+  }
+  const leave = () => {
+    document.body.style.cursor = ''
+    onPoint(null)
+  }
+  useEffect(() => () => {
+    document.body.style.cursor = ''
+  }, [])
   const jointRefs = useRef<(Group | null)[]>([])
   const boneRefs = useRef<(Mesh | null)[]>([])
   const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
@@ -274,6 +292,8 @@ function Skeleton({
           }}
           geometry={boneGeometry}
           material={boneMaterials[Q.Unknown]}
+          onPointerOver={point({ kind: 'bone', index: k })}
+          onPointerOut={leave}
         />
       ))}
       {motion.joints.map((name, j) => (
@@ -286,7 +306,12 @@ function Skeleton({
         >
           {/* dark outline just behind the marker, so it reads on any colour */}
           <mesh geometry={geometries[markers[j]].outline} material={outlineMaterial} position={[0, 0, -0.004]} />
-          <mesh geometry={geometries[markers[j]].fill} material={dotMaterials[Q.Unknown]} />
+          <mesh
+            geometry={geometries[markers[j]].fill}
+            material={dotMaterials[Q.Unknown]}
+            onPointerOver={point({ kind: 'joint', index: j })}
+            onPointerOut={leave}
+          />
         </group>
       ))}
     </group>

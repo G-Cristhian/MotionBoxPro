@@ -79,3 +79,26 @@ test('without quality data the readout says so', () => {
   const row = panelRows(joints)[0]
   assert.equal(readout(null, null, row, 0, 'all'), 'Right knee, 0.0 s (frame 1): quality not recorded')
 })
+
+test('pointing at a joint or a bone in the 3D view gives its words and number (done check 8)', async () => {
+  const { sceneReadout } = await import('../src/features/results/panel.ts')
+  const f2: QualityFile = {
+    ...file,
+    joints: ['RIGHT_KNEE', 'RIGHT_ANKLE'],
+    rig_sources: { RightKnee: ['RIGHT_KNEE'], RightAnkle: ['RIGHT_ANKLE'] },
+    state: { RIGHT_KNEE: 'sr', RIGHT_ANKLE: 'gf' },
+    error_cpx: { RIGHT_KNEE: [720, 1970], RIGHT_ANKLE: [150, null] },
+    per_camera_cpx: { cam0: { RIGHT_KNEE: [250, 1800], RIGHT_ANKLE: [150, null] }, cam1: { RIGHT_KNEE: [1190, null], RIGHT_ANKLE: [150, null] } },
+    used: { cam0: { RIGHT_KNEE: '10', RIGHT_ANKLE: '1-' }, cam1: { RIGHT_KNEE: '1-', RIGHT_ANKLE: '1-' } },
+  }
+  const js = ['RightKnee', 'RightAnkle', 'RightAnkleEnd']
+  const bones: [number, number][] = [
+    [0, 1],
+    [1, 2],
+  ]
+  const t = buildQualityTable(f2, js, bones)
+  assert.equal(sceneReadout(t, js, bones, { kind: 'joint', index: 0 }, 0), 'Right knee: 7.20 px, so-so')
+  assert.equal(sceneReadout(t, js, bones, { kind: 'joint', index: 1 }, 1), 'Right ankle: filled in')
+  assert.equal(sceneReadout(t, js, bones, { kind: 'bone', index: 0 }, 0), 'Right knee to right ankle: so-so (the worse of its two joints)')
+  assert.equal(sceneReadout(null, js, bones, { kind: 'joint', index: 0 }, 0), 'Right knee: quality not recorded')
+})

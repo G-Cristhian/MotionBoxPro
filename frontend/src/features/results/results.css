@@ -432,3 +432,18 @@
     min-width: 520px;
   }
 }
+
+/* what the pointer is over in the 3D view, with its number */
+.results__pointed {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  max-width: calc(100% - 260px);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.92);
+  color: #f2f3f6;
+  font-size: calc(14px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
