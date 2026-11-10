@@ -4,7 +4,15 @@ import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import { AlertIcon } from '@/components/ui/Icons'
 import { DjangoError } from '@/lib/django'
-import { getMotion, loadVersionBvhText, POSE_LABEL, SOURCE_LABEL, type ApiMotion } from '@/lib/motions'
+import {
+  getMotion,
+  getVersionResults,
+  loadVersionBvhText,
+  POSE_LABEL,
+  SOURCE_LABEL,
+  type ApiMotion,
+  type ApiVersionResults,
+} from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { createPlayback } from './playback'
 import type { Playback } from './playback'
@@ -14,6 +22,7 @@ import { viewState } from './resultsState'
 import type { MotionLoad } from './resultsState'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
+import { CameraList } from './CameraList'
 import { clockText, Transport } from './Transport'
 import { ViewButtons } from './ViewButtons'
 import '@/features/projects/projects.css'
@@ -58,6 +67,9 @@ export function TakeResultsPage() {
   const { settings } = useSettings()
   const [load, setLoad] = useState<MotionLoad>({ kind: 'loading' })
   const [detail, setDetail] = useState<ApiMotion | null>(null)
+  // cameras and progress; the view still works without them, so a failure here is only a notice
+  const [results, setResults] = useState<ApiVersionResults | null>(null)
+  const [resultsProblem, setResultsProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
   const controlsRef = useRef<ViewControls | null>(null)
@@ -66,16 +78,30 @@ export function TakeResultsPage() {
   const fetchMotion = useCallback(
     async (signal: { cancelled: boolean }) => {
       if (!motionId) return
-      try {
-        const motion = await getMotion(motionId)
-        if (signal.cancelled) return
-        setDetail(motion)
-        setLoad({ kind: 'loaded', versions: motion.versions })
-      } catch (err) {
-        if (!signal.cancelled) setLoad(errorLoad(err))
+      const number = numberParam && /^\d+$/.test(numberParam) ? Number(numberParam) : null
+      const [motion, versionResults] = await Promise.allSettled([
+        getMotion(motionId),
+        number === null ? Promise.reject(new Error('No such version')) : getVersionResults(motionId, number),
+      ])
+      if (signal.cancelled) return
+      if (motion.status === 'rejected') {
+        setLoad(errorLoad(motion.reason))
+        return
       }
+      setDetail(motion.value)
+      if (versionResults.status === 'fulfilled') {
+        setResults(versionResults.value)
+        setResultsProblem(null)
+      } else {
+        setResults(null)
+        const reason = versionResults.reason
+        setResultsProblem(
+          `Camera positions could not be loaded (${reason instanceof Error ? reason.message : String(reason)}).`,
+        )
+      }
+      setLoad({ kind: 'loaded', versions: motion.value.versions })
     },
-    [motionId],
+    [motionId, numberParam],
   )
 
   // the motion, again on "Try again"
@@ -141,6 +167,8 @@ export function TakeResultsPage() {
   }
 
   const retry = () => setAttempt((n) => n + 1)
+  // why no cameras are drawn, if none are
+  const cameraProblem = results ? results.cameras_problem : resultsProblem
   const version = detail?.versions.find((v) => String(v.number) === numberParam) ?? null
   const motionLink = motionId ? `/motions/${motionId}` : '/motions'
 
@@ -198,8 +226,13 @@ export function TakeResultsPage() {
         )}
         {state.kind === 'processing' && (
           <p className="results__notice" role="status">
-            This take is still processing ({state.status === 'queued' ? 'waiting to start' : 'running'}). The results
-            will show here when it has finished.
+            This take is still processing (
+            {state.status === 'queued'
+              ? 'waiting to start'
+              : results?.stage_label
+                ? `running: ${results.stage_label.toLowerCase()}`
+                : 'running'}
+            ). The results will show here when it has finished.
           </p>
         )}
         {state.kind === 'failed' && (
@@ -246,7 +279,13 @@ export function TakeResultsPage() {
                           </div>
                         }
                       >
-                        <ResultsScene motion={skeleton.motion} playback={skeleton.playback} controlsRef={controlsRef} />
+                        <ResultsScene
+                          motion={skeleton.motion}
+                          playback={skeleton.playback}
+                          controlsRef={controlsRef}
+                          cameras={results?.cameras ?? null}
+                          calibrationGoodPx={results?.calibration_good_px ?? 3}
+                        />
                       </Suspense>
                     </SceneErrorBoundary>
                   ) : skeleton.kind === 'error' ? null : (
@@ -264,6 +303,11 @@ export function TakeResultsPage() {
                   </div>
                 )}
                 {webgl && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+                {skeleton.kind === 'ready' && cameraProblem && (
+                  <p className="results__scene-notice" role="status">
+                    {cameraProblem}
+                  </p>
+                )}
               </div>
               {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}
               <p className="results__keys" id="results-keys">
@@ -303,6 +347,12 @@ export function TakeResultsPage() {
                   </>
                 )}
               </dl>
+              <h2 className="eyebrow">Cameras and calibration error</h2>
+              <CameraList
+                cameras={results?.cameras ?? null}
+                problem={cameraProblem}
+                goodPx={results?.calibration_good_px ?? 3}
+              />
               <p className="results__back">
                 <Link to={motionLink}>Back to the motion</Link>
               </p>

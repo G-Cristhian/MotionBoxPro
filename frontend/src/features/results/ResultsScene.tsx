@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { MutableRefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls } from '@react-three/drei'
-import { Mesh, MeshStandardMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three'
+import { Html, OrbitControls } from '@react-three/drei'
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  LineBasicMaterial,
+  LineDashedMaterial,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Quaternion,
+  Vector3,
+} from 'three'
 import { motionBounds, samplePositions } from '@/features/viewer/motion'
 import type { Motion } from '@/features/viewer/motion'
+import { cameraNote, cameraPyramid, sceneBox } from './cameras'
+import type { ViewCamera } from './cameras'
 import { frameBox, orbitAround, zoomBy } from './framing'
 import type { Vec3 } from './framing'
 import type { Playback } from './playback'
@@ -16,6 +28,11 @@ const GRID_MAIN = 0x3a4250
 const GRID_CELL = 0x242a33
 /** The skeleton's colour until the quality colours exist: light grey, 11.5:1 against the background. */
 const NEUTRAL = '#c9ced8'
+/** Cameras: light grey; a camera to check: vermillion, dashed, with its number in words (3.9:1 or more on the background). */
+const CAMERA_OK = '#b8bfcc'
+const CAMERA_CHECK = '#d55e00'
+/** How far the view pyramid reaches in front of each camera, metres. */
+const PYRAMID_DEPTH = 0.5
 const MIN_DISTANCE = 0.5
 const MAX_DISTANCE = 60
 const FOV = 45
@@ -29,10 +46,15 @@ export function ResultsScene({
   motion,
   playback,
   controlsRef,
+  cameras,
+  calibrationGoodPx,
 }: {
   motion: Motion
   playback: Playback
   controlsRef: MutableRefObject<ViewControls | null>
+  /** where each camera stood; null when there are none to draw */
+  cameras: ViewCamera[] | null
+  calibrationGoodPx: number
 }) {
   return (
     <Canvas className="results__canvas" camera={{ fov: FOV, near: 0.05, far: 200 }}>
@@ -42,8 +64,11 @@ export function ResultsScene({
       <gridHelper args={[6, 12, GRID_MAIN, GRID_CELL]} />
       <axesHelper args={[0.5]} />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
-      <ViewRig motion={motion} controlsRef={controlsRef} />
+      <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
       <Skeleton motion={motion} playback={playback} />
+      {cameras?.map((camera) => (
+        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
+      ))}
     </Canvas>
   )
 }
@@ -54,17 +79,25 @@ interface OrbitLike {
 }
 
 /** Frames the take when it loads and gives the view buttons their handles on the camera. */
-function ViewRig({ motion, controlsRef }: { motion: Motion; controlsRef: MutableRefObject<ViewControls | null> }) {
+function ViewRig({
+  motion,
+  cameras,
+  controlsRef,
+}: {
+  motion: Motion
+  cameras: ViewCamera[] | null
+  controlsRef: MutableRefObject<ViewControls | null>
+}) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
   const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
   const size = useThree((s) => s.size)
   const aspect = size.width / Math.max(size.height, 1)
   const start = useMemo(() => {
-    const { min, max } = motionBounds(motion)
-    // the floor at the take's feet is part of the picture too
+    // the skeleton over the whole take, every camera, and the floor under them
+    const { min, max } = sceneBox(motionBounds(motion), cameras)
     return frameBox([min[0], Math.min(min[1], 0), min[2]] as Vec3, max as Vec3, FOV, aspect)
     // the start view is fixed when the take loads; resizing keeps the user's view
-  }, [motion])
+  }, [motion, cameras])
 
   useEffect(() => {
     const apply = (position: Vec3, target: Vec3) => {
@@ -160,6 +193,49 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
           <sphereGeometry args={[0.03, 16, 12]} />
         </mesh>
       ))}
+    </group>
+  )
+}
+
+/** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
+function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }) {
+  const check = camera.calibration_ok === false
+  const pyramid = useMemo(() => cameraPyramid(camera, PYRAMID_DEPTH), [camera])
+  const geometry = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(pyramid.segments.flat(2), 3))
+    return g
+  }, [pyramid])
+  const material = useMemo(
+    () =>
+      check
+        ? new LineDashedMaterial({ color: CAMERA_CHECK, dashSize: 0.05, gapSize: 0.03 })
+        : new LineBasicMaterial({ color: CAMERA_OK }),
+    [check],
+  )
+  useEffect(() => () => geometry.dispose(), [geometry])
+  useEffect(() => () => material.dispose(), [material])
+
+  return (
+    <group>
+      <lineSegments
+        geometry={geometry}
+        material={material}
+        onUpdate={(line) => {
+          if (check) line.computeLineDistances()
+        }}
+      />
+      <mesh position={camera.position}>
+        <boxGeometry args={[0.06, 0.06, 0.06]} />
+        <meshBasicMaterial color={check ? CAMERA_CHECK : CAMERA_OK} />
+      </mesh>
+      <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+        <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>
+          {check && <span aria-hidden="true">⚠ </span>}
+          {camera.label}
+          {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
+        </div>
+      </Html>
     </group>
   )
 }

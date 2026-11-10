@@ -207,3 +207,81 @@
     flex: 1;
   }
 }
+
+/* camera names in the 3D view (drawn by three.js's HTML overlay, so they never take the pointer) */
+.results__camlabel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.86);
+  color: #f2f3f6;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+  transform: translateY(-60%);
+}
+.results__camlabel--check {
+  border: 2px solid #d55e00;
+}
+.results__camlabel-note {
+  font-weight: 600;
+  color: #ffd9c2;
+}
+/* why no cameras are drawn */
+.results__scene-notice {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.9);
+  color: #f2f3f6;
+  font-size: calc(13px * var(--font-scale));
+}
+
+/* the camera list beside the view */
+.results__muted {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.results__cameras {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.results__camera {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+}
+.results__camera--check {
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  border: 2px solid #b34f00;
+  background: #fff4ec;
+}
+.results__camera--check svg {
+  grid-row: span 2;
+  color: #b34f00;
+  margin-top: 2px;
+}
+.results__camera-name {
+  font-weight: 700;
+}
+.results__camera-note {
+  color: var(--ink-2);
+}
+.results__camera--check .results__camera-note {
+  color: #8a3c00;
+  font-weight: 700;
+}

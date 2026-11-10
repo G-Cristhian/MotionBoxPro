@@ -18,7 +18,7 @@ from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sy
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
 from tests import bvh_reader
 from tests.synthetic_scene import (PERFORMER_HEIGHT_M, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
-                                   joint_errors, mpjpe, project)
+                                   joint_errors, mpjpe, project, rigid_align)
 
 SHORT = Routine(stand_s=2.0, walk_s=6.0, perform_s=3.0)
 REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
@@ -27,6 +27,11 @@ REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 # random generator. Most results here barely move with it, but the narrow baseline's error swings
 # widely (narrow/wide ratio 2.8 to 12 over seeds 0-39); seed 0 gives the median, 5.0.
 CALIBRATION_SEED = 0
+
+# Camera placement against the truth, after rigid alignment: measured 0.2 to 0.3 cm and under
+# 0.03 degrees on 10 November 2026 (seed 0, REALISTIC noise), then about seven times headroom.
+CAMERA_POSITION_TOLERANCE_M = 0.02
+CAMERA_DIRECTION_TOLERANCE_DEG = 1.0
 
 
 def seed_calibration():
@@ -155,6 +160,32 @@ def test_full_stage2_with_realistic_noise(angles):
     assert c0[2] > 0 and abs(np.linalg.norm(c0) - np.linalg.norm(camera_centre(scene.rig().cameras[0]))) < 1.5
 
 
+def test_estimated_cameras_stand_where_the_scene_put_them(tmp_path):
+    """
+    The results view draws the calibrated cameras (view_cameras.py) beside the skeleton. After
+    the same rigid alignment that maps the estimated joints onto the truth, each camera must sit
+    where the scene put it and face the same way (SPEC done check 2).
+    """
+    import json
+    from mocap_pipeline.io import save_rig
+    from mocap_pipeline.view_cameras import cameras_for_view
+
+    scene = Scene(routine=SHORT, noise=REALISTIC)
+    pose, rig = stage2(scene)
+    save_rig(rig, str(tmp_path / "calibration.json"))
+    view = cameras_for_view(json.loads((tmp_path / "calibration.json").read_text()))
+    R, t = rigid_align(pose.points, scene.truth())
+    for est, true in zip(view["cameras"], scene.rig().cameras):
+        position = R @ np.asarray(est["position"]) + t
+        forward = R @ np.asarray(est["forward"])
+        true_forward = true.R.T @ np.array([0.0, 0.0, 1.0])
+        miss = np.linalg.norm(position - camera_centre(true))
+        turn = np.degrees(np.arccos(np.clip(forward @ true_forward, -1, 1)))
+        print(f"{est['camera_id']}: {miss * 100:.1f} cm, {turn:.2f} deg")
+        assert miss < CAMERA_POSITION_TOLERANCE_M, est["camera_id"]
+        assert turn < CAMERA_DIRECTION_TOLERANCE_DEG, est["camera_id"]
+
+
 def test_narrow_baseline_is_much_worse_than_the_protocol_arc():
     narrow = Scene(routine=SHORT, angles_deg=(-5, 5), noise=Noise(pixel_sigma=1.5))
     wide = Scene(routine=SHORT, angles_deg=(-35, 35), noise=Noise(pixel_sigma=1.5))
@@ -271,6 +302,12 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
     truth_rig = skeleton.rig_joint_positions(scene.truth_pose(np.array([f["t"] for f in frames])))
     al_bvh, _, _ = aligned_mpjpe(fk_pts, truth_rig)
     assert al_bvh < 0.03
+    # the skeleton file keeps the world position: its root is the midpoint of the hips in out3d.json,
+    # so the results view can draw the cameras beside it without moving either
+    first = frames[0]["landmarks"]
+    hips = (np.array([first["LEFT_HIP"][k] for k in "xyz"]) + np.array([first["RIGHT_HIP"][k] for k in "xyz"])) / 2
+    print(f"BVH root vs out3d.json hips, frame 0: {np.linalg.norm(fk['Hip'][0] - hips) * 100:.2f} cm")
+    assert np.linalg.norm(fk["Hip"][0] - hips) < 0.01
     # resume works on the files it just wrote
     run_pipeline.run(list(recorded), str(out), performer_height_m=PERFORMER_HEIGHT_M, model_path="unused",
                      camera=["webcam"] * 3, fov=[65.0] * 3, clap_times=scene.clap_times(),

@@ -1,5 +1,6 @@
 import { DJANGO_URL, DjangoError, djangoJson } from '@/lib/django'
 import type { Accent, Motion } from '@/types'
+import type { ViewCamera } from '@/features/results/cameras'
 
 /** A performer, as a motion lists them. */
 export interface ApiPerformerRef {
@@ -153,6 +154,33 @@ export async function loadVersionBvhText(motionUuid: string, number: number, sig
   if (!response.ok) throw new DjangoError(`Could not load the skeleton (HTTP ${response.status})`, response.status)
 
   return response.text()
+}
+
+/** What the take results view needs about one version besides its skeleton (GET .../versions/<n>/results/). */
+export interface ApiVersionResults {
+  number: number
+  status: string
+  /** the pipeline step a running version is on, and its label ("Triangulating") */
+  stage: string | null
+  stage_label: string | null
+  error: string
+  fps: number | null
+  frame_count: number | null
+  duration_s: number | null
+  /** where each camera stood; null when the version has none to show, with the reason in cameras_problem */
+  cameras: ViewCamera[] | null
+  cameras_problem: string | null
+  /** a camera's calibration error at or over this (px) is marked "check" */
+  calibration_good_px: number
+  /** false until per-frame quality is stored for versions */
+  has_quality: boolean
+  /** skeleton joint -> the measured (MediaPipe) joints it is made from */
+  rig_sources: Record<string, string[]>
+}
+
+/** The results view's data for one version, whatever its status. Fails (404) for an unknown version or someone else's motion. */
+export async function getVersionResults(motionUuid: string, number: number): Promise<ApiVersionResults> {
+  return djangoJson<ApiVersionResults>(`${BASE}${motionUuid}/versions/${number}/results/`)
 }
 
 /** Puts the motion into a project. A motion can be in several. */

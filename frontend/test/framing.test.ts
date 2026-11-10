@@ -18,23 +18,41 @@ test('the view looks at the middle of the box from the desktop preview direction
   assert.ok(cos > 0.9999, `view direction is off by ${Math.acos(cos)} rad`)
 })
 
+const cross = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+/** Each corner in the view's own terms: horizontal and vertical offset over depth (1 = the edge of the picture). */
+function cornersInView(min: V, max: V, fov: number, aspect: number) {
+  const { position, target } = frameBox(min, max, fov, aspect)
+  const f0 = sub(target, position)
+  const forward: V = [f0[0] / len(f0), f0[1] / len(f0), f0[2] / len(f0)]
+  const r0 = cross(forward, [0, 1, 0])
+  const right: V = [r0[0] / len(r0), r0[1] / len(r0), r0[2] / len(r0)]
+  const up = cross(right, forward)
+  const tanV = Math.tan((fov * Math.PI) / 360)
+  const tanH = tanV * aspect
+  const out: { h: number; v: number; depth: number }[] = []
+  for (const x of [min[0], max[0]])
+    for (const y of [min[1], max[1]])
+      for (const z of [min[2], max[2]]) {
+        const p = sub([x, y, z], position)
+        const depth = dot(p, forward)
+        out.push({ h: dot(p, right) / depth / tanH, v: dot(p, up) / depth / tanV, depth })
+      }
+  return out
+}
+
 for (const aspect of [16 / 9, 1, 9 / 16]) {
-  test(`every corner of the box is inside the view at aspect ${aspect.toFixed(2)}`, () => {
+  test(`every corner of the box is inside the picture, and the box fills it, at aspect ${aspect.toFixed(2)}`, () => {
     const min: V = [-3, 0, -2]
     const max: V = [3, 2.1, 4]
-    const fov = 45
-    const { position, target } = frameBox(min, max, fov, aspect)
-    const forward = sub(target, position)
-    const halfV = (fov * Math.PI) / 360
-    const halfH = Math.atan(Math.tan(halfV) * aspect)
-    const half = Math.min(halfV, halfH)
-    for (const x of [min[0], max[0]])
-      for (const y of [min[1], max[1]])
-        for (const z of [min[2], max[2]]) {
-          const corner = sub([x, y, z], position)
-          const angle = Math.acos(dot(corner, forward) / (len(corner) * len(forward)))
-          assert.ok(angle < half, `corner ${[x, y, z]} is ${angle} rad off centre, more than ${half}`)
-        }
+    const corners = cornersInView(min, max, 45, aspect)
+    for (const c of corners) {
+      assert.ok(c.depth > 0, 'a corner is behind the camera')
+      assert.ok(Math.abs(c.h) <= 1 && Math.abs(c.v) <= 1, `a corner is outside the picture: ${JSON.stringify(c)}`)
+    }
+    // not framed loosely: the box reaches at least 80% of the way to one edge
+    const reach = Math.max(...corners.map((c) => Math.max(Math.abs(c.h), Math.abs(c.v))))
+    assert.ok(reach > 0.8, `the box only reaches ${reach.toFixed(2)} of the way to the edge`)
   })
 }
 

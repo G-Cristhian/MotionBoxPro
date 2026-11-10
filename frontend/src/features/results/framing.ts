@@ -11,23 +11,43 @@ export const DESKTOP_VIEW_DIRECTION: Vec3 = [2.8, 0.8, 3.6]
 
 /**
  * A camera position and target that show the whole box (`min` to `max`) at this vertical field of
- * view (degrees) and aspect (width / height), seen from the desktop preview's angle. The box is
- * wrapped in a sphere, so every corner is inside the view whatever the angle.
+ * view (degrees) and aspect (width / height), seen from the desktop preview's angle: the camera
+ * backs off along that angle until every corner of the box is inside the view, plus a margin.
  */
 export function frameBox(min: Vec3, max: Vec3, fovDeg: number, aspect: number): { position: Vec3; target: Vec3 } {
   const target: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
-  const radius = Math.max(Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2, 0.5)
-  const halfV = (fovDeg * Math.PI) / 360
-  const halfH = Math.atan(Math.tan(halfV) * Math.max(aspect, 1e-3))
-  // a little margin so the sphere does not touch the edge
-  const distance = (radius / Math.sin(Math.min(halfV, halfH))) * 1.05
+  const tanV = Math.tan((fovDeg * Math.PI) / 360)
+  const tanH = tanV * Math.max(aspect, 1e-3)
+
+  // the view's own axes: back (towards the camera), right and up
   const d = DESKTOP_VIEW_DIRECTION
   const n = Math.hypot(d[0], d[1], d[2])
-  const position: Vec3 = [
-    target[0] + (d[0] / n) * distance,
-    target[1] + (d[1] / n) * distance,
-    target[2] + (d[2] / n) * distance,
+  const back: Vec3 = [d[0] / n, d[1] / n, d[2] / n]
+  const rightRaw: Vec3 = [back[2], 0, -back[0]] // world up x back
+  const rn = Math.hypot(rightRaw[0], rightRaw[2])
+  const right: Vec3 = [rightRaw[0] / rn, 0, rightRaw[2] / rn]
+  const up: Vec3 = [
+    back[1] * right[2] - back[2] * right[1],
+    back[2] * right[0] - back[0] * right[2],
+    back[0] * right[1] - back[1] * right[0],
   ]
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+  // a box smaller than this is treated as this big, so an empty take still gives a sensible view
+  const MIN_HALF = 0.5
+  const lo: Vec3 = [0, 1, 2].map((k) => Math.min(min[k], target[k] - MIN_HALF)) as Vec3
+  const hi: Vec3 = [0, 1, 2].map((k) => Math.max(max[k], target[k] + MIN_HALF)) as Vec3
+  let distance = 0
+  for (const x of [lo[0], hi[0]])
+    for (const y of [lo[1], hi[1]])
+      for (const z of [lo[2], hi[2]]) {
+        const p: Vec3 = [x - target[0], y - target[1], z - target[2]]
+        const towards = dot(p, back)
+        distance = Math.max(distance, towards + Math.abs(dot(p, right)) / tanH, towards + Math.abs(dot(p, up)) / tanV)
+      }
+  distance *= 1.08
+
+  const position: Vec3 = [target[0] + back[0] * distance, target[1] + back[1] * distance, target[2] + back[2] * distance]
 
   return { position, target }
 }

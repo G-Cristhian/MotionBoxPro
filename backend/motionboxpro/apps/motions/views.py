@@ -98,3 +98,66 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
             raise NotFound("This version has no skeleton yet.")
 
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
+
+
+def camera_labels(motion, count: int) -> list[str]:
+    """
+    "Camera 1 · Front phone": calibration lists cameras in camera-slot order (rendering.py), so
+    camera i is the recording in slot i. If the motion's recordings no longer match the render
+    (a different count, or a slot missing), the names could be wrong, so only numbers are given.
+    """
+    links = list(motion.motion_recordings.select_related("recording").order_by("camera_slot"))
+    if len(links) != count or [link.camera_slot for link in links] != list(range(count)):
+        return [f"Camera {i + 1}" for i in range(count)]
+    return [f"Camera {i + 1} · {link.recording.name}" if link.recording.name else f"Camera {i + 1}"
+            for i, link in enumerate(links)]
+
+
+class MotionVersionResultsView(OneMotionMixin, APIView):
+    """
+    GET: what the take results view needs about one version besides its skeleton: status and
+    progress, the cameras (where each stood, which way it faced, how good its calibration was),
+    and the table of skeleton joints to the measured joints they are made from. Answers 200 for
+    any version of the user's motion, whatever its status, so the page reads every state from
+    one call; 404 for an unknown version or someone else's motion.
+    """
+
+    def get(self, request, motion_uuid, number):
+        # imported here, like rendering.py: the pipeline is only needed for this answer
+        from mocap_pipeline import config
+        from mocap_pipeline.joints import RIG_JOINT_SOURCES
+        from mocap_pipeline.view_cameras import cameras_for_view
+
+        motion = self.get_motion()
+        version = get_object_or_404(MotionVersion, motion=motion, number=number)
+
+        cameras, problem = None, None
+        if version.status == MotionVersion.Status.DONE:
+            links = motion.motion_recordings.select_related("recording").order_by("camera_slot")
+            sizes = [(link.recording.width, link.recording.height) for link in links]
+            # a manual edit keeps no calibration of its own and reads its parent's (models.py)
+            calibration = version.calibration
+            if calibration is None and version.parent is not None:
+                calibration = version.parent.calibration
+            view = cameras_for_view(calibration, sizes)
+            cameras, problem = view["cameras"], view["problem"]
+            if cameras is not None:
+                for camera, label in zip(cameras, camera_labels(motion, len(cameras))):
+                    camera["label"] = label
+
+        return Response({
+            "number": version.number,
+            "status": version.status,
+            "stage": version.stage,
+            "stage_label": version.get_stage_display() if version.stage else None,
+            "error": version.error,
+            "fps": version.fps,
+            "frame_count": version.frame_count,
+            "duration_s": version.duration_s,
+            "cameras": cameras,
+            "cameras_problem": problem,
+            "calibration_good_px": config.CALIB_GOOD_PX,
+            # per-frame quality is not stored yet (no database field: SPEC "Decided", 10 November 2026)
+            "has_quality": False,
+            "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
+        })

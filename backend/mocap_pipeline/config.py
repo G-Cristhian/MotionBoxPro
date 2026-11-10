@@ -112,6 +112,10 @@ CALIB_MIN_PNP_POINTS = 50
 # (ours) calibration above this mean reprojection error (px) falls back to the
 # ChArUco board (stage2_reconstruct/board_calibration.py).
 CALIB_MAX_ERROR_PX = 10.0
+# A camera whose calibration reprojection error is at or over this (px) is
+# marked "check" in the website's results view. Source: the "under 3 px" rule
+# in docs/procedures/processing-a-take.md, section 4.
+CALIB_GOOD_PX = 3.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------
 # Height is measured from the heels to the ears, then these are added: the
