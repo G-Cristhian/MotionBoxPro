@@ -16,6 +16,7 @@ import {
 import type { Motion } from '@/features/viewer/motion'
 import { createPlayback } from './playback'
 import type { Playback } from './playback'
+import { startPlaybackLoop } from './playbackLoop'
 import { playbackKey } from './playbackKeys'
 import type { KeyTarget } from './playbackKeys'
 import { viewState } from './resultsState'
@@ -73,6 +74,8 @@ export function TakeResultsPage() {
   const [attempt, setAttempt] = useState(0)
   const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
   const controlsRef = useRef<ViewControls | null>(null)
+  // the 3D view crashed: its buttons would do nothing, so they go
+  const [sceneCrashed, setSceneCrashed] = useState(false)
   const webgl = useMemo(hasWebGL, [])
 
   const fetchMotion = useCallback(
@@ -154,6 +157,14 @@ export function TakeResultsPage() {
     return () => controller.abort()
     // lessMotion only decides whether a newly loaded take starts playing, so it is left out
   }, [motionId, readyNumber, attempt])
+
+  // the page moves the clock, so playback works with or without the 3D view
+  const loadedPlayback = skeleton.kind === 'ready' ? skeleton.playback : null
+  useEffect(() => {
+    if (!loadedPlayback) return
+    setSceneCrashed(false)
+    return startPlaybackLoop(loadedPlayback)
+  }, [loadedPlayback])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (skeleton.kind !== 'ready') return
@@ -271,7 +282,7 @@ export function TakeResultsPage() {
                       Edge or Firefox with hardware acceleration on.
                     </div>
                   ) : skeleton.kind === 'ready' ? (
-                    <SceneErrorBoundary>
+                    <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
                       <Suspense
                         fallback={
                           <div className="results__scene-message" role="status">
@@ -302,7 +313,7 @@ export function TakeResultsPage() {
                     </button>
                   </div>
                 )}
-                {webgl && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+                {webgl && !sceneCrashed && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
                 {skeleton.kind === 'ready' && cameraProblem && (
                   <p className="results__scene-notice" role="status">
                     {cameraProblem}

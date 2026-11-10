@@ -142,9 +142,8 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
   const dir = useMemo(() => new Vector3(), [])
   const quat = useMemo(() => new Quaternion(), [])
 
-  useFrame((_, delta) => {
-    // a long pause (another tab, a breakpoint) must not leap the take forward
-    playback.advance(Math.min(delta, 0.1))
+  useFrame(() => {
+    // the page's loop moves the clock (playbackLoop.ts); the scene only draws the pose at its time
     samplePositions(motion, playback.get().time, frame)
 
     jointRefs.current.forEach((mesh, j) => {

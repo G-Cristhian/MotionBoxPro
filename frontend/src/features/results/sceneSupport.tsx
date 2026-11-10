@@ -25,10 +25,16 @@ export function hasWebGL() {
 }
 
 /** Keeps a 3D failure inside the view instead of taking the whole page down. */
-export class SceneErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+export class SceneErrorBoundary extends Component<
+  { children: ReactNode; onCrash?: () => void },
+  { error: string | null }
+> {
   state = { error: null as string | null }
   static getDerivedStateFromError(error: unknown) {
     return { error: error instanceof Error ? error.message : String(error) }
+  }
+  componentDidCatch() {
+    this.props.onCrash?.()
   }
   render() {
     if (this.state.error) {
