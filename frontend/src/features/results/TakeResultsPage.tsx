@@ -270,25 +270,27 @@ export function TakeResultsPage() {
               aria-describedby="results-keys"
             >
               <div className="results__scene">
-                <div
-                  className="results__canvaswrap"
-                  tabIndex={0}
-                  role="img"
-                  aria-label="3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
-                >
-                  {!webgl ? (
-                    <div className="results__scene-message" role="alert">
-                      This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome,
-                      Edge or Firefox with hardware acceleration on.
-                    </div>
-                  ) : skeleton.kind === 'ready' ? (
-                    <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
-                      <Suspense
-                        fallback={
-                          <div className="results__scene-message" role="status">
-                            Loading the 3D view…
-                          </div>
-                        }
+                {/* Only the drawing itself is the image; every message sits outside it, so screen
+                    readers hear them (role="img" hides its contents) */}
+                {!webgl ? (
+                  <div className="results__scene-message" role="alert">
+                    This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge
+                    or Firefox with hardware acceleration on.
+                  </div>
+                ) : skeleton.kind === 'ready' ? (
+                  <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
+                    <Suspense
+                      fallback={
+                        <div className="results__scene-message" role="status">
+                          Loading the 3D view…
+                        </div>
+                      }
+                    >
+                      <div
+                        className="results__canvaswrap"
+                        tabIndex={0}
+                        role="img"
+                        aria-label="3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
                       >
                         <ResultsScene
                           motion={skeleton.motion}
@@ -297,14 +299,14 @@ export function TakeResultsPage() {
                           cameras={results?.cameras ?? null}
                           calibrationGoodPx={results?.calibration_good_px ?? 3}
                         />
-                      </Suspense>
-                    </SceneErrorBoundary>
-                  ) : skeleton.kind === 'error' ? null : (
-                    <div className="results__scene-message" role="status">
-                      Loading the skeleton…
-                    </div>
-                  )}
-                </div>
+                      </div>
+                    </Suspense>
+                  </SceneErrorBoundary>
+                ) : skeleton.kind === 'error' ? null : (
+                  <div className="results__scene-message" role="status">
+                    Loading the skeleton…
+                  </div>
+                )}
                 {skeleton.kind === 'error' && (
                   <div className="results__scene-message" role="alert">
                     <p>{skeleton.message}</p>
