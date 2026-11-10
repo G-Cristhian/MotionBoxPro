@@ -15,7 +15,10 @@ export interface QualityLook {
   colour: string
   /** 1 = solid; below 1 = see-through, so it reads as "not measured" rather than as a colour */
   opacity: number
-  /** bone radius, metres: poor-but-measured states are full width, unmeasured ones thinner */
+  /**
+   * bone radius, metres: worse measured quality is thicker (a cue that does not depend on colour
+   * vision); unmeasured states are thinner than any measured one
+   */
   boneRadius: number
 }
 
@@ -26,14 +29,14 @@ export interface QualityLook {
  * (SPEC done check 4). Unknown is a solid neutral grey, for takes without quality data.
  */
 export const QUALITY_LOOK: Record<QualityClass, QualityLook> = {
-  [Q.Good]: { name: 'Good', meaning: 'under {good} px', colour: '#56B4E9', opacity: 1, boneRadius: 0.018 },
-  [Q.SoSo]: { name: 'So-so', meaning: '{good} to {bad} px', colour: '#F0E442', opacity: 1, boneRadius: 0.019 },
+  [Q.Good]: { name: 'Good', meaning: 'under {good} px', colour: '#56B4E9', opacity: 1, boneRadius: 0.015 },
+  [Q.SoSo]: { name: 'So-so', meaning: '{good} to {bad} px', colour: '#F0E442', opacity: 1, boneRadius: 0.02 },
   [Q.Bad]: {
     name: 'Bad',
     meaning: 'over {bad} px, or the cameras saw it but disagreed so much it was dropped',
     colour: '#D55E00',
     opacity: 1,
-    boneRadius: 0.02,
+    boneRadius: 0.026,
   },
   [Q.Filled]: {
     name: 'Filled in',

@@ -44,3 +44,9 @@ test('left, right and the centre line each get their own marker (option B: fille
   assert.equal(sideOf('NeckEnd'), 'centre')
   assert.deepEqual(SIDE_STYLE, { left: 'filled', right: 'ring', centre: 'diamond' })
 })
+
+test('worse quality draws a thicker bone, a cue that survives any colour vision (done check 8)', () => {
+  const r = (q: (typeof Q)[keyof typeof Q]) => QUALITY_LOOK[q].boneRadius
+  assert.ok(r(Q.SoSo) >= r(Q.Good) * 1.25, 'so-so not clearly thicker than good')
+  assert.ok(r(Q.Bad) >= r(Q.Good) * 1.6, 'bad not clearly thicker than good')
+})
