@@ -35,3 +35,22 @@ export async function loadTake<M extends MotionLike, R>(
     return { motion, resultsError }
   }
 }
+
+/**
+ * Orders replies to requests that may overlap (polls every few seconds on a slow server). Each
+ * request takes a number when it is sent; a reply is applied unless a reply to a newer request
+ * has already been applied. A slow reply is never dropped just because a newer request is still
+ * on its way, so a server slower than the poll interval cannot starve the page.
+ */
+export function createReplyGate() {
+  let issued = 0
+  let applied = 0
+  return {
+    issue: () => ++issued,
+    accept(id: number) {
+      if (id < applied) return false
+      applied = id
+      return true
+    },
+  }
+}

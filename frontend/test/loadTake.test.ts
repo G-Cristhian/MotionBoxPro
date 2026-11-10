@@ -79,3 +79,21 @@ test('a failed results/ call is reported beside a good motion', async () => {
   assert.ok(result.motion)
   assert.equal((result.resultsError as Error).message, 'HTTP 500')
 })
+
+test('a slow reply is still applied when nothing newer has been (round 2, 2.5)', async () => {
+  const { createReplyGate } = await import('../src/features/results/loadTake.ts')
+  const gate = createReplyGate()
+  const first = gate.issue()
+  const second = gate.issue() // the next poll went out before the first answered
+  assert.equal(gate.accept(first), true) // nothing newer applied yet: keep it
+  assert.equal(gate.accept(second), true)
+})
+
+test('a reply older than one already applied is dropped', async () => {
+  const { createReplyGate } = await import('../src/features/results/loadTake.ts')
+  const gate = createReplyGate()
+  const first = gate.issue()
+  const second = gate.issue()
+  assert.equal(gate.accept(second), true)
+  assert.equal(gate.accept(first), false)
+})

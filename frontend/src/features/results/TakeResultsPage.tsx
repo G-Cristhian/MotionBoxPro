@@ -14,7 +14,7 @@ import {
   type ApiVersionResults,
 } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
-import { loadTake } from './loadTake'
+import { createReplyGate, loadTake } from './loadTake'
 import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { checkQualityFile } from './qualityFile'
@@ -103,20 +103,23 @@ export function TakeResultsPage() {
   const webgl = useMemo(hasWebGL, [])
 
   // each load gets a number; a reply that arrives after a newer one has been applied is dropped,
-  // so a slow poll cannot put an old status back on screen
-  const latestLoad = useRef(0)
+  // so a slow poll cannot put an old status back on screen, and a slow server cannot starve the page
+  const gate = useRef(createReplyGate())
+  // the version the address names now, for replies that land after the user has moved on
+  const currentNumber = useRef(numberParam)
+  currentNumber.current = numberParam
   // a poll that failed while waiting: the page keeps waiting and keeps asking, and says so
   const [pollProblem, setPollProblem] = useState<string | null>(null)
 
   const fetchMotion = useCallback(
     async (signal: { cancelled: boolean }, mode: 'load' | 'poll') => {
       if (!motionId) return
-      const id = ++latestLoad.current
+      const id = gate.current.issue()
       const out = await loadTake(
         { getMotion: () => getMotion(motionId), getResults: (number) => getVersionResults(motionId, number) },
         numberParam,
       )
-      if (signal.cancelled || id !== latestLoad.current) return
+      if (signal.cancelled || !gate.current.accept(id)) return
       if (!out.motion) {
         if (mode === 'poll') {
           const reason = out.motionError
@@ -159,12 +162,17 @@ export function TakeResultsPage() {
   const [retryingCameras, setRetryingCameras] = useState(false)
   const retryCameras = async () => {
     if (!motionId || !numberParam) return
+    const asked = numberParam
+    // a reply for a version the user has since left (Back or Forward) is not shown
+    const stillHere = () => currentNumber.current === asked
     setRetryingCameras(true)
     try {
-      setResults(await getVersionResults(motionId, Number(numberParam)))
+      const reply = await getVersionResults(motionId, Number(asked))
+      if (!stillHere()) return
+      setResults(reply)
       setResultsProblem(null)
     } catch (err) {
-      setResultsProblem(camerasFailed(err))
+      if (stillHere()) setResultsProblem(camerasFailed(err))
     } finally {
       setRetryingCameras(false)
     }
