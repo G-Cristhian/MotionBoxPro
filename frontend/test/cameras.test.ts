@@ -1,7 +1,7 @@
 // Cameras in the results view (SPEC done checks 2 and 3): the shape drawn for each, and its words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cameraNote, cameraPyramid, sceneBox } from '../src/features/results/cameras.ts'
+import { cameraMark, cameraNote, cameraPyramid, sceneBox } from '../src/features/results/cameras.ts'
 import type { ViewCamera } from '../src/features/results/cameras.ts'
 
 const cam = (over: Partial<ViewCamera> = {}): ViewCamera => ({
@@ -43,6 +43,19 @@ test('the words for a camera say its error and whether to check it, never colour
   assert.equal(cameraNote(cam({ calibration_error_px: 4.8, calibration_ok: false }), 3), 'Check: 4.8 px, over 3 px')
   assert.equal(cameraNote(cam({ calibration_error_px: 3, calibration_ok: false }), 3), 'Check: 3.0 px, at the 3 px limit')
   assert.equal(cameraNote(cam({ calibration_error_px: null, calibration_ok: null }), 3), 'error not recorded')
+})
+
+test('near the limit the words show enough decimals never to contradict the rule', () => {
+  assert.equal(cameraNote(cam({ calibration_error_px: 2.96, calibration_ok: true }), 3), '2.96 px, good')
+  assert.equal(cameraNote(cam({ calibration_error_px: 3.04, calibration_ok: false }), 3), 'Check: 3.04 px, over 3 px')
+  assert.equal(cameraNote(cam({ calibration_error_px: 2.999, calibration_ok: true }), 3), '2.999 px, good')
+  assert.equal(cameraNote(cam({ calibration_error_px: 1.24, calibration_ok: true }), 3), '1.2 px, good')
+})
+
+test('a camera to point out in the scene: flagged, or never measured', () => {
+  assert.equal(cameraMark(cam()), 'ok')
+  assert.equal(cameraMark(cam({ calibration_error_px: 4.8, calibration_ok: false })), 'check')
+  assert.equal(cameraMark(cam({ calibration_error_px: null, calibration_ok: null })), 'unknown')
 })
 
 test('the scene box holds the skeleton and every camera', () => {

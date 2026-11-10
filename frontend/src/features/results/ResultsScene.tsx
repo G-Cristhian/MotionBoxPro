@@ -15,7 +15,7 @@ import {
 } from 'three'
 import { motionBounds, samplePositions } from '@/features/viewer/motion'
 import type { Motion } from '@/features/viewer/motion'
-import { cameraNote, cameraPyramid, sceneBox } from './cameras'
+import { cameraMark, cameraNote, cameraPyramid, sceneBox } from './cameras'
 import type { ViewCamera } from './cameras'
 import { frameBox, orbitAround, zoomBy } from './framing'
 import type { Vec3 } from './framing'
@@ -198,7 +198,8 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
 
 /** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
 function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }) {
-  const check = camera.calibration_ok === false
+  const mark = cameraMark(camera)
+  const check = mark === 'check'
   const pyramid = useMemo(() => cameraPyramid(camera, PYRAMID_DEPTH), [camera])
   const geometry = useMemo(() => {
     const g = new BufferGeometry()
@@ -233,6 +234,8 @@ function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }
           {check && <span aria-hidden="true">⚠ </span>}
           {camera.label}
           {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
+          {/* never measured is not the same as good, so it says so */}
+          {mark === 'unknown' && <span className="results__camlabel-note">calibration error not recorded</span>}
         </div>
       </Html>
     </group>

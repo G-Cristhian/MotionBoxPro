@@ -71,14 +71,33 @@ export function cameraPyramid(camera: ViewCamera, depth: number): Pyramid {
   }
 }
 
+/** How the scene marks a camera: fine, to check (at or over the limit), or never measured. */
+export function cameraMark(camera: ViewCamera): 'ok' | 'check' | 'unknown' {
+  if (camera.calibration_ok === null || camera.calibration_error_px === null) return 'unknown'
+  return camera.calibration_ok ? 'ok' : 'check'
+}
+
+/**
+ * The error as text, with one decimal unless that would contradict the rule (2.96 shown as "3.0"
+ * beside "good", or 3.04 as "3.0" beside "over 3"); then as many decimals as it takes, up to 3.
+ */
+function errorText(error: number, goodPx: number) {
+  for (let digits = 1; digits < 3; digits++) {
+    const shown = Number(error.toFixed(digits))
+    const contradicts = error < goodPx ? shown >= goodPx : error > goodPx && shown <= goodPx
+    if (!contradicts) return error.toFixed(digits)
+  }
+  return error.toFixed(3)
+}
+
 /** The words shown with a camera, so its state never rests on colour: "1.2 px, good" or "Check: 4.8 px, over 3 px". */
 export function cameraNote(camera: ViewCamera, goodPx: number): string {
   const error = camera.calibration_error_px
   if (error === null || camera.calibration_ok === null) return 'error not recorded'
-  if (camera.calibration_ok) return `${error.toFixed(1)} px, good`
+  if (camera.calibration_ok) return `${errorText(error, goodPx)} px, good`
   return error === goodPx
     ? `Check: ${error.toFixed(1)} px, at the ${goodPx} px limit`
-    : `Check: ${error.toFixed(1)} px, over ${goodPx} px`
+    : `Check: ${errorText(error, goodPx)} px, over ${goodPx} px`
 }
 
 /** The box around the skeleton and every camera, for framing the starting view. */
