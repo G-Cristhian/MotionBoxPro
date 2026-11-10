@@ -43,6 +43,11 @@ export interface Recording {
   performerHeight?: number | null
   /** True when the server has a preview image for this recording */
   hasThumbnail?: boolean
+  /** The video's width and height in pixels, as the server measured them; null when it could not */
+  width?: number | null
+  height?: number | null
+  /** The video's frame rate as the server measured it (it can be fractional, like 59.94); null when unknown */
+  fps?: number | null
 }
 
 export interface Camera {

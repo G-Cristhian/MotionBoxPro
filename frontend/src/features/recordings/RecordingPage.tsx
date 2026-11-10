@@ -20,6 +20,29 @@ function clock(seconds: number) {
   return `${m}:${s}`
 }
 
+/** Shown in place of a camera detail the server did not measure. */
+const UNKNOWN = '–'
+
+/** A positive, finite number, or null for anything else (missing, zero, NaN). */
+function measured(value: number | null | undefined) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/** "1920 × 1080", or a dash when either side is unknown. */
+function formatResolution(width: number | null | undefined, height: number | null | undefined) {
+  const w = measured(width)
+  const h = measured(height)
+
+  return w && h ? `${Math.round(w)} × ${Math.round(h)}` : UNKNOWN
+}
+
+/** "30 fps" or "59.94 fps": at most two decimals, no trailing zeros. A dash when unknown. */
+function formatFrameRate(fps: number | null | undefined) {
+  const rate = measured(fps)
+
+  return rate ? `${Number(rate.toFixed(2))} fps` : UNKNOWN
+}
+
 /**
  * One video from one camera. Opened as /recordings/new it records from that camera;
  * opened as /recordings/:id it plays a stored video and lets you choose its performer.
@@ -168,12 +191,24 @@ export function RecordingPage() {
 
         <aside className="recording__side">
           <dl>
-            <dt>Camera</dt>
-            <dd>{camera.label}</dd>
-            <dt>Resolution</dt>
-            <dd>{camera.resolution}</dd>
-            <dt>Frame rate</dt>
-            <dd>{camera.fps} fps</dd>
+            {recording ? (
+              // A stored video: what the server measured. It keeps no camera name, so none is shown.
+              <>
+                <dt>Resolution</dt>
+                <dd>{formatResolution(recording.width, recording.height)}</dd>
+                <dt>Frame rate</dt>
+                <dd>{formatFrameRate(recording.fps)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Camera</dt>
+                <dd>{camera.label}</dd>
+                <dt>Resolution</dt>
+                <dd>{camera.resolution}</dd>
+                <dt>Frame rate</dt>
+                <dd>{camera.fps} fps</dd>
+              </>
+            )}
             <dt>Duration</dt>
             <dd>{isNew ? '—' : recording?.duration}</dd>
             <dt>Motion</dt>
