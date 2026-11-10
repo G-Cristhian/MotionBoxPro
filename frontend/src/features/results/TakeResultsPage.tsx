@@ -15,7 +15,10 @@ import {
 } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { createReplyGate, loadTake } from './loadTake'
+import { panelRows } from './panel'
+import type { PanelRow } from './panel'
 import { buildQualityTable } from './quality'
+import { QualityPanel } from './QualityPanel'
 import { QualityLegend } from './QualityLegend'
 import { checkQualityFile } from './qualityFile'
 import type { QualityFile } from './qualityFile'
@@ -267,7 +270,16 @@ export function TakeResultsPage() {
   const thresholds =
     quality.kind === 'ready' ? quality.file.thresholds_px : (results?.thresholds_px ?? { good: 3, bad: 10 })
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+  // the panel's rows, and the joint picked in it (drawn larger in the 3D view)
+  const rows = useMemo(() => (skeleton.kind === 'ready' ? panelRows(skeleton.motion.joints) : []), [skeleton])
+  const [selectedJoint, setSelectedJoint] = useState<number | null>(null)
+  const jumpTo = (row: PanelRow, frame: number) => {
+    if (skeleton.kind !== 'ready') return
+    skeleton.playback.scrub(frame / skeleton.playback.fps)
+    setSelectedJoint(row.jointIndex)
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (skeleton.kind !== 'ready') return
     const action = playbackKey(e, keyTarget(e.target))
     if (!action) return
@@ -383,6 +395,7 @@ export function TakeResultsPage() {
 
         {state.kind === 'ready' && (
           <div className="results__layout">
+            <div className="results__main">
             <div
               className="results__viewer"
               onKeyDown={onKeyDown}
@@ -420,6 +433,7 @@ export function TakeResultsPage() {
                           cameras={results?.cameras ?? null}
                           calibrationGoodPx={results?.calibration_good_px ?? 3}
                           table={table}
+                          selectedJoint={selectedJoint}
                         />
                       </div>
                     </Suspense>
@@ -460,6 +474,24 @@ export function TakeResultsPage() {
                 Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period
                 step one frame, arrows on the time bar jump 5 seconds.
               </p>
+            </div>
+            {skeleton.kind === 'ready' && (
+              <QualityPanel
+                rows={rows}
+                table={table}
+                file={quality.kind === 'ready' ? quality.file : null}
+                playback={skeleton.playback}
+                missingReason={
+                  quality.kind === 'missing'
+                    ? quality.reason
+                    : quality.kind === 'loading'
+                      ? 'Loading the joint quality…'
+                      : QUALITY_NOT_STORED
+                }
+                onJump={jumpTo}
+                onPlaybackKey={onKeyDown}
+              />
+            )}
             </div>
 
             <aside className="results__side" aria-label="About this take">

@@ -1,0 +1,81 @@
+// The per-joint quality panel (SPEC done check 7; keys from SPEC "Decided": arrow keys move between
+// cells in the panel): rows, the cell under a point, the keyboard cursor and the words read out.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { cameraClasses, frameAtX, moveCursor, panelRows, readout } from '../src/features/results/panel.ts'
+import { buildQualityTable, Q } from '../src/features/results/quality.ts'
+import type { QualityFile } from '../src/features/results/qualityFile.ts'
+
+const bvhJoints = ['Hip', 'RightHip', 'RightKnee', 'RightAnkle', 'RightAnkleEnd', 'LeftHip', 'Spine', 'Neck', 'NeckEnd']
+
+test('rows are the skeleton joints with plain names, head first, end sites other than the head left out', () => {
+  const rows = panelRows(bvhJoints)
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    ['Head', 'Neck', 'Spine', 'Hip', 'Left hip', 'Right hip', 'Right knee', 'Right ankle'],
+  )
+  assert.equal(rows[0].jointIndex, bvhJoints.indexOf('NeckEnd'))
+  assert.equal(rows.find((r) => r.label === 'Right knee')?.side, 'right')
+})
+
+test('a point on the panel maps to the frame drawn there, never out of range', () => {
+  assert.equal(frameAtX(0, 300, 301), 0)
+  assert.equal(frameAtX(299.9, 300, 301), 300)
+  assert.equal(frameAtX(150, 300, 301), 150)
+  assert.equal(frameAtX(-5, 300, 301), 0)
+  assert.equal(frameAtX(999, 300, 301), 300)
+})
+
+test('the cursor: up and down change joint, left and right one frame, page keys one second, home and end', () => {
+  const at = { row: 2, frame: 40 }
+  const size = { rows: 8, frames: 301, fps: 30 }
+  assert.deepEqual(moveCursor(at, 'ArrowUp', size), { row: 1, frame: 40 })
+  assert.deepEqual(moveCursor(at, 'ArrowDown', size), { row: 3, frame: 40 })
+  assert.deepEqual(moveCursor(at, 'ArrowLeft', size), { row: 2, frame: 39 })
+  assert.deepEqual(moveCursor(at, 'ArrowRight', size), { row: 2, frame: 41 })
+  assert.deepEqual(moveCursor(at, 'PageDown', size), { row: 2, frame: 70 })
+  assert.deepEqual(moveCursor(at, 'PageUp', size), { row: 2, frame: 10 })
+  assert.deepEqual(moveCursor(at, 'Home', size), { row: 2, frame: 0 })
+  assert.deepEqual(moveCursor(at, 'End', size), { row: 2, frame: 300 })
+  assert.deepEqual(moveCursor({ row: 0, frame: 0 }, 'ArrowUp', size), { row: 0, frame: 0 })
+  assert.deepEqual(moveCursor({ row: 7, frame: 300 }, 'ArrowRight', size), { row: 7, frame: 300 })
+  assert.equal(moveCursor(at, 'x', size), null)
+})
+
+const file: QualityFile = {
+  format: 2,
+  fps: 30,
+  frames: 2,
+  thresholds_px: { good: 3, bad: 10 },
+  joints: ['RIGHT_KNEE'],
+  cameras: ['cam0', 'cam1'],
+  rig_sources: { RightKnee: ['RIGHT_KNEE'] },
+  rebuilt: false,
+  state: { RIGHT_KNEE: 'sr' },
+  error_cpx: { RIGHT_KNEE: [720, 1970] },
+  per_camera_cpx: { cam0: { RIGHT_KNEE: [250, 1800] }, cam1: { RIGHT_KNEE: [1190, null] } },
+  used: { cam0: { RIGHT_KNEE: '10' }, cam1: { RIGHT_KNEE: '1-' } },
+}
+const joints = ['RightKnee']
+
+test('the readout says the joint, the moment, the number, the class and the cameras that counted', () => {
+  const table = buildQualityTable(file, joints, [])
+  const row = panelRows(joints)[0]
+  assert.equal(readout(table, file, row, 0, 'all'), 'Right knee, 0.0 s (frame 1): 7.20 px, so-so; 2 of 2 cameras counted')
+  // rejected: the cameras saw it but disagreed, so none counted
+  assert.equal(readout(table, file, row, 1, 'all'), 'Right knee, 0.0 s (frame 2): 19.70 px, bad (the cameras disagreed so much it was dropped); 0 of 2 cameras counted')
+})
+
+test('with one camera picked, the readout and the colours are that camera\'s', () => {
+  const table = buildQualityTable(file, joints, [])
+  const row = panelRows(joints)[0]
+  assert.equal(readout(table, file, row, 0, 'cam1'), 'Right knee, 0.0 s (frame 1), cam1: 11.90 px, bad')
+  assert.equal(readout(table, file, row, 1, 'cam1'), 'Right knee, 0.0 s (frame 2), cam1: not seen')
+  assert.deepEqual(Array.from(cameraClasses(file, 'cam0', ['RIGHT_KNEE'])), [Q.Good, Q.Bad])
+  assert.deepEqual(Array.from(cameraClasses(file, 'cam1', ['RIGHT_KNEE'])), [Q.Bad, Q.Unknown])
+})
+
+test('without quality data the readout says so', () => {
+  const row = panelRows(joints)[0]
+  assert.equal(readout(null, null, row, 0, 'all'), 'Right knee, 0.0 s (frame 1): quality not recorded')
+})

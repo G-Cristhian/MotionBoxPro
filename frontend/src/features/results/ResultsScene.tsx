@@ -57,6 +57,7 @@ export function ResultsScene({
   cameras,
   calibrationGoodPx,
   table,
+  selectedJoint,
 }: {
   motion: Motion
   playback: Playback
@@ -66,6 +67,8 @@ export function ResultsScene({
   calibrationGoodPx: number
   /** quality class of every joint and bone on every frame; null shows the neutral colour */
   table: QualityTable | null
+  /** the joint picked in the panel, drawn larger; null for none */
+  selectedJoint: number | null
 }) {
   return (
     // flat: no tone mapping, so every colour on screen is exactly its hex in appearance.ts and the
@@ -78,7 +81,7 @@ export function ResultsScene({
       <axesHelper args={[0.5]} />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
-      <Skeleton motion={motion} playback={playback} table={table} />
+      <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} />
       {cameras?.map((camera) => (
         <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
       ))}
@@ -158,7 +161,17 @@ function markerGeometry(marker: Marker, outline: boolean): BufferGeometry {
  * frame from the quality table (appearance.ts decides how each class looks). Without a table every
  * part is "quality unknown", a neutral grey (SPEC done check 10).
  */
-function Skeleton({ motion, playback, table }: { motion: Motion; playback: Playback; table: QualityTable | null }) {
+function Skeleton({
+  motion,
+  playback,
+  table,
+  selectedJoint,
+}: {
+  motion: Motion
+  playback: Playback
+  table: QualityTable | null
+  selectedJoint: number | null
+}) {
   const jointRefs = useRef<(Group | null)[]>([])
   const boneRefs = useRef<(Mesh | null)[]>([])
   const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
@@ -229,6 +242,7 @@ function Skeleton({ motion, playback, table }: { motion: Motion; playback: Playb
       group.position.set(x, frame[j * 3 + 1], frame[j * 3 + 2])
       // flat markers always face the viewer
       group.quaternion.copy(camera.quaternion)
+      group.scale.setScalar(j === selectedJoint ? 2 : 1)
       const fill = group.children[1] as Mesh
       fill.material = dotMaterials[table ? table.jointClass(f, j) : Q.Unknown]
     })

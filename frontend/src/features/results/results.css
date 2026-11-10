@@ -327,3 +327,108 @@
 .qlegend__swatch {
   flex: none;
 }
+
+/* the left column: player, then the per-joint panel */
+.results__main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* the per-joint quality panel (QualityPanel) */
+.qpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qpanel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.qpanel__title {
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+  margin: 0;
+}
+.qpanel__pick {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qpanel__scroll {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-x: auto;
+  border-radius: var(--r-sm);
+}
+.qpanel__labels {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 0 0;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink-2);
+}
+.qpanel__labels li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.qpanel__labels li.is-current {
+  font-weight: 800;
+  color: var(--ink);
+}
+.qpanel__chart {
+  position: relative;
+  cursor: crosshair;
+  background: #0e1116;
+  min-width: 0;
+}
+.qpanel__chart:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.qpanel__canvas {
+  display: block;
+  width: 100%;
+}
+.qpanel__now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0e1116;
+  pointer-events: none;
+}
+.qpanel__cursor {
+  position: absolute;
+  outline: 2px solid #ffffff;
+  box-shadow: 0 0 0 3px #0e1116;
+  pointer-events: none;
+}
+.qpanel__readout {
+  min-height: 1.6em;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  /* on a phone the chart keeps a usable width and scrolls sideways under the sticky labels */
+  .qpanel__chart {
+    min-width: 520px;
+  }
+}
