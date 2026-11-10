@@ -354,7 +354,13 @@ function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }
       <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
         <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>
           {check && <span aria-hidden="true">⚠ </span>}
-          {camera.label}
+          {/* on a phone only "Camera 1" shows; the camera list below has the rest */}
+          <span>
+            {camera.label.split(' · ')[0]}
+            {camera.label.includes(' · ') && (
+              <span className="results__camlabel-long"> · {camera.label.split(' · ').slice(1).join(' · ')}</span>
+            )}
+          </span>
           {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
           {/* never measured is not the same as good, so it says so */}
           {mark === 'unknown' && <span className="results__camlabel-note">calibration error not recorded</span>}

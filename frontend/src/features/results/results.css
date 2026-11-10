@@ -190,6 +190,12 @@
 .results__back {
   font-size: calc(14px * var(--font-scale));
 }
+/* at least 24 px tall to tap (WCAG 2.2, 2.5.8) */
+.results__back a {
+  display: inline-block;
+  min-height: 24px;
+  padding: 3px 0;
+}
 
 /* phone width: everything in one column, the 3D view first */
 @media (max-width: 720px) {
@@ -427,6 +433,15 @@
 }
 
 @media (max-width: 720px) {
+  /* camera labels stay short on a phone so they do not cover the skeleton; the list below has the rest */
+  .results__camlabel {
+    font-size: calc(11px * var(--font-scale));
+    padding: 2px 6px;
+  }
+  .results__camlabel-long,
+  .results__camlabel-note {
+    display: none;
+  }
   /* on a phone the chart keeps a usable width and scrolls sideways under the sticky labels */
   .qpanel__chart {
     min-width: 520px;
