@@ -21,6 +21,8 @@ export interface Playback {
   toggle(): void
   /** goes to this time, clamped to the take */
   seek(seconds: number): void
+  /** the time bar was moved by hand: pauses, then goes there (the desktop slider does the same) */
+  scrub(seconds: number): void
   /** jumps by this many seconds, clamped to the take */
   jump(seconds: number): void
   /** pauses and goes this many frames from the frame shown now */
@@ -59,6 +61,7 @@ export function createPlayback({ frames, fps }: { frames: number; fps: number })
     pause: () => update({ playing: false }),
     toggle: () => update({ playing: !state.playing }),
     seek: (seconds) => update({ time: clamp(seconds) }),
+    scrub: (seconds) => update({ playing: false, time: clamp(seconds) }),
     jump: (seconds) => update({ time: clamp(state.time + seconds) }),
     step(by) {
       if (duration <= 0) return update({ playing: false })

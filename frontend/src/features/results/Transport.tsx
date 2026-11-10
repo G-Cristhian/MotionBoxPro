@@ -85,7 +85,7 @@ export function Transport({ playback }: { playback: Playback }) {
         step={1}
         defaultValue={0}
         aria-label="Time"
-        onChange={(e) => playback.seek(Number(e.target.value) / playback.fps)}
+        onChange={(e) => playback.scrub(Number(e.target.value) / playback.fps)}
       />
       <span className="results__clock mono" ref={clock} />
       <span className="results__frame mono" ref={frameLabel} />

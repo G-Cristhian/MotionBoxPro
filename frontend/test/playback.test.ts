@@ -60,6 +60,16 @@ test('a frame step lands on the next or previous frame and pauses', () => {
   close(p.get().time, 10)
 })
 
+test('scrubbing the time bar pauses and goes to that time, as the desktop slider does', () => {
+  const p = take()
+  p.play()
+  p.scrub(4.2)
+  assert.equal(p.get().playing, false)
+  close(p.get().time, 4.2)
+  p.scrub(99)
+  close(p.get().time, 10)
+})
+
 test('listeners hear every change and can stop listening', () => {
   const p = take()
   const heard: number[] = []
