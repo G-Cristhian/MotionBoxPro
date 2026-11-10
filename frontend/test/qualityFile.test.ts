@@ -5,15 +5,17 @@ import assert from 'node:assert/strict'
 import { checkQualityFile } from '../src/features/results/qualityFile.ts'
 
 const file = (over: Record<string, unknown> = {}) => ({
-  format: 1,
+  format: 2,
   fps: 30,
   frames: 3,
   thresholds_px: { good: 3, bad: 10 },
   joints: ['LEFT_KNEE'],
   cameras: ['a', 'b'],
-  state: { LEFT_KNEE: 'mfu' },
-  error_dpx: { LEFT_KNEE: [12, null, null] },
-  per_camera_dpx: { a: { LEFT_KNEE: [10, null, null] }, b: { LEFT_KNEE: [14, 230, null] } },
+  rig_sources: { LeftKnee: ['LEFT_KNEE'] },
+  rebuilt: false,
+  state: { LEFT_KNEE: 'gfu' },
+  error_cpx: { LEFT_KNEE: [120, null, null] },
+  per_camera_cpx: { a: { LEFT_KNEE: [100, null, null] }, b: { LEFT_KNEE: [140, 2300, null] } },
   used: { a: { LEFT_KNEE: '1--' }, b: { LEFT_KNEE: '10-' } },
   ...over,
 })
@@ -30,9 +32,11 @@ test('a file for a different number of frames is refused, so colours never drift
 })
 
 test('an unknown format, or rows of the wrong length, are refused with a reason', () => {
-  assert.equal(checkQualityFile(file({ format: 2 }), 3).ok, false)
-  assert.equal(checkQualityFile(file({ state: { LEFT_KNEE: 'mf' } }), 3).ok, false)
-  assert.equal(checkQualityFile(file({ error_dpx: { LEFT_KNEE: [1, 2] } }), 3).ok, false)
+  // format 1 (tenths of a pixel, no class letters) is no longer read
+  assert.equal(checkQualityFile(file({ format: 1 }), 3).ok, false)
+  assert.equal(checkQualityFile(file({ state: { LEFT_KNEE: 'gf' } }), 3).ok, false)
+  assert.equal(checkQualityFile(file({ error_cpx: { LEFT_KNEE: [1, 2] } }), 3).ok, false)
+  assert.equal(checkQualityFile(file({ rig_sources: null }), 3).ok, false)
   assert.equal(checkQualityFile(file({ used: { a: { LEFT_KNEE: '1--' } } }), 3).ok, false)
   assert.equal(checkQualityFile(null, 3).ok, false)
   assert.equal(checkQualityFile('nonsense', 3).ok, false)

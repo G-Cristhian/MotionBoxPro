@@ -1,23 +1,22 @@
 // Joint and limb quality classes for the results view (SPEC done checks 4, 5, 6 and 10).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boneClass, buildQualityTable, classify, combineSources, Q, rigJointFor, worse } from '../src/features/results/quality.ts'
+import { boneClass, buildQualityTable, classOf, combineSources, Q, rigJointFor, worse } from '../src/features/results/quality.ts'
 import type { QualityFile } from '../src/features/results/qualityFile.ts'
 
 const T = { good: 3, bad: 10 }
 
-test('cut-offs: under 3 is good, 3 to 10 is so-so, over 10 is bad (SPEC: "3 approved as listed")', () => {
-  assert.equal(classify(2.9, 'm', T), Q.Good)
-  assert.equal(classify(3.0, 'm', T), Q.SoSo)
-  assert.equal(classify(10.0, 'm', T), Q.SoSo)
-  assert.equal(classify(10.1, 'm', T), Q.Bad)
+test('the class comes from the pipeline\'s letter, classed on the exact error (round 2, finding 2.3)', () => {
+  assert.equal(classOf('g'), Q.Good)
+  assert.equal(classOf('s'), Q.SoSo)
+  assert.equal(classOf('b'), Q.Bad)
+  assert.equal(classOf('f'), Q.Filled)
+  assert.equal(classOf('u'), Q.Untracked)
+  assert.equal(classOf('?'), Q.Unknown)
 })
 
-test('filled and untracked are their own states whatever the number, and no number is unknown', () => {
-  assert.equal(classify(1, 'f', T), Q.Filled)
-  assert.equal(classify(50, 'f', T), Q.Filled)
-  assert.equal(classify(null, 'u', T), Q.Untracked)
-  assert.equal(classify(null, 'm', T), Q.Unknown)
+test('a joint the cameras saw but disagreed on is bad, not filled in (round 2, finding 2.1)', () => {
+  assert.equal(classOf('r'), Q.Bad)
 })
 
 test('worse: untracked over filled over bad over so-so over good over unknown', () => {
@@ -27,10 +26,16 @@ test('worse: untracked over filled over bad over so-so over good over unknown', 
   assert.equal(worse(Q.Unknown, Q.Good), Q.Good)
 })
 
-test('a skeleton joint made of several measured joints takes the worst of them', () => {
+test('a skeleton joint made of several measured joints takes the worst measured one', () => {
   assert.equal(combineSources([Q.Good, Q.Bad, Q.Good]), Q.Bad)
-  assert.equal(combineSources([Q.Good, Q.Filled]), Q.Filled)
   assert.equal(combineSources([]), Q.Unknown)
+})
+
+test('it is filled in only when none of its sources was measured (round 2, finding 2.2)', () => {
+  assert.equal(combineSources([Q.Good, Q.Filled]), Q.Good)
+  assert.equal(combineSources([Q.Bad, Q.Untracked]), Q.Bad)
+  assert.equal(combineSources([Q.Filled, Q.Untracked]), Q.Filled)
+  assert.equal(combineSources([Q.Untracked, Q.Untracked]), Q.Untracked)
 })
 
 test('a bone takes the worse of its two ends', () => {
@@ -50,19 +55,21 @@ test('skeleton file names map to skeleton joints: the head is NeckEnd, other end
   assert.equal(rigJointFor('RightAnkleEnd'), 'RightAnkle')
 })
 
+const sources = { Hip: ['LEFT_HIP', 'RIGHT_HIP'], LeftHip: ['LEFT_HIP'], LeftKnee: ['LEFT_KNEE'] }
 const file: QualityFile = {
-  format: 1,
+  format: 2,
   fps: 30,
   frames: 3,
   thresholds_px: T,
   joints: ['LEFT_KNEE', 'LEFT_HIP', 'RIGHT_HIP'],
   cameras: ['a'],
-  state: { LEFT_KNEE: 'mmf', LEFT_HIP: 'mmm', RIGHT_HIP: 'mmu' },
-  error_dpx: { LEFT_KNEE: [12, 45, null], LEFT_HIP: [20, 20, 20], RIGHT_HIP: [150, 20, null] },
-  per_camera_dpx: { a: { LEFT_KNEE: [12, 45, null], LEFT_HIP: [20, 20, 20], RIGHT_HIP: [150, 20, null] } },
+  rig_sources: sources,
+  rebuilt: false,
+  state: { LEFT_KNEE: 'gsf', LEFT_HIP: 'ggg', RIGHT_HIP: 'bgu' },
+  error_cpx: { LEFT_KNEE: [120, 450, null], LEFT_HIP: [200, 200, 200], RIGHT_HIP: [1500, 200, null] },
+  per_camera_cpx: { a: { LEFT_KNEE: [120, 450, null], LEFT_HIP: [200, 200, 200], RIGHT_HIP: [1500, 200, null] } },
   used: { a: { LEFT_KNEE: '11-', LEFT_HIP: '111', RIGHT_HIP: '11-' } },
 }
-const sources = { Hip: ['LEFT_HIP', 'RIGHT_HIP'], LeftHip: ['LEFT_HIP'], LeftKnee: ['LEFT_KNEE'] }
 // the skeleton file's joints and bones: Hip -> LeftHip -> LeftKnee -> LeftKneeEnd
 const joints = ['Hip', 'LeftHip', 'LeftKnee', 'LeftKneeEnd', 'Spine']
 const bones: [number, number][] = [
@@ -73,14 +80,14 @@ const bones: [number, number][] = [
 ]
 
 test('the per-frame table holds every skeleton joint and bone, built once', () => {
-  const t = buildQualityTable(file, sources, joints, bones)
+  const t = buildQualityTable(file, joints, bones)
   assert.equal(t.frames, 3)
   // frame 0: knee 1.2 px good; Hip is the worse of 2.0 and 15.0 px: bad
   assert.deepEqual(t.jointsAt(0), [Q.Bad, Q.Good, Q.Good, Q.Good, Q.Unknown])
   // frame 1: knee 4.5 so-so; the end site follows the knee
   assert.deepEqual(t.jointsAt(1), [Q.Good, Q.Good, Q.SoSo, Q.SoSo, Q.Unknown])
-  // frame 2: knee filled, right hip untracked, so Hip untracked
-  assert.deepEqual(t.jointsAt(2), [Q.Untracked, Q.Good, Q.Filled, Q.Filled, Q.Unknown])
+  // frame 2: knee filled; right hip untracked but left hip measured, so Hip is good
+  assert.deepEqual(t.jointsAt(2), [Q.Good, Q.Good, Q.Filled, Q.Filled, Q.Unknown])
   assert.deepEqual(t.bonesAt(1), [Q.Good, Q.SoSo, Q.SoSo, Q.Unknown])
   // the number behind a joint, for hover text: the worst source's error in px
   assert.equal(t.errorAt(0, 0), 15)
@@ -89,7 +96,7 @@ test('the per-frame table holds every skeleton joint and bone, built once', () =
 })
 
 test('a frame past the end reads as the last frame', () => {
-  const t = buildQualityTable(file, sources, joints, bones)
+  const t = buildQualityTable(file, joints, bones)
   assert.deepEqual(t.jointsAt(99), t.jointsAt(2))
   assert.deepEqual(t.jointsAt(-1), t.jointsAt(0))
 })

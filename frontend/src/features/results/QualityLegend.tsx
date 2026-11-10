@@ -69,7 +69,8 @@ export function QualityLegend({
       <summary>What the colours mean</summary>
       <p className="qlegend__lead">
         Each joint is coloured by how far, in pixels, its 3D position lands from where the cameras saw it (reprojection
-        error), frame by frame. A bone takes the worse of its two joints.
+        error), frame by frame. A joint made from several (hip, spine, neck, head) takes the worst one that was measured,
+        and is filled in only when none was. A bone takes the worse of its two joints.
       </p>
       <ul className="qlegend__list">
         {hasQuality ? [...MEASURED, ...UNMEASURED].map(row) : row(Q.Unknown)}

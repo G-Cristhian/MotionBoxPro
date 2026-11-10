@@ -8,18 +8,26 @@ how well the cameras agreed (the same measure metrics.py reports per take, after
 Triggs et al. 1999). It describes the triangulated point, before gap filling and smoothing; the
 drawn skeleton is the smoothed one.
 
-File layout (format 1), joint-major so a joint's row over time is one list:
-    {"format": 1, "fps": 30.0, "frames": F,
+File layout (format 2), joint-major so a joint's row over time is one list:
+    {"format": 2, "fps": 30.0, "frames": F,
      "thresholds_px": {"good": 3.0, "bad": 10.0},
      "joints": [MediaPipe names], "cameras": [camera ids],
-     "state": {joint: F characters, m = measured (2+ views), f = filled in by fill_gaps
-               (no usable measurement), u = untracked (no position at all)},
-     "error_dpx": {joint: [mean error over the views that counted, tenths of a pixel, or null]},
-     "per_camera_dpx": {camera: {joint: [that camera's error, tenths of a pixel, or null]}},
-     "used": {camera: {joint: F characters, 1 = counted, 0 = seen but dropped by the outlier
-              check, - = no error (not seen confidently, or nothing triangulated)}}}
-The error is kept for joints that were then dropped for being over MAX_REPROJECTION_ERROR_PX,
-so the view can say how far the cameras disagreed rather than only "no data".
+     "rig_sources": {skeleton joint: [the MediaPipe joints it is made from]},
+     "rebuilt": false, or true when the per-camera errors were rebuilt from an older pose.npz
+                (view_errors), which makes the file approximate,
+     "state": {joint: F characters, classed here from the exact error so rounding never moves a
+               joint across a cut-off:
+               g good (under thresholds good), s so-so (good to bad), b bad (over bad),
+               r rejected: seen by 2+ cameras that disagreed by MAX_REPROJECTION_ERROR_PX or
+                 more, so triangulation dropped it (its position is filled in or missing),
+               f filled in by fill_gaps (no usable measurement), u untracked (no position)},
+     "error_cpx": {joint: [mean error over the views tried, hundredths of a pixel, or null]},
+     "per_camera_cpx": {camera: {joint: [that camera's error, hundredths of a pixel, or null]}},
+     "used": {camera: {joint: F characters, 1 = counted in the joint's final position, 0 = seen
+              but not counted (dropped by the outlier check, or the joint was rejected),
+              - = no error (not seen confidently, or nothing triangulated)}}}
+A rejected joint keeps its error, so the view can say how far the cameras disagreed rather than
+only "no data".
 """
 from __future__ import annotations
 
@@ -33,7 +41,7 @@ from . import config
 from .joints import MEDIAPIPE_JOINTS, RIG_JOINT_SOURCES
 from .schemas import CameraRig, Keypoints2D, Pose3D
 
-FORMAT = 1
+FORMAT = 2
 
 # The MediaPipe joints the skeleton (out3d.bvh) is built from, in MediaPipe order: what the
 # results view needs, and what a server would send by default.
@@ -41,41 +49,50 @@ SKELETON_SOURCE_JOINTS = [j for j in MEDIAPIPE_JOINTS
                           if any(j in sources for sources in RIG_JOINT_SOURCES.values())]
 
 
-def _tenths(values: np.ndarray) -> list:
-    """Pixels -> whole tenths of a pixel; NaN -> None."""
-    return [None if not np.isfinite(v) else int(round(float(v) * 10)) for v in values]
+def _hundredths(values: np.ndarray) -> list:
+    """Pixels -> whole hundredths of a pixel; NaN -> None. For display only: classes use the exact value."""
+    return [None if not np.isfinite(v) else int(round(float(v) * 100)) for v in values]
 
 
-def build(raw: Pose3D, final: Pose3D, camera_ids: list[str]) -> dict:
+def build(raw: Pose3D, final: Pose3D, camera_ids: list[str], rebuilt: bool = False) -> dict:
     """
     The quality file's contents. `raw` is triangulate_sequence's output (or a saved one whose
-    view arrays were rebuilt with view_errors); `final` is the pose that was drawn, after
-    fill_gaps and smoothing, which decides each frame's state.
+    view arrays were rebuilt with view_errors, then `rebuilt` is True); `final` is the pose that
+    was drawn, after fill_gaps and smoothing, which decides whether a position exists.
     """
     if raw.view_error_px is None or raw.view_used is None:
         raise ValueError("this pose has no per-camera errors; rebuild them with quality.view_errors")
     errors = np.asarray(raw.view_error_px, dtype=float)              # (C, F, J)
     used = np.asarray(raw.view_used, dtype=bool)
     n_frames = len(final.points)
+    good, bad = config.QUALITY_GOOD_PX, config.QUALITY_BAD_PX
 
-    counted = np.where(used, errors, np.nan)
+    tried = np.where(used, errors, np.nan)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)              # frames where no view counted
-        joint_error = np.nanmean(counted, axis=0)                     # (F, J), NaN there
+        warnings.simplefilter("ignore", RuntimeWarning)              # frames where no view was tried
+        joint_error = np.nanmean(tried, axis=0)                       # (F, J), NaN there
 
-    present = np.isfinite(final.points).all(axis=2)                   # (F, J)
-    measured = present & (np.asarray(final.num_views) >= 2)
+    kept = np.asarray(raw.num_views) >= 2                             # triangulation kept the point
+    rejected = (used.sum(axis=0) >= 2) & np.isfinite(joint_error) & ~kept
+    present = np.isfinite(final.points).all(axis=2)
+    counted = used & kept[None]
 
-    state, error_dpx = {}, {}
-    for j, name in enumerate(MEDIAPIPE_JOINTS):
-        state[name] = "".join("m" if measured[f, j] else "f" if present[f, j] else "u" for f in range(n_frames))
-        error_dpx[name] = _tenths(joint_error[:, j])
+    def letter(f: int, j: int) -> str:
+        if kept[f, j] and present[f, j]:
+            e = joint_error[f, j]
+            return "?" if not np.isfinite(e) else "g" if e < good else "s" if e <= bad else "b"
+        if rejected[f, j]:
+            return "r"
+        return "f" if present[f, j] else "u"
+
+    state = {name: "".join(letter(f, j) for f in range(n_frames)) for j, name in enumerate(MEDIAPIPE_JOINTS)}
+    error_cpx = {name: _hundredths(joint_error[:, j]) for j, name in enumerate(MEDIAPIPE_JOINTS)}
 
     per_camera, used_text = {}, {}
     for c, cid in enumerate(camera_ids):
-        per_camera[cid] = {name: _tenths(errors[c, :, j]) for j, name in enumerate(MEDIAPIPE_JOINTS)}
+        per_camera[cid] = {name: _hundredths(errors[c, :, j]) for j, name in enumerate(MEDIAPIPE_JOINTS)}
         used_text[cid] = {
-            name: "".join("1" if used[c, f, j] else "0" if np.isfinite(errors[c, f, j]) else "-"
+            name: "".join("1" if counted[c, f, j] else "0" if np.isfinite(errors[c, f, j]) else "-"
                           for f in range(n_frames))
             for j, name in enumerate(MEDIAPIPE_JOINTS)}
 
@@ -83,12 +100,14 @@ def build(raw: Pose3D, final: Pose3D, camera_ids: list[str]) -> dict:
         "format": FORMAT,
         "fps": float(final.fps),
         "frames": int(n_frames),
-        "thresholds_px": {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX},
+        "thresholds_px": {"good": good, "bad": bad},
         "joints": list(MEDIAPIPE_JOINTS),
         "cameras": list(camera_ids),
+        "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
+        "rebuilt": bool(rebuilt),
         "state": state,
-        "error_dpx": error_dpx,
-        "per_camera_dpx": per_camera,
+        "error_cpx": error_cpx,
+        "per_camera_cpx": per_camera,
         "used": used_text,
     }
 
@@ -119,22 +138,31 @@ def view_errors(points3d: np.ndarray, keypoints: list[Keypoints2D], rig: CameraR
 def write(path: str, raw: Pose3D, final: Pose3D, keypoints: list[Keypoints2D], rig: CameraRig) -> str | None:
     """
     Writes the quality file. Returns None when written, or the reason it was skipped. A quality
-    problem must never cost the take its skeleton, so nothing here raises for one; a file left
-    from an earlier run is removed, so it cannot be shown against the new skeleton.
+    problem must never cost the take its skeleton, so nothing here raises; a file left from an
+    earlier run is removed, so it cannot be shown against the new skeleton.
     """
     target = Path(path)
-    if raw.view_error_px is None or raw.view_used is None:
-        frames = {len(kp.points) for kp in keypoints}
-        if frames != {len(raw.points)}:
+    try:
+        rebuilt = raw.view_error_px is None or raw.view_used is None
+        if rebuilt:
+            frames = {len(kp.points) for kp in keypoints}
+            if frames != {len(raw.points)}:
+                target.unlink(missing_ok=True)
+                return (f"the saved 3D joints ({len(raw.points)} frames) do not match the 2D joints "
+                        f"({', '.join(map(str, sorted(frames)))} frames), so per-camera errors could not be rebuilt")
+            raw.view_error_px, raw.view_used = view_errors(raw.points, keypoints, rig)
+        if len(raw.points) != len(final.points):
             target.unlink(missing_ok=True)
-            return (f"the saved 3D joints ({len(raw.points)} frames) do not match the 2D joints "
-                    f"({', '.join(map(str, sorted(frames)))} frames), so per-camera errors could not be rebuilt")
-        raw.view_error_px, raw.view_used = view_errors(raw.points, keypoints, rig)
-    if len(raw.points) != len(final.points):
-        target.unlink(missing_ok=True)
-        return f"the raw and final poses have different frame counts ({len(raw.points)}, {len(final.points)})"
-    with open(target, "w") as fp:
-        json.dump(build(raw, final, [kp.camera_id for kp in keypoints]), fp, separators=(",", ":"))
+            return f"the raw and final poses have different frame counts ({len(raw.points)}, {len(final.points)})"
+        data = build(raw, final, [kp.camera_id for kp in keypoints], rebuilt=rebuilt)
+        with open(target, "w") as fp:
+            json.dump(data, fp, separators=(",", ":"))
+    except Exception as error:  # noqa: BLE001 - optional output, never fatal (see the docstring)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return f"the quality file could not be written ({type(error).__name__}: {error})"
     return None
 
 
@@ -145,7 +173,7 @@ def trim_joints(data: dict, joints: list[str]) -> dict:
         **data,
         "joints": keep,
         "state": {j: data["state"][j] for j in keep},
-        "error_dpx": {j: data["error_dpx"][j] for j in keep},
-        "per_camera_dpx": {c: {j: rows[j] for j in keep} for c, rows in data["per_camera_dpx"].items()},
+        "error_cpx": {j: data["error_cpx"][j] for j in keep},
+        "per_camera_cpx": {c: {j: rows[j] for j in keep} for c, rows in data["per_camera_cpx"].items()},
         "used": {c: {j: rows[j] for j in keep} for c, rows in data["used"].items()},
     }

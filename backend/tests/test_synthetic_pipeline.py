@@ -317,7 +317,7 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
     assert all(len(row) == q["frames"] for row in q["state"].values())
     reported = json.loads(out.with_suffix(".metrics.json").read_text())["triangulate"]["mean_reprojection_px_per_joint"]
     for name, mean in reported.items():
-        values = [e / 10 for e, s in zip(q["error_dpx"][name], q["state"][name]) if s == "m" and e is not None]
+        values = [e / 100 for e, s in zip(q["error_cpx"][name], q["state"][name]) if s in "gsb" and e is not None]
         if mean is not None and values:
             assert abs(np.mean(values) - mean) < 0.1, name
     # resume works on the files it just wrote

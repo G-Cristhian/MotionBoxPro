@@ -1,10 +1,13 @@
 // Quality classes for every skeleton joint and bone on every frame, worked out once when a take
 // loads so that playback only looks them up. No React or three.js; tested in test/quality.test.ts.
 //
-// Rules (PLAN.md 1.4; no published source sets them, so each lives in one small function):
-// - a joint's class comes from its reprojection error per frame (SPEC cut-offs), unless the
-//   pipeline filled it in or could not track it, which are their own classes;
-// - a skeleton joint built from several measured joints takes the worst of them;
+// Rules (PLAN.md 1.4, as changed in check round 2; no published source sets them, so each lives
+// in one small function):
+// - a joint's class is the pipeline's letter for that frame (out3d.quality.json format 2), classed
+//   there on the exact error with SPEC's cut-offs; a joint the cameras saw but disagreed on so
+//   much that triangulation dropped it counts as bad;
+// - a skeleton joint built from several measured joints takes the worst measured one, and is
+//   filled in (or untracked) only when none of them was measured;
 // - a bone takes the worse of its two ends.
 import type { QualityFile } from './qualityFile'
 
@@ -22,21 +25,39 @@ export const Q = {
 } as const
 export type QualityClass = (typeof Q)[keyof typeof Q]
 
-/** One frame's class from its error (px) and the pipeline's state letter (m, f or u). */
-export function classify(errorPx: number | null, state: string, thresholds: { good: number; bad: number }): QualityClass {
-  if (state === 'u') return Q.Untracked
-  if (state === 'f') return Q.Filled
-  if (errorPx === null || !Number.isFinite(errorPx)) return Q.Unknown
-  if (errorPx < thresholds.good) return Q.Good
-  if (errorPx <= thresholds.bad) return Q.SoSo
-  return Q.Bad
+/** One frame's class from the pipeline's letter (format 2). An unknown letter reads as unknown. */
+export function classOf(letter: string): QualityClass {
+  switch (letter) {
+    case 'g':
+      return Q.Good
+    case 's':
+      return Q.SoSo
+    case 'b':
+    case 'r': // seen, but the cameras disagreed so much the joint was dropped
+      return Q.Bad
+    case 'f':
+      return Q.Filled
+    case 'u':
+      return Q.Untracked
+    default:
+      return Q.Unknown
+  }
 }
 
 export const worse = (a: QualityClass, b: QualityClass): QualityClass => (a > b ? a : b)
 
-/** A skeleton joint made from several measured joints is only as good as the worst of them. */
+const isMeasured = (q: QualityClass) => q === Q.Good || q === Q.SoSo || q === Q.Bad
+
+/**
+ * A skeleton joint made from several measured joints is only as good as the worst one that was
+ * measured. Only when none was measured is it filled in, or untracked if every source is.
+ */
 export function combineSources(classes: QualityClass[]): QualityClass {
-  return classes.reduce<QualityClass>(worse, Q.Unknown)
+  const measured = classes.filter(isMeasured)
+  if (measured.length > 0) return measured.reduce<QualityClass>(worse, Q.Good)
+  if (classes.some((q) => q === Q.Filled)) return Q.Filled
+  if (classes.length > 0 && classes.every((q) => q === Q.Untracked)) return Q.Untracked
+  return Q.Unknown
 }
 
 /**
@@ -67,16 +88,12 @@ export interface QualityTable {
 }
 
 /**
- * Every skeleton joint's and bone's class on every frame. `sources` maps skeleton joints to the
- * measured joints they are made from (results/ rig_sources); `joints` and `bones` are the
- * skeleton file's, as features/viewer/motion.ts parses them.
+ * Every skeleton joint's and bone's class on every frame. The file says which measured joints each
+ * skeleton joint is made from (rig_sources); `joints` and `bones` are the skeleton file's, as
+ * features/viewer/motion.ts parses them.
  */
-export function buildQualityTable(
-  file: QualityFile,
-  sources: Record<string, string[]>,
-  joints: string[],
-  bones: [number, number][],
-): QualityTable {
+export function buildQualityTable(file: QualityFile, joints: string[], bones: [number, number][]): QualityTable {
+  const sources = file.rig_sources
   const F = file.frames
   const J = joints.length
   const B = bones.length
@@ -88,17 +105,19 @@ export function buildQualityTable(
   joints.forEach((name, j) => {
     const measured = (sources[rigJointFor(name)] ?? []).filter((s) => present.has(s))
     if (measured.length === 0) return // stays Unknown
+    const classes: QualityClass[] = new Array(measured.length)
     for (let f = 0; f < F; f++) {
-      let cls: QualityClass = Q.Unknown
       let error = NaN
-      for (const s of measured) {
-        const dpx = file.error_dpx[s][f]
-        const px = dpx === null ? null : dpx / 10
-        cls = worse(cls, classify(px, file.state[s][f], file.thresholds_px))
-        if (px !== null && file.state[s][f] === 'm' && !(px <= error)) error = px
-      }
+      measured.forEach((src, i) => {
+        const cls = classOf(file.state[src][f])
+        classes[i] = cls
+        const cpx = file.error_cpx[src][f]
+        // the number behind the joint: the worst error among the sources that set its class
+        if (cpx !== null && isMeasured(cls) && !(cpx / 100 <= error)) error = cpx / 100
+      })
+      const cls = combineSources(classes)
       jointTable[f * J + j] = cls
-      if (cls === Q.Good || cls === Q.SoSo || cls === Q.Bad) errorTable[f * J + j] = error
+      if (isMeasured(cls)) errorTable[f * J + j] = error
     }
   })
   for (let f = 0; f < F; f++) {
@@ -116,7 +135,7 @@ export function buildQualityTable(
     bonesAt: (frame) => Array.from(boneTable.subarray(clamp(frame) * B, clamp(frame) * B + B)) as QualityClass[],
     errorAt(frame, j) {
       const v = errorTable[clamp(frame) * J + j]
-      return Number.isFinite(v) ? Math.round(v * 10) / 10 : null
+      return Number.isFinite(v) ? Math.round(v * 100) / 100 : null
     },
   }
 }

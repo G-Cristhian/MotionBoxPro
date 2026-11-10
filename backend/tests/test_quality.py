@@ -35,21 +35,24 @@ def test_states_mark_measured_filled_and_untracked_frames():
         raw.view_error_px[:, f, KNEE] = np.nan
     final = smooth.fill_gaps(raw)
     q = quality.build(raw, final, ["a", "b"])
-    assert q["state"]["LEFT_KNEE"] == "mmffmu"
-    assert q["state"]["NOSE"] == "mmmmmm"
+    # 1.5 px is good: measured frames read g
+    assert q["state"]["LEFT_KNEE"] == "ggffgu"
+    assert q["state"]["NOSE"] == "gggggg"
 
 
 def test_a_long_gap_stays_untracked():
     raw = raw_pose(config.MAX_GAP_FILL_FRAMES + 4)
     gap = range(1, config.MAX_GAP_FILL_FRAMES + 2)   # one longer than fill_gaps fills
-    for f in gap:
+    for f in gap:                                     # no camera saw the knee in these frames
         raw.points[f, KNEE] = np.nan
         raw.num_views[f, KNEE] = 0
+        raw.view_used[:, f, KNEE] = False
+        raw.view_error_px[:, f, KNEE] = np.nan
     q = quality.build(raw, smooth.fill_gaps(raw), ["a", "b"])
-    assert q["state"]["LEFT_KNEE"] == "m" + "u" * len(gap) + "mm"
+    assert q["state"]["LEFT_KNEE"] == "g" + "u" * len(gap) + "gg"
 
 
-def test_the_file_carries_the_numbers_in_tenths_of_a_pixel_with_null_for_none():
+def test_the_file_carries_the_numbers_in_hundredths_of_a_pixel_with_null_for_none():
     raw = raw_pose(3)
     raw.view_error_px[0, 1, KNEE] = 2.04
     raw.view_error_px[1, 1, KNEE] = 23.0
@@ -57,13 +60,35 @@ def test_the_file_carries_the_numbers_in_tenths_of_a_pixel_with_null_for_none():
     raw.view_error_px[:, 2, KNEE] = np.nan     # no camera saw it
     raw.view_used[:, 2, KNEE] = False
     q = quality.build(raw, raw, ["a", "b"])
-    assert q["format"] == 1 and q["frames"] == 3 and q["fps"] == 30.0
+    assert q["format"] == 2 and q["frames"] == 3 and q["fps"] == 30.0
+    assert q["rebuilt"] is False
+    assert q["rig_sources"]["LeftKnee"] == ["LEFT_KNEE"] and len(q["rig_sources"]["Head"]) == 4
     assert q["thresholds_px"] == {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX}
     assert q["joints"] == MEDIAPIPE_JOINTS and q["cameras"] == ["a", "b"]
     # the joint's error is the mean over the views triangulation kept: the dropped 23 px view is left out
-    assert q["error_dpx"]["LEFT_KNEE"] == [15, 20, None]
-    assert q["per_camera_dpx"]["b"]["LEFT_KNEE"] == [15, 230, None]
+    assert q["error_cpx"]["LEFT_KNEE"] == [150, 204, None]
+    assert q["per_camera_cpx"]["b"]["LEFT_KNEE"] == [150, 2300, None]
     assert q["used"]["b"]["LEFT_KNEE"] == "10-"
+
+
+@pytest.mark.parametrize("error, letter", [(2.96, "g"), (2.999, "g"), (3.0, "s"), (10.0, "s"), (10.04, "b"), (14.9, "b")])
+def test_the_class_letter_comes_from_the_exact_error_not_the_rounded_number(error, letter):
+    raw = raw_pose(1)
+    raw.view_error_px[:, 0, KNEE] = error
+    assert quality.build(raw, raw, ["a", "b"])["state"]["LEFT_KNEE"] == letter
+
+
+def test_a_joint_the_cameras_saw_but_disagreed_on_is_rejected_not_filled_and_keeps_its_number():
+    # seen by both cameras, mean 19.7 px: triangulation dropped it (num_views 0, no point), fill_gaps filled it
+    raw = raw_pose(3)
+    raw.view_error_px[:, 1, KNEE] = 19.7
+    raw.points[1, KNEE] = np.nan
+    raw.num_views[1, KNEE] = 0
+    q = quality.build(raw, smooth.fill_gaps(raw), ["a", "b"])
+    assert q["state"]["LEFT_KNEE"] == "grg"
+    assert q["error_cpx"]["LEFT_KNEE"][1] == 1970
+    # neither view counts in a final position
+    assert q["used"]["a"]["LEFT_KNEE"] == "101"
     json.dumps(q)   # plain JSON, no numpy types
 
 
@@ -78,7 +103,7 @@ def test_triangulation_keeps_each_cameras_error_and_drops_a_bad_view(tmp_path):
     assert pose.view_error_px[2, f, KNEE] > config.MAX_REPROJECTION_ERROR_PX
     assert pose.view_error_px[0, f, KNEE] < 0.5
     q = quality.build(pose, pose, [k.camera_id for k in kps])
-    assert q["error_dpx"]["LEFT_KNEE"][f] <= 5       # the bad view does not count
+    assert q["error_cpx"]["LEFT_KNEE"][f] <= 50      # the bad view does not count
     assert q["used"][kps[2].camera_id]["LEFT_KNEE"][f] == "0"
 
 
@@ -112,7 +137,7 @@ def test_trimmed_to_the_joints_the_skeleton_uses_a_minute_with_four_cameras_stay
     q = quality.build(raw, raw, [f"cam{i}" for i in range(cams)])
     trimmed = quality.trim_joints(q, quality.SKELETON_SOURCE_JOINTS)
     assert set(trimmed["joints"]) == set(quality.SKELETON_SOURCE_JOINTS)
-    assert set(trimmed["state"]) == set(trimmed["error_dpx"]) == set(quality.SKELETON_SOURCE_JOINTS)
+    assert set(trimmed["state"]) == set(trimmed["error_cpx"]) == set(quality.SKELETON_SOURCE_JOINTS)
     size = len(json.dumps(trimmed, separators=(",", ":")))
     print(f"one minute, four cameras, {len(trimmed['joints'])} joints: {size / 1e6:.2f} MB")
     assert size < 1_000_000
@@ -137,6 +162,14 @@ def test_writing_skips_with_a_reason_when_the_arrays_cannot_be_rebuilt(tmp_path)
     assert not path.exists()
 
 
+def test_writing_never_raises_whatever_goes_wrong(tmp_path):
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    reason = quality.write(str(tmp_path / "no-such-folder" / "out3d.quality.json"), pose, pose, kps, scene.rig())
+    assert reason and "could not be written" in reason
+
+
 def test_writing_rebuilds_missing_arrays_and_writes_the_file(tmp_path):
     scene = Scene(angles_deg=(0, -60, 60))
     kps = scene.synced_keypoints()
@@ -144,4 +177,6 @@ def test_writing_rebuilds_missing_arrays_and_writes_the_file(tmp_path):
     old = Pose3D(fps=pose.fps, points=pose.points, num_views=pose.num_views)
     path = tmp_path / "out3d.quality.json"
     assert quality.write(str(path), old, old, kps, scene.rig()) is None
-    assert json.loads(path.read_text())["frames"] == len(pose.points)
+    data = json.loads(path.read_text())
+    assert data["frames"] == len(pose.points)
+    assert data["rebuilt"] is True        # approximate, and the file says so

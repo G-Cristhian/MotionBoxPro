@@ -28,10 +28,16 @@ export interface QualityLook {
 export const QUALITY_LOOK: Record<QualityClass, QualityLook> = {
   [Q.Good]: { name: 'Good', meaning: 'under {good} px', colour: '#56B4E9', opacity: 1, boneRadius: 0.018 },
   [Q.SoSo]: { name: 'So-so', meaning: '{good} to {bad} px', colour: '#F0E442', opacity: 1, boneRadius: 0.019 },
-  [Q.Bad]: { name: 'Bad', meaning: 'over {bad} px', colour: '#D55E00', opacity: 1, boneRadius: 0.02 },
+  [Q.Bad]: {
+    name: 'Bad',
+    meaning: 'over {bad} px, or the cameras saw it but disagreed so much it was dropped',
+    colour: '#D55E00',
+    opacity: 1,
+    boneRadius: 0.02,
+  },
   [Q.Filled]: {
     name: 'Filled in',
-    meaning: 'no camera saw it; the pipeline filled the gap',
+    meaning: 'no usable measurement; the pipeline filled the gap',
     colour: '#E6E8EC',
     opacity: 0.6,
     boneRadius: 0.009,

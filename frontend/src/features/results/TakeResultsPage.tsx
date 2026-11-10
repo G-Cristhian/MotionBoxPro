@@ -252,9 +252,10 @@ export function TakeResultsPage() {
 
   // every joint's and bone's class on every frame, built once per take
   const table = useMemo(() => {
-    if (quality.kind !== 'ready' || skeleton.kind !== 'ready' || !results) return null
-    return buildQualityTable(quality.file, results.rig_sources, skeleton.motion.joints, skeleton.motion.bones)
-  }, [quality, skeleton, results])
+    // the file carries its own joint table, so colours never wait on the cameras call (round 2, 2.6)
+    if (quality.kind !== 'ready' || skeleton.kind !== 'ready') return null
+    return buildQualityTable(quality.file, skeleton.motion.joints, skeleton.motion.bones)
+  }, [quality, skeleton])
   const thresholds =
     quality.kind === 'ready' ? quality.file.thresholds_px : (results?.thresholds_px ?? { good: 3, bad: 10 })
 
@@ -487,6 +488,9 @@ export function TakeResultsPage() {
               {quality.kind === 'ready' ? (
                 <p className="results__muted" role="status">
                   Recorded for {quality.file.frames.toLocaleString()} frames from {quality.file.cameras.length} cameras.
+                  {quality.file.rebuilt && (
+                    <> Approximate: rebuilt from an older run, so a few joints may differ from a fresh one.</>
+                  )}
                   <span className="results__sample"> From a sample file (development only).</span>
                 </p>
               ) : quality.kind === 'missing' ? (
