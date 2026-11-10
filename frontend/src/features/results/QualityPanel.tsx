@@ -10,8 +10,8 @@ import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
 import type { QualityFile } from './qualityFile'
 
-/** Row height, CSS pixels: at least 24 would be ideal for touch, but 17 rows must fit; the keyboard cursor and click both work. */
-const ROW_H = 18
+/** Row height, CSS pixels: 24, the WCAG 2.2 minimum target size (2.5.8), so a tap lands on the joint meant. */
+const ROW_H = 24
 
 /** The colour a cell is filled with: the state's colour as the 3D view draws it, over the dark background. */
 const fillOf = (q: QualityClass) => blendOver(QUALITY_LOOK[q].colour, QUALITY_LOOK[q].opacity, SCENE_BACKGROUND)
@@ -42,6 +42,7 @@ export function QualityPanel({
   missingReason,
   onJump,
   onPlaybackKey,
+  cameraLabels,
 }: {
   rows: PanelRow[]
   table: QualityTable | null
@@ -52,6 +53,8 @@ export function QualityPanel({
   onJump: (row: PanelRow, frame: number) => void
   /** K, Space, J, L, comma and period work here too (SPEC: while the viewer or panel has focus) */
   onPlaybackKey: (e: KeyboardEvent<HTMLElement>) => void
+  /** camera id -> the page's name for it ("Camera 2 · Left phone"), as in the scene and the camera list */
+  cameraLabels: Record<string, string>
 }) {
   const [camera, setCamera] = useState('all')
   const [cursor, setCursor] = useState<Cursor>({ row: 0, frame: 0 })
@@ -92,6 +95,7 @@ export function QualityPanel({
       g.fillStyle = SCENE_BACKGROUND
       g.fillRect(0, 0, width, height)
       const x = (f: number) => (f / frames) * width
+      const oneCamera = camera !== 'all'
       classes.forEach((row, r) => {
         const top = r * ROW_H + 1
         const h = ROW_H - 2
@@ -101,7 +105,9 @@ export function QualityPanel({
           const q = row[start] as QualityClass
           const x0 = x(start)
           const w = Math.max(x(f) - x0, 0.75)
-          if (q === Q.Untracked) {
+          if (oneCamera && q === Q.Unknown) {
+            // no error from this camera: left empty (dark), as the key above says
+          } else if (q === Q.Untracked) {
             g.strokeStyle = fillOf(q)
             g.lineWidth = 1
             g.strokeRect(x0 + 0.5, top + 0.5, Math.max(w - 1, 0.5), h - 1)
@@ -127,21 +133,24 @@ export function QualityPanel({
           }
           start = f
         }
+        // bad moments on top, at least 1.5 px wide, so a single bad frame on a long take stays visible
+        g.fillStyle = fillOf(Q.Bad)
+        for (let f = 0; f < frames; f++) if (row[f] === Q.Bad) g.fillRect(x(f), top, Math.max(width / frames, 1.5), h)
       })
     }
     draw()
     const observer = new ResizeObserver(draw)
     observer.observe(box)
     return () => observer.disconnect()
-  }, [classes, rows, frames])
+  }, [classes, rows, frames, camera])
 
   // the "now" line follows the playhead without re-rendering React
   useEffect(() => {
     const move = () => {
-      const box = chart.current
-      if (!nowLine.current || !box) return
+      if (!nowLine.current) return
       const f = frameAt(playback.get().time, playback.fps, frames)
-      nowLine.current.style.transform = `translateX(${((f + 0.5) / frames) * box.clientWidth}px)`
+      // a percentage, so it stays on the right moment when the panel is resized while paused
+      nowLine.current.style.left = `${((f + 0.5) / frames) * 100}%`
     }
     move()
     return playback.subscribe(move)
@@ -171,7 +180,7 @@ export function QualityPanel({
   }
 
   const shown = hover ?? cursor
-  const text = rows.length > 0 ? readout(table, file, rows[shown.row], shown.frame, camera) : ''
+  const text = rows.length > 0 ? readout(table, file, rows[shown.row], shown.frame, camera, cameraLabels) : ''
 
   return (
     <section className="qpanel" aria-labelledby="qpanel-title">
@@ -186,7 +195,7 @@ export function QualityPanel({
               <option value="all">All cameras (as the limbs are coloured)</option>
               {file.cameras.map((c) => (
                 <option key={c} value={c}>
-                  Only {c}: its own error
+                  Only {cameraLabels[c] ?? c}: its own error
                 </option>
               ))}
             </select>
@@ -194,6 +203,12 @@ export function QualityPanel({
         )}
       </div>
 
+      {ready && camera !== 'all' && (
+        <p className="qpanel__key">
+          Each cell is this camera&apos;s own error for the joint, in the same colours. Empty (dark) cells: no error from
+          this camera (it did not see the joint confidently, or nothing was triangulated).
+        </p>
+      )}
       {!ready ? (
         <p className="results__muted">{missingReason}</p>
       ) : (

@@ -509,6 +509,7 @@ export function TakeResultsPage() {
                 }
                 onJump={jumpTo}
                 onPlaybackKey={onKeyDown}
+                cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}
               />
             )}
             </div>

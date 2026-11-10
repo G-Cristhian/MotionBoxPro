@@ -82,6 +82,8 @@ export function rigJointFor(bvhName: string): string {
 
 export interface QualityTable {
   frames: number
+  /** the file's cut-offs, px */
+  thresholds: { good: number; bad: number }
   /** class of skeleton joint `j` on `frame` (clamped to the take) */
   jointClass(frame: number, j: number): QualityClass
   boneClass(frame: number, b: number): QualityClass
@@ -133,6 +135,7 @@ export function buildQualityTable(file: QualityFile, joints: string[], bones: [n
   const clamp = (frame: number) => Math.min(Math.max(Math.round(frame), 0), Math.max(F - 1, 0))
   return {
     frames: F,
+    thresholds: file.thresholds_px,
     jointClass: (frame, j) => jointTable[clamp(frame) * J + j] as QualityClass,
     boneClass: (frame, b) => boneTable[clamp(frame) * B + b] as QualityClass,
     jointsAt: (frame) => Array.from(jointTable.subarray(clamp(frame) * J, clamp(frame) * J + J)) as QualityClass[],

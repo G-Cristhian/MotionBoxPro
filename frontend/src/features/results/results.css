@@ -413,6 +413,7 @@
   top: 0;
   bottom: 0;
   left: 0;
+  /* placed by QualityPanel with a percentage left */
   width: 2px;
   margin-left: -1px;
   background: #ffffff;
@@ -424,6 +425,10 @@
   outline: 2px solid #ffffff;
   box-shadow: 0 0 0 3px #0e1116;
   pointer-events: none;
+}
+.qpanel__key {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
 }
 .qpanel__readout {
   min-height: 1.6em;

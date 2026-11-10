@@ -70,7 +70,11 @@ test('with one camera picked, the readout and the colours are that camera\'s', (
   const table = buildQualityTable(file, joints, [])
   const row = panelRows(joints)[0]
   assert.equal(readout(table, file, row, 0, 'cam1'), 'Right knee, 0.0 s (frame 1), cam1: 11.90 px, bad')
-  assert.equal(readout(table, file, row, 1, 'cam1'), 'Right knee, 0.0 s (frame 2), cam1: not seen')
+  // without page labels the id is the fallback; "not seen" became more exact in round 3 (3.6)
+  assert.equal(
+    readout(table, file, row, 1, 'cam1'),
+    'Right knee, 0.0 s (frame 2), cam1: no error from this camera (not seen confidently, or nothing was triangulated)',
+  )
   assert.deepEqual(Array.from(cameraClasses(file, 'cam0', ['RIGHT_KNEE'])), [Q.Good, Q.Bad])
   assert.deepEqual(Array.from(cameraClasses(file, 'cam1', ['RIGHT_KNEE'])), [Q.Bad, Q.Unknown])
 })
@@ -101,4 +105,25 @@ test('pointing at a joint or a bone in the 3D view gives its words and number (d
   assert.equal(sceneReadout(t, js, bones, { kind: 'joint', index: 1 }, 1), 'Right ankle: filled in')
   assert.equal(sceneReadout(t, js, bones, { kind: 'bone', index: 0 }, 0), 'Right knee to right ankle: so-so (the worse of its two joints)')
   assert.equal(sceneReadout(null, js, bones, { kind: 'joint', index: 0 }, 0), 'Right knee: quality not recorded')
+})
+
+test('near a cut-off the number never contradicts its class (round 3, 3.4)', async () => {
+  const { pxText } = await import('../src/features/results/panel.ts')
+  const T = { good: 3, bad: 10 }
+  assert.equal(pxText(3.0, Q.Good, T), 'just under 3 px') // stored 3.00 for an exact 2.996
+  assert.equal(pxText(10.0, Q.Bad, T), 'just over 10 px') // stored 10.00 for an exact 10.004
+  assert.equal(pxText(2.99, Q.Good, T), '2.99 px')
+  assert.equal(pxText(3.0, Q.SoSo, T), '3.00 px')
+  assert.equal(pxText(10.0, Q.SoSo, T), '10.00 px')
+})
+
+test('the one-camera readout names the camera as the page does and says what no error means (3.5, 3.6)', () => {
+  const table = buildQualityTable(file, joints, [])
+  const row = panelRows(joints)[0]
+  const labels = { cam0: 'Camera 1 · Front phone', cam1: 'Camera 2 · Left phone' }
+  assert.equal(readout(table, file, row, 0, 'cam1', labels), 'Right knee, 0.0 s (frame 1), Camera 2 · Left phone: 11.90 px, bad')
+  assert.equal(
+    readout(table, file, row, 1, 'cam1', labels),
+    'Right knee, 0.0 s (frame 2), Camera 2 · Left phone: no error from this camera (not seen confidently, or nothing was triangulated)',
+  )
 })

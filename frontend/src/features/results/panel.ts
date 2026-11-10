@@ -132,6 +132,19 @@ function worstSource(file: QualityFile, rig: string, frame: number): string | nu
 const className = (q: QualityClass) => QUALITY_LOOK[q].name.toLowerCase()
 
 /**
+ * A joint's error as words. The class is decided on the exact error, the number is rounded to
+ * hundredths, so at a cut-off the two could disagree ("3.00 px, good"); then it says "just under
+ * 3 px" or "just over 10 px" instead.
+ */
+export function pxText(error: number, cls: QualityClass, thresholds: { good: number; bad: number }): string {
+  if (cls === Q.Good && error >= thresholds.good) return `just under ${thresholds.good} px`
+  if (cls === Q.Bad && error <= thresholds.bad) return `just over ${thresholds.bad} px`
+  return `${error.toFixed(2)} px`
+}
+
+const NO_CAMERA_ERROR = 'no error from this camera (not seen confidently, or nothing was triangulated)'
+
+/**
  * The words for one cell, read out as the cursor moves and shown beside the panel, so a cell's
  * meaning never rests on colour (SPEC done check 8): "Right knee, 12.4 s (frame 373): 7.20 px,
  * so-so; 3 of 4 cameras counted".
@@ -142,20 +155,23 @@ export function readout(
   row: PanelRow,
   frame: number,
   camera: string,
+  /** camera id -> the page's name for it ("Camera 2 · Left phone") */
+  labels: Record<string, string> = {},
 ): string {
   const fps = file?.fps ?? 30
   const where = `${row.label}, ${(frame / fps).toFixed(1)} s (frame ${frame + 1})`
   if (!table || !file) return `${where}: quality not recorded`
 
   if (camera !== 'all') {
+    const name = labels[camera] ?? camera
     const cls = cameraClasses(file, camera, file.rig_sources[row.rig] ?? [])[frame] as QualityClass
-    if (cls === Q.Unknown) return `${where}, ${camera}: not seen`
+    if (cls === Q.Unknown) return `${where}, ${name}: ${NO_CAMERA_ERROR}`
     let px = -1
     for (const src of file.rig_sources[row.rig] ?? []) {
       const cpx = file.per_camera_cpx[camera]?.[src]?.[frame]
       if (cpx !== null && cpx !== undefined && cpx / 100 > px) px = cpx / 100
     }
-    return `${where}, ${camera}: ${px.toFixed(2)} px, ${className(cls)}`
+    return `${where}, ${name}: ${pxText(px, cls, file.thresholds_px)}, ${className(cls)}`
   }
 
   const cls = table.jointClass(frame, row.jointIndex)
@@ -165,7 +181,7 @@ export function readout(
   const rejected = src !== null && file.state[src][frame] === 'r'
   const counted = src === null ? 0 : file.cameras.filter((c) => file.used[c]?.[src]?.[frame] === '1').length
   const note = rejected ? ' (the cameras disagreed so much it was dropped)' : ''
-  return `${where}: ${error.toFixed(2)} px, ${className(cls)}${note}; ${counted} of ${file.cameras.length} cameras counted`
+  return `${where}: ${pxText(error, cls, file.thresholds_px)}, ${className(cls)}${note}; ${counted} of ${file.cameras.length} cameras counted`
 }
 
 /** What the pointer is over in the 3D view. */
@@ -193,7 +209,7 @@ export function sceneReadout(
     if (!table) return `${name}: quality not recorded`
     const cls = table.jointClass(frame, target.index)
     const error = table.errorAt(frame, target.index)
-    return error === null ? `${name}: ${className(cls)}` : `${name}: ${error.toFixed(2)} px, ${className(cls)}`
+    return error === null ? `${name}: ${className(cls)}` : `${name}: ${pxText(error, cls, table.thresholds)}, ${className(cls)}`
   }
   const [a, b] = bones[target.index] ?? [0, 0]
   const words = `${jointWords(joints[a] ?? '')} to ${jointWords(joints[b] ?? '').toLowerCase()}`
