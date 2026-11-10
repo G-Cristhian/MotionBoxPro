@@ -25,6 +25,8 @@ export interface Motion {
   source: Source
   accent: Accent
   pose: Pose
+  /** The server's status: draft until rendered, then its latest render's (queued, running, done, failed) */
+  status: string
   // Where to download the BVH file
   fileUrl?: string
 }
