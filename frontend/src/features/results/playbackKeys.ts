@@ -16,12 +16,16 @@ export interface KeyPress {
   metaKey: boolean
   altKey: boolean
   shiftKey: boolean
+  /** the key is held down and the browser is repeating it */
+  repeat: boolean
 }
 
 /** The action for this key press, or null to leave the key to the browser. */
 export function playbackKey(press: KeyPress, target: KeyTarget): PlaybackAction | null {
   // Ctrl, Cmd and Alt combinations belong to the browser and the system
   if (press.ctrlKey || press.metaKey || press.altKey) return null
+  // a held K or Space would flicker between play and pause, so only the first press counts
+  if (press.repeat && (press.key === ' ' || press.key === 'k' || press.key === 'K')) return null
 
   switch (press.key) {
     case 'k':

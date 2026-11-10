@@ -91,12 +91,16 @@ test('a take of one frame or none does not move or divide by zero', () => {
 })
 
 // keys: K or Space play and pause; J and L jump 10 s; Comma and Period step a frame; arrows on the time bar jump 5 s
-const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
+const key = (
+  k: string,
+  mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean }> = {},
+) => ({
   key: k,
   ctrlKey: false,
   metaKey: false,
   altKey: false,
   shiftKey: false,
+  repeat: false,
   ...mods,
 })
 
@@ -132,4 +136,11 @@ test('keys with Ctrl, Cmd or Alt are left to the browser and the system', () => 
   assert.equal(playbackKey(key('x'), 'other'), null)
   // Shift+Comma is "<" (slower on YouTube), not a frame step
   assert.equal(playbackKey(key('<', { shiftKey: true }), 'other'), null)
+})
+
+test('holding K or Space toggles once, not on every repeat; holding J, L or the arrows keeps jumping (round 2, 2.7)', () => {
+  assert.equal(playbackKey(key('k', { repeat: true }), 'other'), null)
+  assert.equal(playbackKey(key(' ', { repeat: true }), 'range'), null)
+  assert.deepEqual(playbackKey(key('l', { repeat: true }), 'other'), { kind: 'jump', seconds: 10 })
+  assert.deepEqual(playbackKey(key('.', { repeat: true }), 'other'), { kind: 'step', frames: 1 })
 })
