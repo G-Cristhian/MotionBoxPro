@@ -139,8 +139,10 @@ test('keys with Ctrl, Cmd or Alt are left to the browser and the system', () => 
 })
 
 test('holding K or Space toggles once, not on every repeat; holding J, L or the arrows keeps jumping (round 2, 2.7)', () => {
-  assert.equal(playbackKey(key('k', { repeat: true }), 'other'), null)
-  assert.equal(playbackKey(key(' ', { repeat: true }), 'range'), null)
+  // swallowed, not passed on: an unhandled Space would scroll the page
+  assert.deepEqual(playbackKey(key('k', { repeat: true }), 'other'), { kind: 'swallow' })
+  assert.deepEqual(playbackKey(key(' ', { repeat: true }), 'range'), { kind: 'swallow' })
+  assert.equal(playbackKey(key(' ', { repeat: true }), 'button'), null)
   assert.deepEqual(playbackKey(key('l', { repeat: true }), 'other'), { kind: 'jump', seconds: 10 })
   assert.deepEqual(playbackKey(key('.', { repeat: true }), 'other'), { kind: 'step', frames: 1 })
 })

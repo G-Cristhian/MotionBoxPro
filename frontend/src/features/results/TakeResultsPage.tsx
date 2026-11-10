@@ -265,6 +265,7 @@ export function TakeResultsPage() {
     if (!action) return
     e.preventDefault()
     const { playback } = skeleton
+    if (action.kind === 'swallow') return
     if (action.kind === 'toggle') playback.toggle()
     else if (action.kind === 'jump') playback.jump(action.seconds)
     else playback.step(action.frames)
