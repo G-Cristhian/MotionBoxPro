@@ -1,6 +1,7 @@
 """
 Renders one motion version: runs the mocap pipeline (backend/mocap_pipeline) on the motion's
-recordings and keeps every output in the MotionVersion row. The pipeline writes its files to a
+recordings and keeps every output in the MotionVersion row, except the per-frame quality file,
+which is kept beside it in file storage (quality_files.py). The pipeline writes its files to a
 folder it is given; here that folder is temporary, and it is deleted once the outputs are saved.
 
 The render runs in its own process, so the web server stays responsive and the pipeline's
@@ -91,6 +92,25 @@ def _keep_outputs(version, folder: Path) -> None:
         duration = frames[-1]["t"] - frames[0]["t"]
         version.duration_s = duration
         version.fps = (len(frames) - 1) / duration if duration > 0 else None
+
+    _keep_quality_file(version, folder, len(frames))
+
+
+def _keep_quality_file(version, folder: Path, frames: int) -> None:
+    """
+    Stores the per-frame quality file beside the version (quality_files.py) and notes in metrics
+    whether it was stored and why not. Optional: a missing or broken file never fails the render.
+    """
+    from .quality_files import save
+
+    reason = save(version, folder / "out3d.quality.json", frames)
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    quality = metrics.get("quality") if isinstance(metrics.get("quality"), dict) else {}
+    if reason and quality.get("skipped"):
+        reason = f"{reason}: {quality['skipped']}"
+    quality.update({"stored": reason is None, "stored_reason": reason})
+    metrics["quality"] = quality
+    version.metrics = metrics
 
 
 def _finish(version, status: str, error: str = "") -> None:

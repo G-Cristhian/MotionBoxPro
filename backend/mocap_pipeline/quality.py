@@ -177,3 +177,80 @@ def trim_joints(data: dict, joints: list[str]) -> dict:
         "per_camera_cpx": {c: {j: rows[j] for j in keep} for c, rows in data["per_camera_cpx"].items()},
         "used": {c: {j: rows[j] for j in keep} for c, rows in data["used"].items()},
     }
+
+
+# ---- whole-take summary -------------------------------------------------------------------------
+# Per skeleton joint, the share of frames in each state and the mean error; per camera, its mean
+# joint error and how often its view was left out. Kept in out3d.metrics.json under
+# quality.summary, so the website can show the whole-take table for a version whose per-frame file
+# is missing. The folding rules are the website's (frontend/src/features/results/quality.ts,
+# combineSources), so the table reads the same from either source; tests/data/quality_small.json
+# and its .summary.json are checked by both test suites.
+
+SUMMARY_FORMAT = 1
+_UNKNOWN, _GOOD, _SOSO, _BAD, _FILLED, _UNTRACKED = range(6)
+_CLASS = {"g": _GOOD, "s": _SOSO, "b": _BAD, "r": _BAD, "f": _FILLED, "u": _UNTRACKED}
+_SHARE_NAMES = {_GOOD: "good", _SOSO: "soso", _BAD: "bad", _FILLED: "filled", _UNTRACKED: "untracked",
+                _UNKNOWN: "unknown"}
+
+
+def _combine(classes: list[int]) -> int:
+    """A skeleton joint's class from its sources' classes on one frame (quality.ts, combineSources)."""
+    if classes and all(c == _UNTRACKED for c in classes):
+        return _UNTRACKED
+    if any(c == _UNTRACKED for c in classes):
+        return _FILLED
+    measured = [c for c in classes if _GOOD <= c <= _BAD]
+    if measured:
+        return max(measured)
+    return _FILLED if any(c == _FILLED for c in classes) else _UNKNOWN
+
+
+def _mean(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 4) if values else None
+
+
+def summary(data: dict) -> dict:
+    """The whole-take summary of a quality file (format 2), at skeleton-joint level."""
+    n_frames = int(data["frames"])
+    present = set(data["joints"])
+    joints = {}
+    for rig_joint, all_sources in data["rig_sources"].items():
+        sources = [s for s in all_sources if s in present]
+        counts = dict.fromkeys(_SHARE_NAMES, 0)
+        errors = []
+        for f in range(n_frames):
+            classes = [_CLASS.get(data["state"][s][f], _UNKNOWN) for s in sources]
+            cls = _combine(classes)
+            counts[cls] += 1
+            if _GOOD <= cls <= _BAD:
+                # the number behind the joint: the worst error among its measured sources
+                cpx = [data["error_cpx"][s][f] for s, c in zip(sources, classes)
+                       if _GOOD <= c <= _BAD and data["error_cpx"][s][f] is not None]
+                if cpx:
+                    errors.append(max(cpx) / 100)
+        shares = {_SHARE_NAMES[c]: counts[c] / max(n_frames, 1) for c in _SHARE_NAMES}
+        joints[rig_joint] = {**{k: shares[k] for k in ("good", "soso", "bad", "filled", "untracked", "unknown")},
+                             "mean_error_px": _mean(errors)}
+
+    skeleton_sources = [j for j in data["joints"]
+                        if any(j in sources for sources in data["rig_sources"].values())]
+    cameras = {}
+    for cid in data["cameras"]:
+        errors = [v / 100 for j in skeleton_sources for v in data["per_camera_cpx"][cid][j] if v is not None]
+        marks = "".join(data["used"][cid][j] for j in skeleton_sources)
+        took_part = marks.count("0") + marks.count("1")
+        cameras[cid] = {"mean_error_px": _mean(errors),
+                        "dropped_share": marks.count("0") / took_part if took_part else None}
+
+    return {"format": SUMMARY_FORMAT, "frames": n_frames, "thresholds_px": dict(data["thresholds_px"]),
+            "joints": joints, "cameras": cameras}
+
+
+def summary_from_file(path: str) -> dict | None:
+    """summary() of the quality file at `path`, or None if it cannot be read. Never raises (optional output)."""
+    try:
+        with open(path) as fp:
+            return summary(json.load(fp))
+    except Exception:  # noqa: BLE001 - the summary is optional, like the file itself
+        return None

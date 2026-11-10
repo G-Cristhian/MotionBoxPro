@@ -1,6 +1,7 @@
 """
 The results endpoint the website's take results view reads (SPEC.md done checks 2, 3 and 10):
-GET /api/v1/motions/<uuid>/versions/<n>/results/.
+GET /api/v1/motions/<uuid>/versions/<n>/results/; and the per-frame quality file kept beside
+each version (done checks 13, 15 and 16): GET .../versions/<n>/quality/.
 
 Run from backend/: python manage.py test motionboxpro.apps.motions
 """
@@ -115,9 +116,12 @@ class ResultsEndpointTests(TestCase):
             self.assertAlmostEqual(camera["hfov_deg"], 65.0, places=3)
             self.assertAlmostEqual(camera["aspect"], 16 / 9, places=6)
 
-    def test_no_quality_data_is_stored_yet(self):
+    def test_a_version_without_a_quality_file_says_so_with_a_reason(self):
         self.version(status="done", calibration=calibration({}))
-        self.assertIs(self.results().json()["has_quality"], False)
+        body = self.results().json()
+        self.assertIs(body["has_quality"], False)
+        self.assertIn("before", body["quality_reason"])
+        self.assertIsNone(body["quality_summary"])
 
     def test_the_colour_cut_offs_come_from_the_pipeline_config(self):
         self.version(status="done", calibration=calibration({}))
@@ -133,3 +137,182 @@ class ResultsEndpointTests(TestCase):
     def test_logged_out_is_refused(self):
         self.version(status="done", calibration=calibration({}))
         self.assertIn(self.results(client=APIClient()).status_code, (401, 403))
+
+
+# ---- the per-frame quality file (PLAN.md 1.1 to 1.5) ------------------------------------------
+
+import gzip
+import shutil
+from unittest import mock
+
+from django.core.files.storage import default_storage
+from django.test import override_settings
+
+from . import quality_files, rendering
+
+QUALITY_SMALL = Path(__file__).resolve().parents[3] / "tests" / "data" / "quality_small.json"
+
+
+def render_folder(folder: Path, frames: int = 8, quality: dict | None | str = "small", metrics: dict | None = None):
+    """What the pipeline leaves in its temporary folder, as _keep_outputs reads it."""
+    (folder / "out3d.json").write_text(json.dumps([{"t": i / 30, "landmarks": {}} for i in range(frames)]))
+    (folder / "out3d.bvh").write_text("HIERARCHY\n")
+    (folder / "calibration.json").write_text(json.dumps(calibration({})))
+    if metrics is not None:
+        (folder / "out3d.metrics.json").write_text(json.dumps(metrics))
+    if quality == "small":
+        shutil.copy(QUALITY_SMALL, folder / "out3d.quality.json")
+    elif isinstance(quality, str):
+        (folder / "out3d.quality.json").write_text(quality)
+    elif quality is not None:
+        (folder / "out3d.quality.json").write_text(json.dumps(quality))
+
+
+class QualityFileTests(TestCase):
+    def setUp(self):
+        media = tempfile.mkdtemp(prefix="media-")
+        self.addCleanup(shutil.rmtree, media, ignore_errors=True)
+        settings_override = override_settings(MEDIA_ROOT=media)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        self.user = User.objects.create_user(email="owner@example.com", password="pw")
+        self.other = User.objects.create_user(email="other@example.com", password="pw")
+        self.motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def rendered(self, number=1, **folder_args):
+        """A version saved by the real _keep_outputs from a pipeline folder, as render_version does."""
+        version = MotionVersion.objects.create(motion=self.motion, number=number, status="running")
+        with tempfile.TemporaryDirectory() as folder:
+            render_folder(Path(folder), **folder_args)
+            rendering._keep_outputs(version, Path(folder))
+        version.status = "done"
+        version.save()
+        return version
+
+    def get(self, number, what, client=None):
+        return (client or self.client).get(f"/api/v1/motions/{self.motion.uuid}/versions/{number}/{what}/")
+
+    # done check 13: stored at render, served gzip-encoded
+    def test_a_rendered_version_keeps_its_quality_file_and_results_say_so(self):
+        version = self.rendered()
+        self.assertTrue(default_storage.exists(f"motionversion/{version.uuid}/out3d.quality.json.gz"))
+        body = self.get(1, "results").json()
+        self.assertIs(body["has_quality"], True)
+        self.assertIsNone(body["quality_reason"])
+        self.assertIs(version.metrics["quality"]["stored"], True)
+
+    def test_the_quality_endpoint_answers_the_trimmed_file_gzip_encoded(self):
+        self.rendered()
+        response = self.get(1, "quality")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Encoding"], "gzip")
+        self.assertTrue(response["Content-Type"].startswith("application/json"))
+        data = json.loads(gzip.decompress(response.content))
+        self.assertEqual(data["frames"], 8)
+        self.assertEqual(data["format"], 2)
+        # trimmed to the joints the skeleton is made from: all five of the small file's are
+        self.assertEqual(sorted(data["joints"]), sorted(json.loads(QUALITY_SMALL.read_text())["joints"]))
+
+    def test_the_stored_file_is_trimmed_to_the_skeletons_joints(self):
+        full = json.loads(QUALITY_SMALL.read_text())
+        full["joints"].append("NOSE_TIP_NOT_IN_SKELETON")
+        full["state"]["NOSE_TIP_NOT_IN_SKELETON"] = "g" * 8
+        full["error_cpx"]["NOSE_TIP_NOT_IN_SKELETON"] = [100] * 8
+        for cam in full["cameras"]:
+            full["per_camera_cpx"][cam]["NOSE_TIP_NOT_IN_SKELETON"] = [None] * 8
+            full["used"][cam]["NOSE_TIP_NOT_IN_SKELETON"] = "-" * 8
+        self.rendered(quality=full)
+        data = json.loads(gzip.decompress(self.get(1, "quality").content))
+        self.assertNotIn("NOSE_TIP_NOT_IN_SKELETON", data["joints"])
+        self.assertNotIn("NOSE_TIP_NOT_IN_SKELETON", data["state"])
+
+    def test_the_whole_take_summary_comes_from_metrics(self):
+        summary = {"format": 1, "frames": 8, "joints": {"LeftKnee": {"good": 1.0}}, "cameras": {}}
+        self.rendered(metrics={"quality": {"skipped": None, "summary": summary}})
+        self.assertEqual(self.get(1, "results").json()["quality_summary"], summary)
+
+    # done check 15: no file, a reason, and the summary still there when it exists
+    def test_a_version_rendered_before_this_change_has_no_file_and_a_reason(self):
+        MotionVersion.objects.create(motion=self.motion, number=1, status="done", calibration=calibration({}))
+        body = self.get(1, "results").json()
+        self.assertIs(body["has_quality"], False)
+        self.assertIn("before", body["quality_reason"])
+        self.assertEqual(self.get(1, "quality").status_code, 404)
+
+    def test_a_missing_quality_file_still_saves_the_version_with_the_pipelines_reason(self):
+        version = self.rendered(quality=None, metrics={"quality": {"skipped": "the arrays could not be rebuilt"}})
+        self.assertEqual(version.out3d[0]["t"], 0)
+        self.assertIs(version.metrics["quality"]["stored"], False)
+        body = self.get(1, "results").json()
+        self.assertIs(body["has_quality"], False)
+        self.assertIn("the arrays could not be rebuilt", body["quality_reason"])
+        self.assertEqual(self.get(1, "quality").status_code, 404)
+
+    def test_a_corrupt_quality_file_still_saves_the_version_with_a_reason(self):
+        version = self.rendered(quality="{not json")
+        self.assertIs(version.metrics["quality"]["stored"], False)
+        self.assertTrue(version.metrics["quality"]["stored_reason"])
+        self.assertFalse(self.get(1, "results").json()["has_quality"])
+
+    def test_a_quality_file_for_another_frame_count_is_not_stored(self):
+        version = self.rendered(frames=9)
+        self.assertIs(version.metrics["quality"]["stored"], False)
+        self.assertIn("frame", version.metrics["quality"]["stored_reason"])
+        self.assertFalse(self.get(1, "results").json()["has_quality"])
+
+    def test_a_storage_error_while_saving_never_fails_the_render(self):
+        with mock.patch.object(default_storage, "save", side_effect=OSError("disk full")):
+            version = self.rendered()
+        self.assertIs(version.metrics["quality"]["stored"], False)
+        self.assertIn("disk full", version.metrics["quality"]["stored_reason"])
+        self.assertEqual(version.frame_count, 8)
+
+    def test_saving_again_replaces_the_file_under_the_same_name(self):
+        version = self.rendered()
+        with tempfile.TemporaryDirectory() as folder:
+            render_folder(Path(folder))
+            self.assertIsNone(quality_files.save(version, Path(folder) / "out3d.quality.json", frames=8))
+        names = default_storage.listdir(f"motionversion/{version.uuid}")[1]
+        self.assertEqual(names, ["out3d.quality.json.gz"])
+
+    def test_a_manual_edit_has_no_file_and_says_why(self):
+        parent = self.rendered()
+        MotionVersion.objects.create(motion=self.motion, number=2, status="done", source="manual", parent=parent)
+        body = self.get(2, "results").json()
+        self.assertIs(body["has_quality"], False)
+        self.assertIn("manual edit", body["quality_reason"])
+
+    def test_a_version_not_finished_has_no_quality(self):
+        MotionVersion.objects.create(motion=self.motion, number=1, status="running")
+        self.assertIs(self.get(1, "results").json()["has_quality"], False)
+        self.assertEqual(self.get(1, "quality").status_code, 404)
+
+    # privacy, like results/
+    def test_someone_elses_quality_file_is_not_found_and_logged_out_is_refused(self):
+        self.rendered()
+        stranger = APIClient()
+        stranger.force_authenticate(self.other)
+        self.assertEqual(self.get(1, "quality", client=stranger).status_code, 404)
+        self.assertIn(self.get(1, "quality", client=APIClient()).status_code, (401, 403))
+        self.assertEqual(self.get(9, "quality").status_code, 404)
+
+    # done check 16: deleting removes the file
+    def test_deleting_a_version_removes_its_file(self):
+        version = self.rendered()
+        path = quality_files.path_for(version)
+        version.delete()
+        self.assertFalse(default_storage.exists(path))
+
+    def test_deleting_a_motion_removes_every_versions_file(self):
+        paths = [quality_files.path_for(self.rendered(n)) for n in (1, 2)]
+        self.motion.delete()
+        self.assertFalse(any(default_storage.exists(p) for p in paths))
+
+    def test_a_storage_error_on_delete_does_not_stop_the_delete(self):
+        version = self.rendered()
+        with mock.patch.object(default_storage, "delete", side_effect=OSError("storage down")), \
+                self.assertLogs("motionboxpro.apps.motions.quality_files", level="WARNING"):
+            version.delete()
+        self.assertFalse(MotionVersion.objects.filter(pk=version.pk).exists())

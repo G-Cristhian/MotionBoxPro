@@ -4,6 +4,7 @@ error per joint per frame; a joint no camera saw, filled in by the pipeline, is 
 mocap_pipeline/quality.py turns what triangulation keeps into out3d.quality.json.
 """
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -180,3 +181,81 @@ def test_writing_rebuilds_missing_arrays_and_writes_the_file(tmp_path):
     data = json.loads(path.read_text())
     assert data["frames"] == len(pose.points)
     assert data["rebuilt"] is True        # approximate, and the file says so
+
+
+# ---- whole-take summary (PLAN.md 1.3; SPEC done check 14) -------------------------------------
+# tests/data/quality_small.json is a hand-made 8-frame file; the counts below were made by hand
+# from its letters. The website's test (frontend/test/summary.test.ts) reads the same file and
+# quality_small.summary.json, so the browser's rows and the pipeline's summary cannot drift apart.
+
+DATA = Path(__file__).parent / "data"
+
+
+def small():
+    return json.loads((DATA / "quality_small.json").read_text())
+
+
+def test_the_summary_counts_each_skeleton_joints_frames_by_state():
+    s = quality.summary(small())
+    assert s["frames"] == 8
+    assert s["thresholds_px"] == {"good": 3.0, "bad": 10.0}
+    knee = s["joints"]["LeftKnee"]
+    # ggssbrfu: a rejected joint (r) counts as bad, the same rule as the website (quality.ts)
+    assert (knee["good"], knee["soso"], knee["bad"], knee["filled"], knee["untracked"], knee["unknown"]) == \
+        (2 / 8, 2 / 8, 2 / 8, 1 / 8, 1 / 8, 0)
+    assert knee["mean_error_px"] == pytest.approx((1 + 2 + 3 + 5 + 12 + 15) / 6, abs=1e-3)
+
+
+def test_a_joint_made_of_several_takes_the_worst_measured_source_per_frame():
+    head = quality.summary(small())["joints"]["Head"]
+    # ears gggggggg and gsgfuggg: frame 1 so-so; frame 3 good (a filled-in source is not measured);
+    # frame 4 filled in (a source with no position leaves the skeleton joint without one)
+    assert (head["good"], head["soso"], head["bad"], head["filled"], head["untracked"]) == (6 / 8, 1 / 8, 0, 1 / 8, 0)
+    # the error per frame is the worst measured source's: 2, 4, 2, 1, -, 2.5, 2.5, 2.5
+    assert head["mean_error_px"] == pytest.approx(16.5 / 7, abs=1e-3)
+
+
+def test_a_never_seen_joint_is_untracked_and_one_with_no_sources_is_unknown():
+    joints = quality.summary(small())["joints"]
+    assert joints["Hip"]["untracked"] == 1 and joints["Hip"]["mean_error_px"] is None
+    assert joints["Spine"]["unknown"] == 1 and joints["Spine"]["mean_error_px"] is None
+    assert list(joints) == ["Hip", "Spine", "LeftKnee", "Head"]    # the file's rig order
+
+
+def test_the_summary_gives_each_cameras_mean_error_and_share_of_views_left_out():
+    cameras = quality.summary(small())["cameras"]
+    assert cameras["a"] == {"mean_error_px": pytest.approx(1.5), "dropped_share": 0.0}
+    assert cameras["b"] == {"mean_error_px": pytest.approx(3.0), "dropped_share": 1.0}
+
+
+def test_the_shared_expected_summary_matches_the_code():
+    """The website's test compares its rows to this file, so it must stay what the code makes."""
+    expected = json.loads((DATA / "quality_small.summary.json").read_text())
+    assert _close(quality.summary(small()), expected)
+
+
+def _close(a, b):
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, float) or isinstance(b, float):
+        return a is not None and b is not None and abs(a - b) < 1e-9
+    return a == b
+
+
+def test_summary_of_a_real_file_matches_its_frames_and_only_uses_skeleton_joints():
+    scene = Scene(angles_deg=(0, -60, 60))
+    kps = scene.synced_keypoints()
+    pose = triangulate.triangulate_sequence(kps, scene.rig())
+    s = quality.summary(quality.build(pose, pose, [k.camera_id for k in kps]))
+    assert s["frames"] == len(pose.points)
+    assert set(s["joints"]) == set(quality.RIG_JOINT_SOURCES)
+    for shares in s["joints"].values():
+        total = sum(shares[k] for k in ("good", "soso", "bad", "filled", "untracked", "unknown"))
+        assert total == pytest.approx(1.0)
+
+
+def test_summary_from_file_never_raises(tmp_path):
+    assert quality.summary_from_file(str(tmp_path / "missing.json")) is None
+    (tmp_path / "bad.json").write_text("{not json")
+    assert quality.summary_from_file(str(tmp_path / "bad.json")) is None
+    assert quality.summary_from_file(str(DATA / "quality_small.json"))["frames"] == 8

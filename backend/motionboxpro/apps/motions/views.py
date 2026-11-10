@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_render
 from .serializers import (
@@ -113,6 +114,31 @@ def camera_labels(motion, count: int) -> list[str]:
             for i, link in enumerate(links)]
 
 
+def _quality_metrics(version) -> dict:
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    quality = metrics.get("quality")
+    return quality if isinstance(quality, dict) else {}
+
+
+def quality_summary(version) -> dict | None:
+    summary = _quality_metrics(version).get("summary")
+    return summary if isinstance(summary, dict) else None
+
+
+def quality_reason(version) -> str | None:
+    """Why a version has no per-frame quality file, in words for the page; None while it is not finished."""
+    if version.status != MotionVersion.Status.DONE:
+        return None
+    if version.source == MotionVersion.Source.MANUAL:
+        return "This version is a manual edit, which has no measurement of its own."
+    quality = _quality_metrics(version)
+    if quality.get("stored") is False:
+        return f"The quality data was not stored: {quality.get('stored_reason') or 'no reason was recorded'}."
+    if quality.get("stored") is True:
+        return "The quality file is missing from storage."
+    return "This version was rendered before quality data was stored."
+
+
 class MotionVersionResultsView(OneMotionMixin, APIView):
     """
     GET: what the take results view needs about one version besides its skeleton: status and
@@ -143,6 +169,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
                 for camera, label in zip(cameras, camera_labels(motion, len(cameras))):
                     camera["label"] = label
 
+        has_quality = version.status == MotionVersion.Status.DONE and quality_files.exists(version)
+
         return Response({
             "number": version.number,
             "status": version.status,
@@ -157,7 +185,28 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "calibration_good_px": config.CALIB_GOOD_PX,
             # the joint colour cut-offs (good under, bad over), the same numbers the quality file carries
             "thresholds_px": {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX},
-            # per-frame quality is not stored yet (no database field: SPEC "Decided", 10 November 2026)
-            "has_quality": False,
+            # per-frame quality is a file beside the version, not a database field (quality_files.py)
+            "has_quality": has_quality,
+            "quality_reason": None if has_quality else quality_reason(version),
+            # the whole-take table's numbers, which the pipeline keeps in metrics (quality.summary)
+            "quality_summary": quality_summary(version),
             "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
         })
+
+
+class MotionVersionQualityView(OneMotionMixin, APIView):
+    """
+    GET: the per-frame quality file of one finished version (quality_files.py), as JSON. The
+    stored bytes are already gzip-compressed, so they are sent as they are with
+    Content-Encoding: gzip and the browser unpacks them. 404 when the version has none.
+    """
+
+    def get(self, request, motion_uuid, number):
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        body = quality_files.read(version) if version.status == MotionVersion.Status.DONE else None
+        if body is None:
+            raise NotFound("This version has no quality file.")
+
+        response = HttpResponse(body, content_type="application/json")
+        response["Content-Encoding"] = "gzip"
+        return response

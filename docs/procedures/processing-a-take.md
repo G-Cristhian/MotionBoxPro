@@ -74,6 +74,8 @@ Also useful: `sync.cross_check` (one entry per video after camera 0, keyed by it
 
 Open `output/take01/out3d.bvh` in the frontend viewer (with the Django backend running, `cd frontend && npm run dev`, as in [mac-setup.md](mac-setup.md) step 5, or on Windows [windows-setup.md](windows-setup.md) step 5; log in, open a motion, "Open .bvh / .json") or in Blender. The skeleton should stand on the floor, face the viewer, and move like the take. Look at the fast moments: a wrist on a punch, a foot on a kick. Jitter, a lagging joint, or a joint that disappears are what the numbers above should have warned about.
 
+A take rendered through the website keeps its per-frame quality (`out3d.quality.json`, which colours the limbs in the take results view) beside the version in Django's media storage, at `motionversion/<version uuid>/out3d.quality.json.gz`; its whole-take summary is in the version's metrics under `quality.summary`.
+
 ## 6. Reruns that are worth doing
 
 All of these take seconds with `--resume`:

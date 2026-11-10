@@ -706,6 +706,8 @@ def _run_stages(
         print(f"Per-frame joint quality not written: {skipped}")
     else:
         print(f"Saved per-frame joint quality to {paths['quality']}")
+        # the whole-take table's numbers, kept where Django already stores metrics (quality.py, summary)
+        metrics.record("quality.summary", quality.summary_from_file(str(paths["quality"])))
 
     # Stage 3: skeleton rig file (.bvh next to the JSON, same name).
     if bvh:
