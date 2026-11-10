@@ -172,6 +172,8 @@ export interface ApiVersionResults {
   cameras_problem: string | null
   /** a camera's calibration error at or over this (px) is marked "check" */
   calibration_good_px: number
+  /** joint colour cut-offs, px: good under `good`, bad over `bad` */
+  thresholds_px: { good: number; bad: number }
   /** false until per-frame quality is stored for versions */
   has_quality: boolean
   /** skeleton joint -> the measured (MediaPipe) joints it is made from */

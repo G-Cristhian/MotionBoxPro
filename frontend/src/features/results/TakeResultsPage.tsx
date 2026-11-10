@@ -15,6 +15,8 @@ import {
 } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { loadTake } from './loadTake'
+import { buildQualityTable } from './quality'
+import { QualityLegend } from './QualityLegend'
 import { checkQualityFile } from './qualityFile'
 import type { QualityFile } from './qualityFile'
 import { createPlayback } from './playback'
@@ -248,6 +250,14 @@ export function TakeResultsPage() {
     return () => controller.abort()
   }, [skeletonFrames])
 
+  // every joint's and bone's class on every frame, built once per take
+  const table = useMemo(() => {
+    if (quality.kind !== 'ready' || skeleton.kind !== 'ready' || !results) return null
+    return buildQualityTable(quality.file, results.rig_sources, skeleton.motion.joints, skeleton.motion.bones)
+  }, [quality, skeleton, results])
+  const thresholds =
+    quality.kind === 'ready' ? quality.file.thresholds_px : (results?.thresholds_px ?? { good: 3, bad: 10 })
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (skeleton.kind !== 'ready') return
     const action = playbackKey(e, keyTarget(e.target))
@@ -399,6 +409,7 @@ export function TakeResultsPage() {
                           controlsRef={controlsRef}
                           cameras={results?.cameras ?? null}
                           calibrationGoodPx={results?.calibration_good_px ?? 3}
+                          table={table}
                         />
                       </div>
                     </Suspense>
@@ -487,6 +498,11 @@ export function TakeResultsPage() {
                   Loading the joint quality…
                 </p>
               ) : null}
+              <QualityLegend
+                thresholds={thresholds}
+                hasQuality={table !== null}
+                calibrationGoodPx={results?.calibration_good_px ?? 3}
+              />
               <h2 className="eyebrow">Cameras and calibration error</h2>
               <CameraList
                 cameras={results?.cameras ?? null}

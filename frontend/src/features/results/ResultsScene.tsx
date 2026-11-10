@@ -4,11 +4,16 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Html, OrbitControls } from '@react-three/drei'
 import {
   BufferGeometry,
+  CircleGeometry,
+  CylinderGeometry,
+  DoubleSide,
   Float32BufferAttribute,
+  Group,
+  MeshBasicMaterial,
+  RingGeometry,
   LineBasicMaterial,
   LineDashedMaterial,
   Mesh,
-  MeshStandardMaterial,
   PerspectiveCamera,
   Quaternion,
   Vector3,
@@ -19,15 +24,18 @@ import { cameraMark, cameraNote, cameraPyramid, sceneBox } from './cameras'
 import type { ViewCamera } from './cameras'
 import { frameBox, orbitAround, zoomBy } from './framing'
 import type { Vec3 } from './framing'
+import { QUALITY_LOOK, SCENE_BACKGROUND, sideOf, SIDE_STYLE } from './appearance'
+import type { Marker } from './appearance'
+import { frameAt } from './playback'
 import type { Playback } from './playback'
+import { Q } from './quality'
+import type { QualityClass, QualityTable } from './quality'
 import type { ViewControls } from './sceneSupport'
 
 /** The desktop preview's look (desktop/src/renderer/viewer.ts): dark background, 6 m grid, 0.5 m cells, axes. */
-const BACKGROUND = '#0e1116'
+const BACKGROUND = SCENE_BACKGROUND
 const GRID_MAIN = 0x3a4250
 const GRID_CELL = 0x242a33
-/** The skeleton's colour until the quality colours exist: light grey, 11.5:1 against the background. */
-const NEUTRAL = '#c9ced8'
 /** Cameras: light grey; a camera to check: vermillion, dashed, with its number in words (3.9:1 or more on the background). */
 const CAMERA_OK = '#b8bfcc'
 const CAMERA_CHECK = '#d55e00'
@@ -48,6 +56,7 @@ export function ResultsScene({
   controlsRef,
   cameras,
   calibrationGoodPx,
+  table,
 }: {
   motion: Motion
   playback: Playback
@@ -55,6 +64,8 @@ export function ResultsScene({
   /** where each camera stood; null when there are none to draw */
   cameras: ViewCamera[] | null
   calibrationGoodPx: number
+  /** quality class of every joint and bone on every frame; null shows the neutral colour */
+  table: QualityTable | null
 }) {
   return (
     <Canvas className="results__canvas" camera={{ fov: FOV, near: 0.05, far: 200 }}>
@@ -65,7 +76,7 @@ export function ResultsScene({
       <axesHelper args={[0.5]} />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
-      <Skeleton motion={motion} playback={playback} />
+      <Skeleton motion={motion} playback={playback} table={table} />
       {cameras?.map((camera) => (
         <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
       ))}
@@ -128,14 +139,74 @@ function ViewRig({
 }
 
 const UP = new Vector3(0, 1, 0)
+const CLASSES = [Q.Unknown, Q.Good, Q.SoSo, Q.Bad, Q.Filled, Q.Untracked] as const
+/** Joint dot radius, metres. */
+const DOT = 0.032
 
-/** The skeleton: a sphere per joint, a cylinder per bone, moved every animation frame. */
-function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) {
-  const jointRefs = useRef<(Mesh | null)[]>([])
+/** The flat shape for each side marker (appearance.ts SIDE_STYLE), and a larger dark one behind it as an outline. */
+function markerGeometry(marker: Marker, outline: boolean): BufferGeometry {
+  const k = outline ? 1.4 : 1
+  if (marker === 'ring') return new RingGeometry(DOT * (outline ? 0.38 : 0.55), DOT * k, 28)
+  if (marker === 'diamond') return new CircleGeometry(DOT * 1.2 * k, 4)
+  return new CircleGeometry(DOT * k, 28)
+}
+
+/**
+ * The skeleton: a cylinder per bone and a flat, camera-facing marker per joint, coloured on every
+ * frame from the quality table (appearance.ts decides how each class looks). Without a table every
+ * part is "quality unknown", a neutral grey (SPEC done check 10).
+ */
+function Skeleton({ motion, playback, table }: { motion: Motion; playback: Playback; table: QualityTable | null }) {
+  const jointRefs = useRef<(Group | null)[]>([])
   const boneRefs = useRef<(Mesh | null)[]>([])
   const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
-  const material = useMemo(() => new MeshStandardMaterial({ color: NEUTRAL, roughness: 0.6 }), [])
-  useEffect(() => () => material.dispose(), [material])
+  const camera = useThree((st) => st.camera)
+
+  // one material per class, shared and swapped by reference (no material made during playback)
+  const boneMaterials = useMemo(
+    () =>
+      Object.fromEntries(
+        CLASSES.map((q) => {
+          const look = QUALITY_LOOK[q]
+          // unlit, so a bone shows exactly the legend's colour (shading would darken vermillion to brown)
+          return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity })]
+        }),
+      ) as Record<QualityClass, MeshBasicMaterial>,
+    [],
+  )
+  const dotMaterials = useMemo(
+    () =>
+      Object.fromEntries(
+        CLASSES.map((q) => {
+          const look = QUALITY_LOOK[q]
+          return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity, side: DoubleSide })]
+        }),
+      ) as Record<QualityClass, MeshBasicMaterial>,
+    [],
+  )
+  const outlineMaterial = useMemo(() => new MeshBasicMaterial({ color: SCENE_BACKGROUND, side: DoubleSide }), [])
+  const markers = useMemo(() => motion.joints.map((name) => SIDE_STYLE[sideOf(name)]), [motion])
+  const geometries = useMemo(() => {
+    const kinds: Marker[] = ['filled', 'ring', 'diamond']
+    return Object.fromEntries(kinds.map((m) => [m, { fill: markerGeometry(m, false), outline: markerGeometry(m, true) }])) as Record<
+      Marker,
+      { fill: BufferGeometry; outline: BufferGeometry }
+    >
+  }, [])
+  const boneGeometry = useMemo(() => new CylinderGeometry(1, 1, 1, 10), [])
+  useEffect(
+    () => () => {
+      Object.values(boneMaterials).forEach((m) => m.dispose())
+      Object.values(dotMaterials).forEach((m) => m.dispose())
+      outlineMaterial.dispose()
+      Object.values(geometries).forEach((g) => {
+        g.fill.dispose()
+        g.outline.dispose()
+      })
+      boneGeometry.dispose()
+    },
+    [boneMaterials, dotMaterials, outlineMaterial, geometries, boneGeometry],
+  )
 
   const a = useMemo(() => new Vector3(), [])
   const b = useMemo(() => new Vector3(), [])
@@ -144,13 +215,20 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
 
   useFrame(() => {
     // the page's loop moves the clock (playbackLoop.ts); the scene only draws the pose at its time
-    samplePositions(motion, playback.get().time, frame)
+    const { time } = playback.get()
+    samplePositions(motion, time, frame)
+    const f = frameAt(time, playback.fps, playback.frames)
 
-    jointRefs.current.forEach((mesh, j) => {
-      if (!mesh) return
+    jointRefs.current.forEach((group, j) => {
+      if (!group) return
       const x = frame[j * 3]
-      mesh.visible = Number.isFinite(x)
-      if (mesh.visible) mesh.position.set(x, frame[j * 3 + 1], frame[j * 3 + 2])
+      group.visible = Number.isFinite(x)
+      if (!group.visible) return
+      group.position.set(x, frame[j * 3 + 1], frame[j * 3 + 2])
+      // flat markers always face the viewer
+      group.quaternion.copy(camera.quaternion)
+      const fill = group.children[1] as Mesh
+      fill.material = dotMaterials[table ? table.jointClass(f, j) : Q.Unknown]
     })
     boneRefs.current.forEach((mesh, k) => {
       if (!mesh) return
@@ -160,10 +238,13 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
       const length = a.distanceTo(b)
       mesh.visible = Number.isFinite(length) && length > 1e-4
       if (!mesh.visible) return
+      const cls = table ? table.boneClass(f, k) : Q.Unknown
+      const radius = QUALITY_LOOK[cls].boneRadius
       dir.subVectors(b, a).divideScalar(length)
       mesh.position.addVectors(a, b).multiplyScalar(0.5)
       mesh.quaternion.copy(quat.setFromUnitVectors(UP, dir))
-      mesh.scale.set(1, length, 1)
+      mesh.scale.set(radius, length, radius)
+      mesh.material = boneMaterials[cls]
     })
   })
 
@@ -175,22 +256,22 @@ function Skeleton({ motion, playback }: { motion: Motion; playback: Playback }) 
           ref={(m) => {
             boneRefs.current[k] = m
           }}
-          material={material}
-        >
-          <cylinderGeometry args={[0.016, 0.016, 1, 10]} />
-        </mesh>
+          geometry={boneGeometry}
+          material={boneMaterials[Q.Unknown]}
+        />
       ))}
       {motion.joints.map((name, j) => (
-        <mesh
+        <group
           key={`joint-${j}`}
-          ref={(m) => {
-            jointRefs.current[j] = m
+          ref={(g) => {
+            jointRefs.current[j] = g
           }}
-          material={material}
           name={name}
         >
-          <sphereGeometry args={[0.03, 16, 12]} />
-        </mesh>
+          {/* dark outline just behind the marker, so it reads on any colour */}
+          <mesh geometry={geometries[markers[j]].outline} material={outlineMaterial} position={[0, 0, -0.004]} />
+          <mesh geometry={geometries[markers[j]].fill} material={dotMaterials[Q.Unknown]} />
+        </group>
       ))}
     </group>
   )

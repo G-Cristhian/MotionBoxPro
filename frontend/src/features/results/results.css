@@ -294,3 +294,36 @@
 .results__sample {
   font-weight: 700;
 }
+
+/* the legend (QualityLegend) */
+.qlegend {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  font-size: calc(14px * var(--font-scale));
+}
+.qlegend summary {
+  cursor: pointer;
+  font-weight: 800;
+  min-height: 24px;
+}
+.qlegend__lead {
+  color: var(--ink-2);
+  margin: 8px 0;
+}
+.qlegend__list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qlegend__list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qlegend__swatch {
+  flex: none;
+}
