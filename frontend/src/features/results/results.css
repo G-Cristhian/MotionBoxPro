@@ -1,0 +1,209 @@
+/* Take results view (TakeResultsPage). The 3D area follows the desktop preview's look
+   (desktop/src/renderer/styles.css, .viewer): dark #0e1116 background, transport underneath. */
+
+.results {
+  padding: 18px 32px 40px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+.results__sep {
+  color: var(--muted-2);
+}
+.results__title {
+  font-size: calc(22px * var(--font-scale));
+  font-weight: 800;
+  margin: 0 0 14px;
+}
+
+/* waiting and problem messages */
+.results__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 720px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-lg);
+  color: var(--ink-2);
+  background: var(--surface-2);
+}
+.results__notice p + p,
+.results__notice p + button {
+  margin-top: 8px;
+}
+.results__notice--problem {
+  background: var(--pink-50);
+  border-color: #f8cfe0;
+}
+.results__notice--problem svg {
+  color: var(--pink-strong);
+  flex: none;
+}
+
+.results__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 22px;
+  align-items: start;
+}
+
+.results__viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.results__scene {
+  position: relative;
+  height: min(62vh, 620px);
+  min-height: 260px;
+  background: #0e1116;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.results__canvaswrap {
+  position: absolute;
+  inset: 0;
+}
+.results__canvaswrap:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: -3px;
+}
+.results__canvas {
+  width: 100%;
+  height: 100%;
+  /* the 3D view handles drag and pinch itself */
+  touch-action: none;
+}
+.results__scene-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: #f2f3f6;
+  font-size: calc(15px * var(--font-scale));
+}
+
+/* turn, zoom and reset, over the top right of the 3D view */
+.results__viewbtns {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+.results__vbtn {
+  min-width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 700;
+  cursor: pointer;
+}
+.results__vbtn:hover {
+  background: #fff;
+}
+.results__vbtn:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 5px var(--purple);
+}
+
+/* the transport: play, frame steps, time bar, clock */
+.results__transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.results__tbtn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(22px * var(--font-scale));
+  line-height: 1;
+  cursor: pointer;
+}
+.results__tbtn:hover {
+  background: var(--surface-2);
+}
+.results__tbtn--play {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.results__tbtn--play:hover {
+  background: var(--ink-2);
+}
+.results__time {
+  flex: 1 1 200px;
+  min-width: 140px;
+  height: 32px;
+  accent-color: var(--purple);
+}
+.results__clock,
+.results__frame {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.results__keys {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+
+/* the side column */
+.results__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.results__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  font-size: calc(14px * var(--font-scale));
+}
+.results__facts dt {
+  color: var(--ink-2);
+  font-weight: 700;
+}
+.results__back {
+  font-size: calc(14px * var(--font-scale));
+}
+
+/* phone width: everything in one column, the 3D view first */
+@media (max-width: 720px) {
+  .results {
+    padding: 14px 14px 32px;
+  }
+  .results__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .results__scene {
+    height: auto;
+    aspect-ratio: 16 / 10;
+  }
+  .results__clock {
+    flex: 1;
+  }
+}

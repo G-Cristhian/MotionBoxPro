@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson } from '@/lib/django'
+import { DJANGO_URL, DjangoError, djangoJson } from '@/lib/django'
 import type { Accent, Motion } from '@/types'
 
 /** A performer, as a motion lists them. */
@@ -136,6 +136,23 @@ export async function loadVersionBvh(motionUuid: string, number: number): Promis
   if (!response.ok) throw new Error(`Could not load the skeleton (HTTP ${response.status})`)
 
   return URL.createObjectURL(await response.blob())
+}
+
+/**
+ * The skeleton (.bvh) of one finished version, as text. Throws a DjangoError whose status is null
+ * when the server did not answer, so the page can tell "unreachable" from "missing".
+ */
+export async function loadVersionBvhText(motionUuid: string, number: number, signal?: AbortSignal): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/bvh/`, { credentials: 'include', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new DjangoError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`, null)
+  }
+  if (!response.ok) throw new DjangoError(`Could not load the skeleton (HTTP ${response.status})`, response.status)
+
+  return response.text()
 }
 
 /** Puts the motion into a project. A motion can be in several. */

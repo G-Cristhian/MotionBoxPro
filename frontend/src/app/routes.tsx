@@ -8,6 +8,7 @@ import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { ProjectDetailPage } from '@/features/projects/ProjectDetailPage'
 import { MotionPage } from '@/features/motions/MotionPage'
 import { MotionsPage } from '@/features/motions/MotionsPage'
+import { TakeResultsPage } from '@/features/results/TakeResultsPage'
 import { RecordingsPage } from '@/features/library/RecordingsPage'
 import { RecordingPage } from '@/features/recordings/RecordingPage'
 import { StreamingPage } from '@/features/streaming/StreamingPage'
@@ -41,6 +42,8 @@ export const router = createBrowserRouter([
           { path: 'projects/:projectId', element: <ProjectDetailPage /> },
           { path: 'motions', element: <MotionsPage /> },
           { path: 'motions/:motionId', element: <MotionPage /> },
+          // one take's results view: skeleton, cameras and per-joint quality (SPEC.md)
+          { path: 'motions/:motionId/versions/:number/results', element: <TakeResultsPage /> },
           { path: 'recordings', element: <RecordingsPage /> },
           // "new" records from one camera; any other id previews that recording
           { path: 'recordings/:recordingId', element: <RecordingPage /> },

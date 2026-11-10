@@ -1,0 +1,315 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { useSettings } from '@/app/SettingsProvider'
+import { AlertIcon } from '@/components/ui/Icons'
+import { DjangoError } from '@/lib/django'
+import { getMotion, loadVersionBvhText, POSE_LABEL, SOURCE_LABEL, type ApiMotion } from '@/lib/motions'
+import type { Motion } from '@/features/viewer/motion'
+import { createPlayback } from './playback'
+import type { Playback } from './playback'
+import { playbackKey } from './playbackKeys'
+import type { KeyTarget } from './playbackKeys'
+import { viewState } from './resultsState'
+import type { MotionLoad } from './resultsState'
+import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
+import type { ViewControls } from './sceneSupport'
+import { clockText, Transport } from './Transport'
+import { ViewButtons } from './ViewButtons'
+import '@/features/projects/projects.css'
+import './results.css'
+
+// the 3D scene and the skeleton parser pull in three.js, so they load only when a take is shown
+const ResultsScene = lazy(() => import('./ResultsScene').then((m) => ({ default: m.ResultsScene })))
+
+/** How often a take that is still processing is asked about again. */
+const POLL_MS = 3000
+
+type SkeletonLoad =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; motion: Motion; playback: Playback }
+
+function errorLoad(err: unknown): MotionLoad {
+  if (err instanceof DjangoError) return { kind: 'error', status: err.status, message: err.message }
+  return { kind: 'error', status: 0, message: err instanceof Error ? err.message : String(err) }
+}
+
+/** True when the user asked for less movement, in the browser or in this site's settings. */
+function wantsLessMotion(animation: string) {
+  const media = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  return animation !== 'full' || Boolean(media)
+}
+
+function keyTarget(target: EventTarget): KeyTarget {
+  if (target instanceof HTMLButtonElement) return 'button'
+  if (target instanceof HTMLInputElement && target.type === 'range') return 'range'
+  return 'other'
+}
+
+/**
+ * The results view of one take (a motion version): its skeleton playing in 3D on the desktop
+ * preview's floor grid, with the desktop preview's transport. Reached at
+ * /motions/:motionId/versions/:number/results, linked from the motion page.
+ */
+export function TakeResultsPage() {
+  const { motionId, number: numberParam } = useParams()
+  const { settings } = useSettings()
+  const [load, setLoad] = useState<MotionLoad>({ kind: 'loading' })
+  const [detail, setDetail] = useState<ApiMotion | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
+  const controlsRef = useRef<ViewControls | null>(null)
+  const webgl = useMemo(hasWebGL, [])
+
+  const fetchMotion = useCallback(
+    async (signal: { cancelled: boolean }) => {
+      if (!motionId) return
+      try {
+        const motion = await getMotion(motionId)
+        if (signal.cancelled) return
+        setDetail(motion)
+        setLoad({ kind: 'loaded', versions: motion.versions })
+      } catch (err) {
+        if (!signal.cancelled) setLoad(errorLoad(err))
+      }
+    },
+    [motionId],
+  )
+
+  // the motion, again on "Try again"
+  useEffect(() => {
+    const signal = { cancelled: false }
+    setLoad({ kind: 'loading' })
+    void fetchMotion(signal)
+    return () => {
+      signal.cancelled = true
+    }
+  }, [fetchMotion, attempt])
+
+  const state = viewState(load, numberParam)
+
+  // a take still processing is asked about again until it has finished or failed
+  const processing = state.kind === 'processing'
+  useEffect(() => {
+    if (!processing) return
+    const signal = { cancelled: false }
+    const id = window.setInterval(() => void fetchMotion(signal), POLL_MS)
+    return () => {
+      signal.cancelled = true
+      window.clearInterval(id)
+    }
+  }, [processing, fetchMotion])
+
+  // the skeleton, once the version is done
+  const readyNumber = state.kind === 'ready' ? state.number : null
+  const lessMotion = wantsLessMotion(settings.animation)
+  useEffect(() => {
+    if (!motionId || readyNumber === null) {
+      setSkeleton({ kind: 'idle' })
+      return
+    }
+    const controller = new AbortController()
+    setSkeleton({ kind: 'loading' })
+    Promise.all([loadVersionBvhText(motionId, readyNumber, controller.signal), import('@/features/viewer/motion')])
+      .then(([text, { motionFromBvh }]) => {
+        if (controller.signal.aborted) return
+        const motion = motionFromBvh(text, `v${readyNumber}`)
+        const playback = createPlayback({ frames: motion.times.length, fps: motion.fps })
+        if (!lessMotion) playback.play()
+        setSkeleton({ kind: 'ready', motion, playback })
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        const message = err instanceof Error ? err.message : String(err)
+        setSkeleton({ kind: 'error', message: `The skeleton could not be shown. ${message}` })
+      })
+    return () => controller.abort()
+    // lessMotion only decides whether a newly loaded take starts playing, so it is left out
+  }, [motionId, readyNumber, attempt])
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (skeleton.kind !== 'ready') return
+    const action = playbackKey(e, keyTarget(e.target))
+    if (!action) return
+    e.preventDefault()
+    const { playback } = skeleton
+    if (action.kind === 'toggle') playback.toggle()
+    else if (action.kind === 'jump') playback.jump(action.seconds)
+    else playback.step(action.frames)
+  }
+
+  const retry = () => setAttempt((n) => n + 1)
+  const version = detail?.versions.find((v) => String(v.number) === numberParam) ?? null
+  const motionLink = motionId ? `/motions/${motionId}` : '/motions'
+
+  return (
+    <>
+      <div className="ws__bar">
+        <nav className="ws__crumbs" aria-label="Breadcrumb">
+          <Link to="/motions">Motions</Link>
+          <span className="results__sep" aria-hidden="true">
+            /
+          </span>
+          {detail ? <Link to={motionLink}>{detail.name}</Link> : <span>Motion</span>}
+          <span className="results__sep" aria-hidden="true">
+            /
+          </span>
+          <b aria-current="page">{numberParam ? `Version ${numberParam} results` : 'Results'}</b>
+        </nav>
+      </div>
+
+      <div className="results">
+        <h1 className="results__title">
+          {detail ? `${detail.name}: version ${numberParam} results` : 'Take results'}
+        </h1>
+
+        {state.kind === 'loading' && (
+          <p className="results__notice" role="status">
+            Loading the take…
+          </p>
+        )}
+        {state.kind === 'not-found' && (
+          <div className="results__notice results__notice--problem" role="alert">
+            <AlertIcon />
+            <div>
+              <p>
+                <b>This take was not found, or it is not yours.</b>
+              </p>
+              <p>
+                <Link to="/motions">Back to your motions</Link>
+              </p>
+            </div>
+          </div>
+        )}
+        {(state.kind === 'unreachable' || state.kind === 'error') && (
+          <div className="results__notice results__notice--problem" role="alert">
+            <AlertIcon />
+            <div>
+              <p>
+                <b>{state.message}</b>
+              </p>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {state.kind === 'processing' && (
+          <p className="results__notice" role="status">
+            This take is still processing ({state.status === 'queued' ? 'waiting to start' : 'running'}). The results
+            will show here when it has finished.
+          </p>
+        )}
+        {state.kind === 'failed' && (
+          <div className="results__notice results__notice--problem" role="alert">
+            <AlertIcon />
+            <div>
+              <p>
+                <b>Processing failed:</b> {state.error}
+              </p>
+              <p>
+                <Link to={motionLink}>Back to the motion</Link> to try another render.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {state.kind === 'ready' && (
+          <div className="results__layout">
+            <div
+              className="results__viewer"
+              onKeyDown={onKeyDown}
+              role="group"
+              aria-label="Take player"
+              aria-describedby="results-keys"
+            >
+              <div className="results__scene">
+                <div
+                  className="results__canvaswrap"
+                  tabIndex={0}
+                  role="img"
+                  aria-label="3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
+                >
+                  {!webgl ? (
+                    <div className="results__scene-message" role="alert">
+                      This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome,
+                      Edge or Firefox with hardware acceleration on.
+                    </div>
+                  ) : skeleton.kind === 'ready' ? (
+                    <SceneErrorBoundary>
+                      <Suspense
+                        fallback={
+                          <div className="results__scene-message" role="status">
+                            Loading the 3D view…
+                          </div>
+                        }
+                      >
+                        <ResultsScene motion={skeleton.motion} playback={skeleton.playback} controlsRef={controlsRef} />
+                      </Suspense>
+                    </SceneErrorBoundary>
+                  ) : skeleton.kind === 'error' ? null : (
+                    <div className="results__scene-message" role="status">
+                      Loading the skeleton…
+                    </div>
+                  )}
+                </div>
+                {skeleton.kind === 'error' && (
+                  <div className="results__scene-message" role="alert">
+                    <p>{skeleton.message}</p>
+                    <button type="button" className="btn btn--white btn--sm" onClick={retry}>
+                      Try again
+                    </button>
+                  </div>
+                )}
+                {webgl && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+              </div>
+              {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}
+              <p className="results__keys" id="results-keys">
+                Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period
+                step one frame, arrows on the time bar jump 5 seconds.
+              </p>
+            </div>
+
+            <aside className="results__side" aria-label="About this take">
+              <h2 className="eyebrow">Take</h2>
+              <dl className="results__facts">
+                {version && (
+                  <>
+                    <dt>Version</dt>
+                    <dd>
+                      v{version.number} · {SOURCE_LABEL[version.source] ?? version.source}
+                      {version.source === 'pipeline' && POSE_LABEL[version.pose_model]
+                        ? ` · ${POSE_LABEL[version.pose_model]}`
+                        : ''}
+                    </dd>
+                  </>
+                )}
+                {detail && (
+                  <>
+                    <dt>Cameras</dt>
+                    <dd>{detail.recordings.length}</dd>
+                  </>
+                )}
+                {skeleton.kind === 'ready' && (
+                  <>
+                    <dt>Length</dt>
+                    <dd className="mono">{clockText(skeleton.playback.duration)}</dd>
+                    <dt>Frames</dt>
+                    <dd className="mono">
+                      {skeleton.playback.frames.toLocaleString()} at {Math.round(skeleton.motion.fps)} fps
+                    </dd>
+                  </>
+                )}
+              </dl>
+              <p className="results__back">
+                <Link to={motionLink}>Back to the motion</Link>
+              </p>
+            </aside>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

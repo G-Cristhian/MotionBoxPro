@@ -29,6 +29,17 @@ export async function csrfHeaderFor(method: string): Promise<Record<string, stri
   return token ? { 'X-CSRFToken': token } : {}
 }
 
+/** An error from a Django call. `status` is the HTTP status, or null when the server did not answer at all. */
+export class DjangoError extends Error {
+  readonly status: number | null
+
+  constructor(message: string, status: number | null) {
+    super(message)
+    this.name = 'DjangoError'
+    this.status = status
+  }
+}
+
 /** Field errors look like { email: ["..."] }, other errors like { detail: "..." }. */
 function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
@@ -46,7 +57,7 @@ function errorMessage(body: unknown, status: number): string {
 
 /**
  * Calls a Django JSON endpoint with the login cookie and, for unsafe methods, the CSRF token.
- * A JSON body is sent as JSON; a FormData body is sent as is. Throws an Error with a readable message.
+ * A JSON body is sent as JSON; a FormData body is sent as is. Throws a DjangoError with a readable message.
  */
 export async function djangoJson<T>(url: string, init: { method?: string; body?: BodyInit } = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
@@ -57,13 +68,13 @@ export async function djangoJson<T>(url: string, init: { method?: string; body?:
   try {
     response = await fetch(url, { method, body: init.body, headers, credentials: 'include' })
   } catch {
-    throw new Error(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new DjangoError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`, null)
   }
 
   if (response.status === 204) return undefined as T
 
   const body: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(errorMessage(body, response.status))
+  if (!response.ok) throw new DjangoError(errorMessage(body, response.status), response.status)
 
   return body as T
 }

@@ -247,6 +247,12 @@ export function MotionPage() {
           <b>{detail.name}</b>
         </nav>
         <span className="spacer" />
+        {/* the chosen version's results view: skeleton, cameras and per-joint quality */}
+        {current?.status === 'done' && (
+          <Link className="btn btn--ghost btn--sm" to={`/motions/${motionId}/versions/${current.number}/results`}>
+            Open results
+          </Link>
+        )}
         <VersionPicker
           versions={versions}
           current={current}

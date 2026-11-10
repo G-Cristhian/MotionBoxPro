@@ -339,3 +339,13 @@ The 50-call cap was not reached (about 33 calls used), but these were left out t
 - Fable's price is unknown here, so the Fable check agent is not in the cost table.
 - The Django serializer for versions and the `Stage` choices were not read in full; slice 2 should reuse the stage labels the motion page already shows.
 - This run created an empty scratch folder, `.tmp/`, because the brief asks every command to set `TMPDIR` there. It is untracked and can be removed.
+
+## Changes during the build
+
+Arm O build, from 10 November 2026. SPEC wins where it and this plan disagree (handoff, section 2).
+
+- **Slice 1, keys (SPEC wins).** Section 1.7 planned no page-wide keys, arrows to rotate the 3D view and Plus and Minus to zoom. SPEC "Decided" (10 November 2026, "Keys ok") sets the keys instead: K or Space play and pause, J and L jump 10 s, Comma and Period step one frame, arrows on the time bar jump 5 s, all only while the player has focus. Built that way in `playbackKeys.ts`. Arrows in the 3D view are not bound (SPEC gives them no meaning there), and Plus and Minus are not bound because the conventions file lists them as VLC's slower and faster (rule 1: no new meaning for a known key); the view buttons do turning and zoom. The keys were built in slice 1, not slice 6, because the transport they drive is built here.
+- **Slice 1, test runner.** Node 24 runs TypeScript test files directly (type stripping), so the website's `npm test` is `node --test "test/**/*.test.ts"` with no `tsconfig.test.json` and no compile step. No new dependency (Q-F's default holds). The test folder is added to `tsconfig.json`'s `include`, so `npm run typecheck` checks the tests too.
+- **Slice 1, telling "not found" from "unreachable".** `lib/django.ts` gains a `DjangoError` with the HTTP status (null when nothing answered), and `lib/motions.ts` a `loadVersionBvhText`. Neither was in the change list; both are additive and the rest of the site still sees an `Error`.
+- **Slice 1, processing message.** It says "waiting to start" or "running" but not the stage (for example "triangulating"), because the motion detail call has no stage field. The `results/` endpoint in slice 2 can add it.
+- **Slice 1, 403 reads as not found** as well as 404, so someone else's motion looks the same as a missing one.

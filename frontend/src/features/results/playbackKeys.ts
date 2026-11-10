@@ -1,0 +1,52 @@
+// The results view's playback keys (SPEC "Decided", 10 November 2026; the notebook's
+// shortcut-conventions, "Media playback"). They are single keys, so they work only while the
+// viewer has focus (WCAG 2.2 success criterion 2.1.4); the page wires them to the viewer region.
+
+export type PlaybackAction =
+  | { kind: 'toggle' }
+  | { kind: 'jump'; seconds: number }
+  | { kind: 'step'; frames: number }
+
+/** What the key was pressed on: a button (which handles Space itself), the time bar, or anything else. */
+export type KeyTarget = 'button' | 'range' | 'other'
+
+export interface KeyPress {
+  key: string
+  ctrlKey: boolean
+  metaKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}
+
+/** The action for this key press, or null to leave the key to the browser. */
+export function playbackKey(press: KeyPress, target: KeyTarget): PlaybackAction | null {
+  // Ctrl, Cmd and Alt combinations belong to the browser and the system
+  if (press.ctrlKey || press.metaKey || press.altKey) return null
+
+  switch (press.key) {
+    case 'k':
+    case 'K':
+      return { kind: 'toggle' }
+    case ' ':
+      // a focused button already presses itself on Space
+      return target === 'button' ? null : { kind: 'toggle' }
+    case 'j':
+    case 'J':
+      return { kind: 'jump', seconds: -10 }
+    case 'l':
+    case 'L':
+      return { kind: 'jump', seconds: 10 }
+    case ',':
+      return { kind: 'step', frames: -1 }
+    case '.':
+      return { kind: 'step', frames: 1 }
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return target === 'range' ? { kind: 'jump', seconds: -5 } : null
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return target === 'range' ? { kind: 'jump', seconds: 5 } : null
+    default:
+      return null
+  }
+}
