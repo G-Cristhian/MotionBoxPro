@@ -40,9 +40,13 @@ test('a version number the motion does not have, or not a number at all, is not 
   assert.deepEqual(viewState(loaded, undefined), { kind: 'not-found' })
 })
 
-test('a 404 or 403 from the server is not found (someone else motion looks the same as none)', () => {
+test('a 404 is not found (the server answers 404 for someone else motion too)', () => {
   assert.deepEqual(viewState({ kind: 'error', status: 404, message: 'Not found.' }, '1'), { kind: 'not-found' })
-  assert.deepEqual(viewState({ kind: 'error', status: 403, message: 'No.' }, '1'), { kind: 'not-found' })
+})
+
+test('a 403 means the login session has ended (Django session login answers 403 when logged out)', () => {
+  assert.deepEqual(viewState({ kind: 'error', status: 403, message: 'No.' }, '1'), { kind: 'signed-out' })
+  assert.deepEqual(viewState({ kind: 'error', status: 401, message: 'No.' }, '1'), { kind: 'signed-out' })
 })
 
 test('no answer at all means the server cannot be reached', () => {

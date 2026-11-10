@@ -222,6 +222,20 @@ export function TakeResultsPage() {
             </div>
           </div>
         )}
+        {state.kind === 'signed-out' && (
+          <div className="results__notice results__notice--problem" role="alert">
+            <AlertIcon />
+            <div>
+              <p>
+                <b>Your login session has ended.</b>
+              </p>
+              <p>
+                {/* a full page load, so the site checks the login again and shows the login page */}
+                <a href="/login">Log in again</a> to see this take.
+              </p>
+            </div>
+          </div>
+        )}
         {(state.kind === 'unreachable' || state.kind === 'error') && (
           <div className="results__notice results__notice--problem" role="alert">
             <AlertIcon />

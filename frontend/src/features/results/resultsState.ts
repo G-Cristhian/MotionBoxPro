@@ -17,6 +17,7 @@ export type MotionLoad =
 export type ViewState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
+  | { kind: 'signed-out' }
   | { kind: 'unreachable'; message: string }
   | { kind: 'error'; message: string }
   | { kind: 'processing'; status: 'queued' | 'running' }
@@ -25,13 +26,15 @@ export type ViewState =
 
 /**
  * The state of the version named in the address (`numberParam`, as the route gives it). Someone
- * else's motion answers 404 (or 403), so it reads the same as a motion that does not exist.
+ * else's motion answers 404, so it reads the same as a motion that does not exist.
  */
 export function viewState(load: MotionLoad, numberParam: string | undefined): ViewState {
   if (load.kind === 'loading') return { kind: 'loading' }
   if (load.kind === 'error') {
     if (load.status === null) return { kind: 'unreachable', message: load.message }
-    if (load.status === 404 || load.status === 403) return { kind: 'not-found' }
+    if (load.status === 404) return { kind: 'not-found' }
+    // Django's session login answers 403 (or 401) once the session has ended
+    if (load.status === 403 || load.status === 401) return { kind: 'signed-out' }
     return { kind: 'error', message: load.message }
   }
 
