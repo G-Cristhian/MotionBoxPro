@@ -68,7 +68,9 @@ export function ResultsScene({
   table: QualityTable | null
 }) {
   return (
-    <Canvas className="results__canvas" camera={{ fov: FOV, near: 0.05, far: 200 }}>
+    // flat: no tone mapping, so every colour on screen is exactly its hex in appearance.ts and the
+    // legend (react-three-fiber otherwise applies ACES filmic tone mapping to every material)
+    <Canvas className="results__canvas" flat camera={{ fov: FOV, near: 0.05, far: 200 }}>
       <color attach="background" args={[BACKGROUND]} />
       <hemisphereLight args={[0xffffff, 0x222233, 1.0]} />
       <directionalLight position={[3, 6, 4]} intensity={0.8} />
@@ -168,7 +170,7 @@ function Skeleton({ motion, playback, table }: { motion: Motion; playback: Playb
       Object.fromEntries(
         CLASSES.map((q) => {
           const look = QUALITY_LOOK[q]
-          // unlit, so a bone shows exactly the legend's colour (shading would darken vermillion to brown)
+          // unlit (and the Canvas is flat), so a bone shows exactly the legend's colour
           return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity })]
         }),
       ) as Record<QualityClass, MeshBasicMaterial>,
