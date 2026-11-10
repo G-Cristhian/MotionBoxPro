@@ -28,7 +28,7 @@ import type { Playback } from './playback'
 import { startPlaybackLoop } from './playbackLoop'
 import { playbackKey } from './playbackKeys'
 import type { KeyTarget } from './playbackKeys'
-import { viewState } from './resultsState'
+import { pollFailureIsFinal, viewState } from './resultsState'
 import type { MotionLoad } from './resultsState'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
@@ -112,6 +112,8 @@ export function TakeResultsPage() {
   // the version the address names now, for replies that land after the user has moved on
   const currentNumber = useRef(numberParam)
   currentNumber.current = numberParam
+  const currentMotion = useRef(motionId)
+  currentMotion.current = motionId
   // a poll that failed while waiting: the page keeps waiting and keeps asking, and says so
   const [pollProblem, setPollProblem] = useState<string | null>(null)
 
@@ -125,7 +127,8 @@ export function TakeResultsPage() {
       )
       if (signal.cancelled || !gate.current.accept(id)) return
       if (!out.motion) {
-        if (mode === 'poll') {
+        const status = out.motionError instanceof DjangoError ? out.motionError.status : null
+        if (mode === 'poll' && !pollFailureIsFinal(status)) {
           const reason = out.motionError
           setPollProblem(
             `Lost contact with the server (${reason instanceof Error ? reason.message : String(reason)}). Still trying every few seconds.`,
@@ -153,6 +156,8 @@ export function TakeResultsPage() {
   useEffect(() => {
     const signal = { cancelled: false }
     setLoad({ kind: 'loading' })
+    // a different motion's name must not stay on screen while this one loads (round 3, 3.9)
+    setDetail(null)
     setResults(null)
     setResultsProblem(null)
     setPollProblem(null)
@@ -167,8 +172,9 @@ export function TakeResultsPage() {
   const retryCameras = async () => {
     if (!motionId || !numberParam) return
     const asked = numberParam
-    // a reply for a version the user has since left (Back or Forward) is not shown
-    const stillHere = () => currentNumber.current === asked
+    const askedMotion = motionId
+    // a reply for a version or motion the user has since left (Back or Forward) is not shown
+    const stillHere = () => currentNumber.current === asked && currentMotion.current === askedMotion
     setRetryingCameras(true)
     try {
       const reply = await getVersionResults(motionId, Number(asked))
@@ -211,7 +217,8 @@ export function TakeResultsPage() {
         if (controller.signal.aborted) return
         const motion = motionFromBvh(text, `v${readyNumber}`)
         const playback = createPlayback({ frames: motion.times.length, fps: motion.fps })
-        if (!lessMotion) playback.play()
+        // a one-frame take has nothing to play, so it does not start "playing" (round 3, 3.B)
+        if (!lessMotion && playback.duration > 0) playback.play()
         setSkeleton({ kind: 'ready', motion, playback })
       })
       .catch((err: unknown) => {

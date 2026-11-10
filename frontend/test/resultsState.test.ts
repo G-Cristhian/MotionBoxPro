@@ -62,3 +62,13 @@ test('any other server error is shown with its message', () => {
 test('while the motion is loading, the page is loading', () => {
   assert.deepEqual(viewState({ kind: 'loading' }, '1'), { kind: 'loading' })
 })
+
+test('a poll that fails because the take is gone or the login ended stops polling; anything else retries (round 3, 3.3)', async () => {
+  const { pollFailureIsFinal } = await import('../src/features/results/resultsState.ts')
+  assert.equal(pollFailureIsFinal(404), true)
+  assert.equal(pollFailureIsFinal(403), true)
+  assert.equal(pollFailureIsFinal(401), true)
+  assert.equal(pollFailureIsFinal(null), false) // no answer: keep trying
+  assert.equal(pollFailureIsFinal(502), false)
+  assert.equal(pollFailureIsFinal(0), false)
+})

@@ -48,3 +48,12 @@ export function viewState(load: MotionLoad, numberParam: string | undefined): Vi
   if (version.status === 'done') return { kind: 'ready', number }
   return { kind: 'error', message: `This version has an unknown status: ${version.status}` }
 }
+
+/**
+ * Whether a failed poll (while a take is processing) is final: the take is gone (404) or the login
+ * session has ended (401, 403). Those end the waiting and show their own message; no answer at all
+ * or a server error is worth asking again.
+ */
+export function pollFailureIsFinal(status: number | null): boolean {
+  return status === 404 || status === 401 || status === 403
+}

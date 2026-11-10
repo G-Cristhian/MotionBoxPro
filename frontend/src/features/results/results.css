@@ -467,3 +467,11 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+
+@media (max-width: 720px) {
+  /* on a phone the pointer readout spans the view, under the view buttons (round 3, 3.8) */
+  .results__pointed {
+    top: 54px;
+    max-width: calc(100% - 20px);
+  }
+}

@@ -110,14 +110,14 @@ function ViewRig({
 }) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
   const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
-  const size = useThree((s) => s.size)
-  const aspect = size.width / Math.max(size.height, 1)
-  const start = useMemo(() => {
-    // the skeleton over the whole take, every camera, and the floor under them
+  // the skeleton over the whole take, every camera, and the floor under them
+  const box = useMemo(() => {
     const { min, max } = sceneBox(motionBounds(motion), cameras)
-    return frameBox([min[0], Math.min(min[1], 0), min[2]] as Vec3, max as Vec3, FOV, aspect)
-    // the start view is fixed when the take loads; resizing keeps the user's view
+    return { min: [min[0], Math.min(min[1], 0), min[2]] as Vec3, max: max as Vec3 }
   }, [motion, cameras])
+  // the take the start view was last applied for: applied once per take, so a later answer from
+  // the cameras call (a Try again) does not throw away the user's view (round 3, 3.7)
+  const framedFor = useRef<Motion | null>(null)
 
   useEffect(() => {
     const apply = (position: Vec3, target: Vec3) => {
@@ -129,20 +129,30 @@ function ViewRig({
         camera.lookAt(...target)
       }
     }
-    const target = (): Vec3 => (controls ? [controls.target.x, controls.target.y, controls.target.z] : start.target)
+    // framed for the view's shape now, so Reset view still fits after the window changes (3.7)
+    const startView = () => frameBox(box.min, box.max, FOV, camera.aspect || 1)
+    const target = (): Vec3 => (controls ? [controls.target.x, controls.target.y, controls.target.z] : startView().target)
     const position = (): Vec3 => [camera.position.x, camera.position.y, camera.position.z]
 
-    apply(start.position, start.target)
+    if (framedFor.current !== motion) {
+      const start = startView()
+      apply(start.position, start.target)
+      // only counts once the orbit controls exist, since they keep their own target
+      if (controls) framedFor.current = motion
+    }
     controlsRef.current = {
       turn: (angle) => apply(orbitAround(position(), target(), angle), target()),
       zoom: (factor) => apply(zoomBy(position(), target(), factor, MIN_DISTANCE, MAX_DISTANCE), target()),
-      reset: () => apply(start.position, start.target),
+      reset: () => {
+        const start = startView()
+        apply(start.position, start.target)
+      },
     }
 
     return () => {
       controlsRef.current = null
     }
-  }, [camera, controls, start, controlsRef])
+  }, [camera, controls, box, motion, controlsRef])
 
   return null
 }
