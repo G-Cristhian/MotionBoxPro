@@ -28,6 +28,12 @@ Someone who has uploaded a take (one video per phone) and wants to know whether 
 - Two build arms, each from its own plan: "1. Both", 10 November 2026.
 - Checks during the build: two Opus agents and one Fable agent per check step; maybe one Opus and one Fable later "if our results prove it". "I think the diversity of models is more important."
 
+- Follow-up, after comparing the two builds (chat "03 CS472_Mocap: take view, compare the two arms", 10 November 2026):
+  - "Keep the database field on hold indefinitely".
+  - Arm O (the Opus-plan build, branch `ai/take-preview-build-opus`) goes forward, and arm F's whole-take table is added to it: "1 A".
+  - Per-frame quality is stored as a file beside each version's outputs, with no schema change: "2 B". This replaces "stop before storing it in Django" above, for the per-frame data only; still no new field and no migration.
+  - Checks from now on: one Opus and one Fable checker on each scan: "3 A" (notebook `tools/cost-and-models.md`, "Two checkers, one of them Fable", applied 10 November 2026).
+
 ## Out of scope (later steps, in Gianni's order)
 
 1. Saying in words which cameras and which joints were bad. This view shows it; the written verdict comes next.
@@ -48,6 +54,13 @@ Someone who has uploaded a take (one video per phone) and wants to know whether 
 10. Each problem state shows a clear message instead of a blank or broken view: the take is still processing, the take failed, the server cannot be reached, the camera data is missing (skeleton still shown), the quality data is missing (skeleton shown in a neutral colour).
 11. The view stays usable on a phone-width screen.
 12. Playback stays smooth (no visible stutter) on a take of at least one minute.
+
+### Done checks for the follow-up (quality file and whole-take table)
+
+13. A take rendered through the website after this change shows checks 4 and 7 (limb colours and the panel) with no development setting: the per-frame quality comes from the server.
+14. Under the panel, a whole-take table lists every joint with its share of good, so-so, bad and filled-in frames, and links that jump to that joint's largest error and its longest gap.
+15. A version rendered before this change, or whose quality file is missing, still opens: neutral skeleton, cameras, and a message saying why there are no colours (check 10). If the whole-take summary exists, the table still shows.
+16. Deleting a version or a motion also removes its quality file.
 
 ## Open questions (answers go under "Decided")
 
