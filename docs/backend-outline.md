@@ -1051,10 +1051,13 @@ dispatcher thread feeds the pool one at a time.
   the pose model can hang.
 - **`mark_interrupted()`**. On start-up, any take left queued or running by a
   previous server is marked failed.
-- **`dispatch(state)`**. The dispatcher thread's loop: take the next item,
-  skip it if it was cancelled while waiting, submit it to the pool, and pass
-  the result or error to its future. If the pool's worker died hard, that
-  take is marked failed and a new pool is made for the next one.
+- **`dispatch(state, jobs)`**. The dispatcher thread's loop: take the next
+  item, skip it if it was cancelled while waiting, submit it to the pool, and
+  pass the result or error to its future. If the pool's worker died hard, that
+  take is marked failed and a new pool is made for the next one. It reads
+  only the queue it was started with, so a dispatcher that outlives its
+  server (the tests start one server per test) never runs a later server's
+  takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
   the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
@@ -1126,6 +1129,16 @@ client code is still in the tree). Both servers default to port 8000, so run
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
 
+- **`start_next_renders()`**. At most `MAX_RENDERS_RUNNING` (2) renders run
+  at once on the whole server; a new render waits in line
+  (`waiting_for_slot`). This gives the free slots to the oldest waiting
+  renders and starts them. It runs when a render is asked for, when a render
+  process exits, and on every motion list or detail request, which also
+  picks the line up again after the server restarts.
+- **`fail_stale_renders(queryset)`**. A running render writes a heartbeat
+  every 10 s; one with no sign of life for a minute is marked failed, so it
+  gives its slot back. A render waiting in line has no process yet and is
+  left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
   memory is freed when it ends.
@@ -1171,7 +1184,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
 | `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
-| `motions/<uuid>/versions/` | POST | start a render; one at a time across the whole server |
+| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line while 2 already run on the server |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
 | `recordings/` | GET, POST | the user's recordings; upload one video |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |

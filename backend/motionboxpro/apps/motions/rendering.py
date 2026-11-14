@@ -44,8 +44,9 @@ STALE_AFTER_SECONDS = 60
 # (~5 min) and ~1.26 GB with RTMPose balanced (~25 min, CPU busy throughout). Memory stayed flat for
 # the whole run, so it comes from loading the pipeline and models more than from video length.
 # Without this limit (and with the per-user limit of 3 there was then) 3 users could run 9 RTMPose
-# renders, about 11 GB, more than that machine had free; with 2 it is about 2.5 GB. Not measured: 3-4 camera takes,
-# which start more detection workers and need more. Raise it on a machine with more memory and cores
+# renders, about 11 GB, more than that machine had free; with 2 it is about 2.5 GB. Not measured:
+# 3-4 camera takes, which start more detection workers and need more. Raise it on a machine with
+# more memory and cores
 MAX_RENDERS_RUNNING = 2
 
 

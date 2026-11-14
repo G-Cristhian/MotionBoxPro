@@ -14,7 +14,8 @@ MAX_CAMERAS = 4
 
 # How many renders one user can have waiting or running at once, across their motions, so one
 # user can't fill the line. Arbitrary, not from any measurement; set to match the server-wide
-# rendering.MAX_RENDERS_RUNNING, so one user can at most take every slot, never also queue behind them.
+# rendering.MAX_RENDERS_RUNNING, so one user's renders can fill every slot but never also wait in line
+# behind their own.
 MAX_RENDERS_PER_USER = 2
 
 
@@ -269,17 +270,17 @@ class StartRenderingSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         motion = self.context["motion"]
+        # no transaction of its own: StartRenderingView runs the checks and this inside one, holding the
+        # user's lock, so no other start can take the same number in between
+        last = motion.versions.aggregate(last=Max("number"))["last"] or 0
 
-        with transaction.atomic():
-            last = motion.versions.aggregate(last=Max("number"))["last"] or 0
-
-            return MotionVersion.objects.create(
-                motion=motion,
-                number=last + 1,
-                source=MotionVersion.Source.PIPELINE,
-                pose_model=validated_data["pose_model"],
-                height_m=validated_data["height_m"],
-                status=MotionVersion.Status.QUEUED,
-                # in line until start_next_renders gives it a slot, which it does at once when one is free
-                waiting_for_slot=True,
-            )
+        return MotionVersion.objects.create(
+            motion=motion,
+            number=last + 1,
+            source=MotionVersion.Source.PIPELINE,
+            pose_model=validated_data["pose_model"],
+            height_m=validated_data["height_m"],
+            status=MotionVersion.Status.QUEUED,
+            # in line until start_next_renders gives it a slot, which it does at once when one is free
+            waiting_for_slot=True,
+        )
