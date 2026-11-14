@@ -200,7 +200,7 @@ groups:
 
 | Group | Constants |
 |---|---|
-| step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, and the score, joint count and box growth used to follow the performer between detector frames |
+| step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, the score, joint count and box growth used to follow the performer between detector frames; whether its ONNX Runtime threads may busy-wait |
 | cameras | the minimum number of cameras, 2 |
 | step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges; the chirp's frequencies, length and fades, and the match score, second-match and echo limits for finding it |
 | step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which the board fallback is used |
@@ -403,6 +403,13 @@ produce stay NaN with confidence 0.
   frame, because running the pose model on the whole image would always
   "find" someone. After loading it checks both models really run on the
   device asked for, since ONNX Runtime falls back to the processor silently.
+  On the processor it then calls `stop_spinning`, unless
+  `config.RTMPOSE_THREAD_SPINNING` is set.
+- **`stop_spinning(model)`**. Rebuilds rtmlib's two ONNX Runtime sessions
+  (person detector and pose model) from the same model files, on the
+  processor, with idle threads that sleep instead of busy-waiting, so several
+  detection processes do not starve each other. The thread count stays ONNX
+  Runtime's default.
 - **`BACKENDS`**: dictionary from name to class. Adding a model means writing
   one class here and adding it to this dictionary.
 - **`joints_provided(name)`**. The landmarks detector `name` can find, in
