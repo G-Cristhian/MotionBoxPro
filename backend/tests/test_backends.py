@@ -327,10 +327,11 @@ def test_backend_stops_spinning_only_on_the_cpu_by_default(monkeypatch, device, 
 
 
 @pytest.mark.parametrize("mode", backends.RTMPOSE_MODES)
-def test_prefetch_downloads_the_detector_and_pose_model_of_the_mode(mode, monkeypatch):
+def test_prefetch_downloads_the_detector_and_pose_model_of_the_mode(mode, tmp_path, monkeypatch):
     rtmlib = pytest.importorskip("rtmlib")
     from rtmlib.tools import file as rtmlib_file
 
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))     # its lock file goes here, not in the real cache
     asked = []
     monkeypatch.setattr(rtmlib_file, "download_checkpoint", lambda url: asked.append(url) or f"cache/{len(asked)}.onnx")
     paths = backends.prefetch_rtmpose_models(mode)
@@ -385,3 +386,119 @@ def test_damaged_model_advice_names_the_files_not_the_whole_folder(monkeypatch):
     assert advice.startswith(f"in {os.path.normpath('/data/torch/hub/checkpoints')}, delete whichever of these")
     assert all(name in advice for name in names) and "the folder tmp" in advice
     assert "delete the folder" not in advice
+
+
+# A child process that runs prefetch_rtmpose_models with rtmlib's real download_checkpoint but a
+# fake download: each "download" is a zip holding <name>/end2end.onnx whose bytes are the URL, so
+# every .onnx file says which model it came from. It waits for the file `go` before starting, so
+# two children start together, and appends one line per download to `log`.
+_PREFETCH_CHILD = r"""
+import os, sys, time, zipfile
+from rtmlib.tools import file as rtmlib_file
+from mocap_pipeline.stage1_keypoints import backends
+
+go, log, mode = sys.argv[1:4]
+
+def fake_download(url, dst, *args, **kwargs):
+    with open(log, "a") as f:
+        f.write(url + "\n")
+    time.sleep(1.0)                      # long enough that an unlocked second run would overlap
+    with zipfile.ZipFile(dst, "w") as z:
+        z.writestr(os.path.basename(url) + "/end2end.onnx", url)
+
+rtmlib_file.download_url_to_file = fake_download
+while not os.path.exists(go):
+    time.sleep(0.01)
+print("\n".join(backends.prefetch_rtmpose_models(mode)))
+"""
+
+
+def _start_prefetch_child(tmp_path, mode="balanced"):
+    import subprocess
+    import sys
+    from pathlib import Path
+    env = dict(os.environ, TORCH_HOME=str(tmp_path / "torch"))
+    return subprocess.Popen([sys.executable, "-c", _PREFETCH_CHILD, str(tmp_path / "go"), str(tmp_path / "log"), mode],
+                            cwd=Path(__file__).resolve().parents[1], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _model_urls(mode):
+    from rtmlib import BodyWithFeet
+    return [BodyWithFeet.MODE[mode]["det"], BodyWithFeet.MODE[mode]["pose"]]
+
+
+def test_runs_started_together_download_each_model_once_and_both_finish(tmp_path, monkeypatch):
+    pytest.importorskip("rtmlib")
+    children = [_start_prefetch_child(tmp_path) for _ in range(2)]
+    (tmp_path / "go").touch()
+    results = [child.communicate(timeout=120) for child in children]
+    assert [child.returncode for child in children] == [0, 0], results
+
+    urls = _model_urls("balanced")
+    # the run that waited found both models in place and downloaded nothing
+    assert sorted((tmp_path / "log").read_text().split()) == sorted(urls)
+    assert sum("Waiting for another run" in out for out, _ in results) == 1
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
+    files = [f for f in backends.rtmpose_model_files("balanced") if f.endswith(".onnx")]
+    folder = backends.rtmpose_cache_dir()
+    for out, _ in results:
+        assert [os.path.normpath(p) for p in out.splitlines()[-2:]] == files
+    for f, url in zip(files, urls):
+        assert open(f).read() == url                 # each model file holds its own model
+    assert sorted(os.listdir(folder)) == sorted([os.path.basename(f) for f in files] + [backends.RTMPOSE_LOCK_FILE])
+
+
+def test_prefetch_clears_a_leftover_unpack_folder_before_downloading(tmp_path, monkeypatch):
+    # a run killed while unpacking leaves tmp/.../end2end.onnx; rtmlib takes the first end2end.onnx in its
+    # cache, so without the clean-up the next model downloaded would be saved as that leftover
+    pytest.importorskip("rtmlib")
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
+    planted = os.path.join(backends.rtmpose_cache_dir(), "tmp", "x", "end2end.onnx")
+    os.makedirs(os.path.dirname(planted))
+    with open(planted, "w") as f:
+        f.write("leftover")
+    (tmp_path / "go").touch()
+    child = _start_prefetch_child(tmp_path, mode="performance")
+    out, err = child.communicate(timeout=120)
+    assert child.returncode == 0, err
+
+    assert not os.path.exists(os.path.join(backends.rtmpose_cache_dir(), "tmp"))
+    files = [f for f in backends.rtmpose_model_files("performance") if f.endswith(".onnx")]
+    for f, url in zip(files, _model_urls("performance")):
+        assert open(f).read() == url
+
+
+def test_prefetch_holds_the_cache_lock_while_it_downloads(tmp_path, monkeypatch):
+    pytest.importorskip("rtmlib")
+    import subprocess
+    import sys
+    from pathlib import Path
+    from rtmlib.tools import file as rtmlib_file
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))
+    probe = ("import os\nfrom mocap_pipeline.stage1_keypoints import backends as b\n"
+             "f = open(os.path.join(b.rtmpose_cache_dir(), b.RTMPOSE_LOCK_FILE), 'a+b')\nprint(b._try_lock(f))")
+
+    def other_process_can_lock():
+        return subprocess.run([sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[1],
+                              capture_output=True, text=True, check=True).stdout.strip() == "True"
+
+    seen = []
+    monkeypatch.setattr(rtmlib_file, "download_checkpoint", lambda url: seen.append(other_process_can_lock()) or url)
+    backends.prefetch_rtmpose_models("lightweight")
+    assert seen == [False, False]
+    assert other_process_can_lock()                  # and lets go afterwards
+
+
+def test_prefetch_lock_is_released_when_the_download_fails(tmp_path, monkeypatch):
+    pytest.importorskip("rtmlib")
+    from rtmlib.tools import file as rtmlib_file
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))
+
+    def fail(url):
+        raise ConnectionError("offline")
+    monkeypatch.setattr(rtmlib_file, "download_checkpoint", fail)
+    with pytest.raises(ConnectionError):
+        backends.prefetch_rtmpose_models("balanced")
+    with open(os.path.join(backends.rtmpose_cache_dir(), backends.RTMPOSE_LOCK_FILE), "a+b") as f:
+        assert backends._try_lock(f)

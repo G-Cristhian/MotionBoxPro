@@ -9,7 +9,11 @@ to BACKENDS. detect.py handles reading the video; backends only see frames.
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
+import shutil
+import time
 
 import numpy as np
 
@@ -286,6 +290,69 @@ def rtmpose_damaged_model_advice(mode: str = config.RTMPOSE_MODE) -> str:
             f"then run again; the models download afresh.")
 
 
+# the file in rtmpose_cache_dir() that runs lock while they fetch models; it is left in place,
+# since deleting a lock file lets a third run lock a new file while a second still holds the old one
+RTMPOSE_LOCK_FILE = "rtmpose-download.lock"
+
+if os.name == "nt":
+    import msvcrt
+
+    def _try_lock(f) -> bool:
+        """Lock byte 0 of open file `f` without waiting; False if another process holds it."""
+        f.seek(0)
+        try:
+            # LK_NBLCK, not LK_LOCK: LK_LOCK gives up after 10 tries a second apart, and a download takes longer
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as e:
+            if e.errno in (errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)):
+                return False
+            raise
+        return True
+
+    def _unlock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _try_lock(f) -> bool:
+        """Lock open file `f` without waiting; False if another process holds it."""
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+    def _unlock(f) -> None:
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def rtmpose_cache_lock(poll_seconds: float = 0.5):
+    """
+    Hold RTMPOSE_LOCK_FILE in rtmpose_cache_dir() locked, waiting for any other
+    process that holds it, so only one process on this machine fetches RTMPose
+    models at a time: two runs started together (two website renders, or a
+    render and a desktop tester run) would otherwise unpack into the same tmp
+    folder at once. The operating system releases the lock if its process dies,
+    so a killed run never leaves the others waiting. No time limit: a slow
+    download is still a download, and waiting runs say what they wait for.
+    """
+    folder = rtmpose_cache_dir()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, RTMPOSE_LOCK_FILE)
+    with open(path, "a+b") as f:
+        if not _try_lock(f):
+            print(f"Waiting for another run to finish fetching RTMPose's models (it holds {path})", flush=True)
+            while not _try_lock(f):
+                time.sleep(poll_seconds)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):     # closing the file releases it too
+                _unlock(f)
+
+
 def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
     """
     Download rtmlib's person detector and pose model for `mode` into its
@@ -295,6 +362,13 @@ def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
     and renames it into place, and on Windows the second rename fails with
     FileExistsError, which stopped a run on 2026-11-07. Models already in the
     cache are not downloaded again. Returns the two model files.
+
+    All of it happens under rtmpose_cache_lock(), so runs started together
+    fetch one at a time, and a run that waited finds the models there. Under
+    the lock it first deletes rtmlib's unpacking folder (tmp) if a killed run
+    left it: rtmlib takes the first end2end.onnx anywhere in its cache, so a
+    leftover from one model would be saved under another model's name. Only
+    under the lock, where no other locked run can be unpacking into it.
     """
     if mode not in RTMPOSE_MODES:
         raise ValueError(f"RTMPose mode must be one of {RTMPOSE_MODES}, got {mode!r}")
@@ -302,7 +376,11 @@ def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
     from rtmlib.tools import file as rtmlib_file
 
     urls = BodyWithFeet.MODE[mode]
-    return [rtmlib_file.download_checkpoint(urls["det"]), rtmlib_file.download_checkpoint(urls["pose"])]
+    with rtmpose_cache_lock():
+        leftover = os.path.join(rtmpose_cache_dir(), "tmp")
+        if os.path.isdir(leftover):
+            shutil.rmtree(leftover)
+        return [rtmlib_file.download_checkpoint(urls["det"]), rtmlib_file.download_checkpoint(urls["pose"])]
 
 
 class RTMPoseBackend(PoseBackend):
