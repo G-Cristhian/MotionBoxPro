@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import {
@@ -86,6 +86,13 @@ export function MotionPage() {
   const busy = runningUuid !== null && !lost
   // each reload takes the next number, and only the newest one's answer is applied
   const reloadSeq = useRef(0)
+  // the motion on screen now. Handlers keep the motionId of the render they came from, so one still
+  // running after a switch to another motion checks this before it touches the page. Set in a layout
+  // effect so it changes the moment the new motion is shown, before any awaited code can resume
+  const openMotion = useRef(motionId)
+  useLayoutEffect(() => {
+    openMotion.current = motionId
+  }, [motionId])
   // when a reload last succeeded; polling counts the lost-connection window from it
   const lastSuccess = useRef(Date.now())
   const renderHeight = detail?.render_height ?? null
@@ -120,6 +127,8 @@ export function MotionPage() {
     // errors belong to the motion they came from
     setRecordingError(null)
     setRenderError(null)
+    // a Start rendering still waiting on the previous motion doesn't keep this one's button disabled
+    setRendering(false)
     setLost(false)
     setLostNotice(false)
     getMotion(motionId)
@@ -138,12 +147,14 @@ export function MotionPage() {
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
   // action shows its error, under Recordings unless `showError` says otherwise. Returns the motion when
-  // this was the newest reload and it succeeded, otherwise null
+  // this was the newest reload and it succeeded, otherwise null. Called for a motion that is no longer
+  // on screen (a handler that started before a switch), it does nothing: it doesn't take a number,
+  // so it can't make the open motion's own reloads count as old
   async function reloadDetail(
     by: 'poll' | 'user',
     showError: (message: string) => void = setRecordingError,
   ): Promise<ApiMotion | null> {
-    if (!motionId) return null
+    if (!motionId || motionId !== openMotion.current) return null
     const seq = ++reloadSeq.current
     try {
       const fresh = await getMotion(motionId, by === 'poll' ? AbortSignal.timeout(POLL_TIMEOUT_MS) : undefined)
@@ -265,12 +276,18 @@ export function MotionPage() {
         }
       }
       await startRendering(motionId, poseModel)
+      // switched to another motion while the request was out: the render has started, but the page
+      // now belongs to the other motion, so nothing here is touched
+      if (motionId !== openMotion.current) return
       setSelectedVersion(null)
       await reloadDetail('user')
     } catch (err) {
-      setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+      if (motionId === openMotion.current) {
+        setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+      }
     } finally {
-      setRendering(false)
+      // after a switch, `rendering` belongs to the other motion (cleared on the switch, maybe set again)
+      if (motionId === openMotion.current) setRendering(false)
     }
   }
   const length = useMemo(() => {
