@@ -3,6 +3,8 @@ Stage 1 pose backends: the Halpe-26 -> MediaPipe joint mapping, picking the
 performer, the RTMPose backend's frame handling with a fake model in
 place of rtmlib (no model download needed), and its ONNX Runtime threads.
 """
+import os
+
 import numpy as np
 import pytest
 
@@ -340,3 +342,15 @@ def test_prefetch_downloads_the_detector_and_pose_model_of_the_mode(mode, monkey
 def test_prefetch_refuses_an_unknown_mode():
     with pytest.raises(ValueError, match="RTMPose mode"):
         backends.prefetch_rtmpose_models("fastest")
+
+
+@pytest.mark.parametrize("env", [{}, {"XDG_CACHE_HOME": "/xdg"}, {"TORCH_HOME": "/torch", "XDG_CACHE_HOME": "/xdg"}])
+def test_rtmpose_cache_dir_is_where_rtmlib_saves(env, monkeypatch):
+    # written out to avoid a private import; this catches an rtmlib update that moves the folder
+    pytest.importorskip("rtmlib")
+    from rtmlib.tools import file as rtmlib_file
+    for name in ("TORCH_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert backends.rtmpose_cache_dir() == os.path.join(rtmlib_file._get_rtmhub_dir(), "checkpoints")

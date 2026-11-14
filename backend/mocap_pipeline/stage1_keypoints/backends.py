@@ -9,6 +9,8 @@ to BACKENDS. detect.py handles reading the video; backends only see frames.
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from .. import config
@@ -231,6 +233,17 @@ def check_rtmpose_device(device: str) -> None:
             f"RTMPose on the GPU needs onnxruntime-gpu and an NVIDIA GPU; this ONNX Runtime offers "
             f"{', '.join(available)}. Swap the package with: pip uninstall onnxruntime, then "
             f"pip install \"onnxruntime-gpu[cuda,cudnn]\" (same version). Or run with --rtmpose-device cpu.")
+
+
+def rtmpose_cache_dir() -> str:
+    """
+    The folder rtmlib keeps its downloaded models in: ~/.cache/rtmlib/hub/checkpoints,
+    unless TORCH_HOME or XDG_CACHE_HOME moves it. The same rule as rtmlib 0.0.16's
+    tools/file.py (_get_rtmhub_dir and download_checkpoint), written out here so the
+    message that names it does not depend on a private rtmlib function.
+    """
+    home = os.getenv("TORCH_HOME", os.path.join(os.getenv("XDG_CACHE_HOME", "~/.cache"), "rtmlib"))
+    return os.path.join(os.path.expanduser(home), "hub", "checkpoints")
 
 
 def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:

@@ -33,7 +33,8 @@ from pathlib import Path
 from . import config, io, metrics
 from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
-                                        check_rtmpose_device, joints_provided, prefetch_rtmpose_models)
+                                        check_rtmpose_device, joints_provided, prefetch_rtmpose_models,
+                                        rtmpose_cache_dir)
 from .stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from .stage3_rig import bvh_writer, rotations, skeleton
 from .joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
@@ -573,6 +574,13 @@ def _run_stages(
                     "Every video failed the same way, so the cause is the setup "
                     "(the pose model file or its Python packages), not the videos."
                 )
+                if detector == "rtmpose":
+                    # rtmlib uses any model file already in its cache, so one broken by an
+                    # interrupted download keeps failing every run until it is deleted
+                    advice += (
+                        f" With RTMPose, a model file broken by an interrupted download fails like this: "
+                        f"delete the folder {rtmpose_cache_dir()} and run again, and the models download afresh."
+                    )
             else:
                 advice = "Check the files (are they videos the computer can play?)."
             lines.append(

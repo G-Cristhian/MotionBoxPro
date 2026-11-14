@@ -136,3 +136,27 @@ def test_a_failed_model_download_stops_the_run_before_detection(tmp_path, monkey
     assert not [e for e in events if e[0] == "detect"]
     assert message.startswith("Could not download RTMPose's performance models: OSError: no network")
     assert "~/.cache/rtmlib" in message
+
+
+def test_every_rtmpose_video_failing_alike_says_to_delete_the_model_cache(tmp_path, monkeypatch):
+    # rtmpose_run's detection fails the same way for every video, as a broken cached model would
+    monkeypatch.setattr(run_pipeline, "rtmpose_cache_dir", lambda: "/cache/rtmlib/hub/checkpoints")
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"])
+    assert "Every video failed the same way" in message
+    assert "delete the folder /cache/rtmlib/hub/checkpoints and run again" in message
+
+
+def test_mediapipe_failing_alike_does_not_mention_rtmlib(tmp_path, monkeypatch):
+    def fake_detect(video_path, model_path, detector="mediapipe"):
+        raise RuntimeError("model file missing")
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1)
+    message = str(info.value)
+    assert "Every video failed the same way" in message
+    assert "rtmlib" not in message
