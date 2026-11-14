@@ -13,10 +13,9 @@ from mocap_pipeline.joints import JOINT_INDEX, MEDIAPIPE_JOINTS, RIG_JOINTS, RIG
 from mocap_pipeline.stage1_keypoints import detect
 from mocap_pipeline.stage3_rig import skeleton
 from tests.conftest import make_keypoints
-from tests.synthetic_scene import PERFORMER_HEIGHT_M, Noise, Routine, Scene
+from tests.synthetic_scene import PERFORMER_HEIGHT_M, REALISTIC, Routine, Scene
 
 SHORT = Routine(stand_s=2.0, walk_s=6.0, perform_s=3.0)
-REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 
 
 # ---- recording ---------------------------------------------------------------

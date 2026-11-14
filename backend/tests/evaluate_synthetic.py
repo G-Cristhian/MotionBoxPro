@@ -31,15 +31,16 @@ from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sy
 from mocap_pipeline.run_pipeline import OUTPUT_DIR
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
 from tests import bvh_reader
-from tests.synthetic_scene import (PERFORMER_HEIGHT_M, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
-                                   joint_errors, mpjpe, project)
-
-REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
+from tests.synthetic_scene import (PERFORMER_HEIGHT_M, REALISTIC, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
+                                   joint_errors, mpjpe, project, seed_calibration)
 
 
-def run_stage2(scene: Scene, intrinsics=None, smoother: str | None = config.SMOOTHER):
-    """smoother None returns the raw triangulation (gaps filled, no filter)."""
+
+def run_stage2(scene: Scene, intrinsics=None, smoother: str | None = config.SMOOTHER, calibration_seed: int = 0):
+    """smoother None returns the raw triangulation (gaps filled, no filter). calibration_seed fixes
+    calibration's random choices, so the same scene gives the same result on every run."""
     kps = scene.synced_keypoints()
+    seed_calibration(calibration_seed)
     rig = calibrate.calibrate_rig(kps, intrinsics)
     rough = triangulate.triangulate_sequence(kps, rig)
     rig = scale_floor.make_metric(rig, rough, PERFORMER_HEIGHT_M)

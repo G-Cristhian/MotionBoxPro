@@ -30,7 +30,7 @@ import pytest
 
 from mocap_pipeline import run_pipeline
 from mocap_pipeline.stage1_keypoints import detect
-from tests.synthetic_scene import PERFORMER_HEIGHT_M, Noise, Routine, Scene
+from tests.synthetic_scene import PERFORMER_HEIGHT_M, REALISTIC, Noise, Routine, Scene
 
 pytestmark = pytest.mark.desktop
 
@@ -38,7 +38,6 @@ REPO = Path(__file__).resolve().parents[2]
 DESKTOP = REPO / "desktop"
 NODE = shutil.which("node")
 SHORT = Routine(stand_s=2.0, walk_s=6.0, perform_s=3.0)
-REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 
 
 # ---- the app's code, compiled once -------------------------------------------------------

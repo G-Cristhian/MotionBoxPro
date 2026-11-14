@@ -17,11 +17,10 @@ from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS
 from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
 from tests import bvh_reader
-from tests.synthetic_scene import (PERFORMER_HEIGHT_M, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
-                                   joint_errors, mpjpe, project)
+from tests.synthetic_scene import (PERFORMER_HEIGHT_M, REALISTIC, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
+                                   joint_errors, mpjpe, project, seed_calibration)
 
 SHORT = Routine(stand_s=2.0, walk_s=6.0, perform_s=3.0)
-REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 
 # Calibration's bundle adjustment (aniposelib) picks the points it refines on with numpy's global
 # random generator. Most results here barely move with it, but the narrow baseline's error swings
@@ -29,23 +28,10 @@ REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 CALIBRATION_SEED = 0
 
 
-def seed_calibration():
-    """
-    Make the next calibration repeatable, whichever tests ran before it in this process.
-    aniposelib imports jax on its first triangulation and importing jax draws from
-    np.random, so jax is imported before seeding.
-    """
-    try:
-        import jax  # noqa: F401
-    except ImportError:
-        pass
-    np.random.seed(CALIBRATION_SEED)
-
-
 def stage2(scene: Scene, intrinsics=None):
     """calibrate -> rough triangulation -> metric -> triangulation -> clean-up, as run_pipeline does."""
     kps = scene.synced_keypoints()
-    seed_calibration()
+    seed_calibration(CALIBRATION_SEED)
     rig = calibrate.calibrate_rig(kps, intrinsics)
     rough = triangulate.triangulate_sequence(kps, rig)
     rig = scale_floor.make_metric(rig, rough, PERFORMER_HEIGHT_M)

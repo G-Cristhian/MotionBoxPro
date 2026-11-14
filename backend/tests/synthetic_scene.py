@@ -210,6 +210,26 @@ class Noise:
     outlier_px: float = 40.0
 
 
+# The "realistic" detector: 1.5 px jitter, 2% of joints lost, 0.5% confidently 40 px off.
+# A guess, not a measurement of real detector output. Defined here once so the tests and
+# the benchmarks cannot drift apart.
+REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
+
+
+def seed_calibration(seed: int = 0) -> None:
+    """
+    Make the next calibration repeatable, whichever code ran before it in this process.
+    Calibration's bundle adjustment (aniposelib) picks the points it refines on with numpy's
+    global random generator. aniposelib imports jax on its first triangulation and importing
+    jax draws from np.random, so jax is imported before seeding.
+    """
+    try:
+        import jax  # noqa: F401
+    except ImportError:
+        pass
+    np.random.seed(seed)
+
+
 def observe(points3d, cam: Camera, width: int, height: int, noise: Noise, rng: np.random.Generator):
     """Pixels and confidence (F, J, 2) / (F, J) for one camera."""
     px, visible = project(points3d, cam, width, height)
@@ -372,3 +392,35 @@ def aligned_mpjpe(estimate, truth_points):
     moved = np.asarray(estimate) @ R.T + t
     angle = np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1)))
     return mpjpe(moved, truth_points), float(angle), t
+
+
+def similarity_align(moving, fixed):
+    """
+    Scale s, rotation R and translation t minimising |s * moving @ R.T + t - fixed| over the
+    rows where both are finite (Umeyama 1991, "Least-squares estimation of transformation
+    parameters between two point patterns", IEEE TPAMI 13(4)). Returns (s, R, t).
+    """
+    a = np.asarray(moving).reshape(-1, 3)
+    b = np.asarray(fixed).reshape(-1, 3)
+    ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+    a, b = a[ok], b[ok]
+    ca, cb = a.mean(axis=0), b.mean(axis=0)
+    a0, b0 = a - ca, b - cb
+    H = a0.T @ b0 / len(a)
+    U, S, Vt = np.linalg.svd(H)
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    D = np.diag([1.0, 1.0, d])
+    R = Vt.T @ D @ U.T
+    s = float(np.trace(np.diag(S) @ D) / (a0 ** 2).sum(axis=1).mean())
+    return s, R, cb - s * ca @ R.T
+
+
+def similarity_aligned_mpjpe(estimate, truth_points):
+    """
+    MPJPE after the best alignment that may also rescale: the shape error alone, without the
+    take's single scale error that aligned_mpjpe keeps. Returns (mpjpe, scale), where scale is
+    the factor that maps the estimate onto the truth (above 1 means the estimate came out small).
+    """
+    s, R, t = similarity_align(estimate, truth_points)
+    moved = s * np.asarray(estimate) @ R.T + t
+    return mpjpe(moved, truth_points), s
