@@ -53,6 +53,13 @@ const LOST_AFTER_MS = 60_000
 // can't stall polling; the next tick asks again
 const POLL_TIMEOUT_MS = 15_000
 
+/** The viewer's message while a render waits for one of the server's render slots; 1 = next to start. */
+function waitingMessage(position: number) {
+  return position === 1
+    ? 'Waiting for a free render slot: next in line…'
+    : `Waiting for a free render slot: ${position} in line…`
+}
+
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
@@ -76,6 +83,8 @@ export function MotionPage() {
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
   // the version being rendered: queued or running. The server renders one per motion at a time
   const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
+  // that version's place in the server-wide line while it waits for a render slot, otherwise null
+  const runningQueuePosition = versions.find((v) => v.uuid === runningUuid)?.queue_position ?? null
   // no successful reload for LOST_AFTER_MS while polling: the render's progress is unknown, so the page
   // counts as not busy and polling stops. Only a successful reload changes `detail`, and it also ends the
   // lost state, so while lost runningUuid is still the version that was running then
@@ -180,6 +189,7 @@ export function MotionPage() {
   const currentNumber = current?.number
   const currentStatus = current?.status
   const currentError = current?.error
+  const currentQueuePosition = current?.queue_position ?? null
   useEffect(() => {
     if (!motionId) return
     if (currentNumber === undefined || currentStatus === undefined) {
@@ -193,7 +203,9 @@ export function MotionPage() {
     if (currentStatus !== 'done') {
       // with the connection lost the render's progress is unknown, so the page reads as not busy
       if (lost) setViewer({ message: 'Start rendering to see the skeleton here.' })
-      else setViewer({ message: currentStatus === 'running' ? 'Rendering…' : 'Queued…' })
+      else if (currentStatus === 'running') setViewer({ message: 'Rendering…' })
+      else if (currentQueuePosition) setViewer({ message: waitingMessage(currentQueuePosition) })
+      else setViewer({ message: 'Queued…' })
       return
     }
 
@@ -217,7 +229,7 @@ export function MotionPage() {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [motionId, currentNumber, currentStatus, currentError, motionName, lost])
+  }, [motionId, currentNumber, currentStatus, currentError, currentQueuePosition, motionName, lost])
 
   // while a render runs, the motion is asked for again until it has finished. The lost-connection
   // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
@@ -488,7 +500,11 @@ export function MotionPage() {
                       Set a height on one of the recordings to render.
                     </p>
                   )}
-                  {busy && <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>A render is running.</p>}
+                  {busy && (
+                    <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
+                      {runningQueuePosition ? 'A render is waiting for a free slot.' : 'A render is running.'}
+                    </p>
+                  )}
                   {lostNotice && (
                     <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
                       Lost connection with server.

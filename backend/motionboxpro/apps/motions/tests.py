@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -10,11 +11,20 @@ from rest_framework.test import APIClient
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
-from .rendering import STALE_AFTER_SECONDS, _after_render_exit, _finish, fail_stale_renders, mark_failed_if_active
+from .rendering import (
+    MAX_RENDERS_RUNNING,
+    STALE_AFTER_SECONDS,
+    _after_render_exit,
+    _finish,
+    _watch_render,
+    fail_stale_renders,
+    mark_failed_if_active,
+    start_next_renders,
+)
 from .serializers import MAX_RENDERS_PER_USER
 
 BUSY_MESSAGE = "A render of this motion is still running. Wait until it has finished."
-CAP_MESSAGE = f"You already have {MAX_RENDERS_PER_USER} renders running. Wait until one has finished."
+CAP_MESSAGE = f"You already have {MAX_RENDERS_PER_USER} renders running or waiting. Wait until one has finished."
 STALE_MESSAGE = "The render stopped unexpectedly (no sign of life for over a minute)."
 
 
@@ -28,10 +38,12 @@ def make_motion(owner, name="Motion"):
     return motion
 
 
-def make_version(motion, status):
+def make_version(motion, status, waiting=False):
     number = motion.versions.count() + 1
 
-    return MotionVersion.objects.create(motion=motion, number=number, height_m=1.8, status=status)
+    return MotionVersion.objects.create(
+        motion=motion, number=number, height_m=1.8, status=status, waiting_for_slot=waiting
+    )
 
 
 def seconds_ago(seconds):
@@ -49,8 +61,8 @@ OLD = STALE_AFTER_SECONDS + 30
 FRESH = STALE_AFTER_SECONDS - 30
 
 
-# the render process is never started: the view only hands it the new version
-@mock.patch("motionboxpro.apps.motions.views.start_render")
+# the render process is never started
+@mock.patch("motionboxpro.apps.motions.rendering.start_render")
 class StartRenderingBusyCheckTests(TestCase):
     """
     A render is refused while the same motion is queued or running, or while the user already has
@@ -239,7 +251,7 @@ class StaleRenderTests(OneMotionTestCase):
         self.assert_status(version, MotionVersion.Status.DONE)
 
 
-@mock.patch("motionboxpro.apps.motions.views.start_render")
+@mock.patch("motionboxpro.apps.motions.rendering.start_render")
 class StuckRenderClearedTests(OneMotionTestCase):
     """Opening a motion clears a render whose process died, so the motion can render again."""
 
@@ -323,3 +335,155 @@ class RenderExitWatcherTests(OneMotionTestCase):
 
         self.assert_status(version, MotionVersion.Status.DONE)
         self.assertIsNone(version.finished_at)
+
+
+@mock.patch("motionboxpro.apps.motions.rendering.start_render")
+class RenderQueueTests(TestCase):
+    """
+    At most MAX_RENDERS_RUNNING renders run at once on the whole server. A new render waits in line
+    (waiting_for_slot) and gets a slot, oldest first, as soon as one is free. A waiting render has no
+    process, so the stale check leaves it alone however long it waits.
+    """
+
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(email="owner@example.com", password="unused")
+        self.other_user = User.objects.create_user(email="other@example.com", password="unused")
+        self.motion = make_motion(self.user, "Mine")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def fill_slots(self, owner=None):
+        """MAX_RENDERS_RUNNING renders running, by another user unless `owner` says otherwise."""
+        owner = owner or self.other_user
+
+        return [
+            make_version(make_motion(owner, f"Busy {i}"), MotionVersion.Status.RUNNING)
+            for i in range(MAX_RENDERS_RUNNING)
+        ]
+
+    def waiting(self, name, seconds_waited):
+        version = make_version(make_motion(self.other_user, name), MotionVersion.Status.QUEUED, waiting=True)
+        set_times(version, created_at=seconds_ago(seconds_waited))
+
+        return version
+
+    def start(self, motion):
+        url = reverse("motion_version_start", kwargs={"motion_uuid": motion.uuid})
+        # runs the view's on_commit hook, as a real request would once its transaction commits
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(url, {"pose_model": "mediapipe"}, format="json")
+
+    def detail(self, motion):
+        return self.client.get(reverse("motion_detail", kwargs={"uuid": motion.uuid})).json()
+
+    def test_with_a_free_slot_the_render_starts_at_once(self, start_render):
+        response = self.start(self.motion)
+
+        self.assertEqual(response.status_code, 202, response.content)
+        version = self.motion.versions.get()
+        start_render.assert_called_once_with(version.pk)
+        self.assertFalse(version.waiting_for_slot)
+        self.assertIsNotNone(version.heartbeat_at)
+
+    def test_with_every_slot_taken_the_render_waits_in_line(self, start_render):
+        self.fill_slots()
+
+        response = self.start(self.motion)
+
+        self.assertEqual(response.status_code, 202, response.content)
+        version = self.motion.versions.get()
+        start_render.assert_not_called()
+        self.assertEqual(version.status, MotionVersion.Status.QUEUED)
+        self.assertTrue(version.waiting_for_slot)
+        self.assertEqual(self.detail(self.motion)["versions"][0]["queue_position"], 1)
+
+    def test_a_freed_slot_goes_to_the_oldest_waiting_render(self, start_render):
+        busy = self.fill_slots()
+        newest = self.waiting("Newest", 10)
+        oldest = self.waiting("Oldest", 300)
+        middle = self.waiting("Middle", 100)
+        set_times(busy[0], status=MotionVersion.Status.DONE)
+
+        start_next_renders()
+
+        start_render.assert_called_once_with(oldest.pk)
+        for version, waiting in [(oldest, False), (middle, True), (newest, True)]:
+            version.refresh_from_db()
+            self.assertEqual(version.waiting_for_slot, waiting)
+
+    def test_only_free_slots_are_filled(self, start_render):
+        renders = [self.waiting(f"Waiting {i}", 100 - i) for i in range(MAX_RENDERS_RUNNING + 1)]
+
+        start_next_renders()
+
+        self.assertEqual([c.args[0] for c in start_render.call_args_list], [v.pk for v in renders[:MAX_RENDERS_RUNNING]])
+        renders[-1].refresh_from_db()
+        self.assertTrue(renders[-1].waiting_for_slot)
+
+    def test_queue_positions_count_the_whole_server_line(self, _start_render):
+        self.fill_slots()
+        self.waiting("Ahead", 100)
+        mine = make_version(self.motion, MotionVersion.Status.QUEUED, waiting=True)
+
+        versions = self.detail(self.motion)["versions"]
+
+        self.assertEqual(versions[0]["uuid"], str(mine.uuid))
+        self.assertEqual(versions[0]["queue_position"], 2)
+
+    def test_a_running_render_has_no_queue_position(self, _start_render):
+        make_version(self.motion, MotionVersion.Status.RUNNING)
+
+        self.assertIsNone(self.detail(self.motion)["versions"][0]["queue_position"])
+
+    def test_a_long_wait_is_not_taken_for_a_dead_render(self, _start_render):
+        self.fill_slots()
+        version = self.waiting("Patient", STALE_AFTER_SECONDS * 10)
+
+        fail_stale_renders(MotionVersion.objects.all())
+
+        version.refresh_from_db()
+        self.assertEqual(version.status, MotionVersion.Status.QUEUED)
+        self.assertTrue(version.waiting_for_slot)
+
+    def test_a_render_that_waited_long_gets_a_fresh_minute_to_start(self, start_render):
+        version = self.waiting("Patient", STALE_AFTER_SECONDS * 10)
+
+        start_next_renders()
+        # the process hasn't switched it to running yet, and creation was long ago
+        fail_stale_renders(MotionVersion.objects.all())
+
+        start_render.assert_called_once_with(version.pk)
+        version.refresh_from_db()
+        self.assertEqual(version.status, MotionVersion.Status.QUEUED)
+        self.assertFalse(version.waiting_for_slot)
+
+    def test_dead_renders_of_any_user_give_their_slots_back(self, start_render):
+        for dead in self.fill_slots(owner=self.other_user):
+            set_times(dead, heartbeat_at=seconds_ago(OLD))
+        version = self.waiting("Next", 10)
+
+        start_next_renders()
+
+        start_render.assert_called_once_with(version.pk)
+
+    def test_opening_a_motion_starts_renders_left_waiting(self, start_render):
+        # e.g. the web server restarted while they waited, so no render exit will come to start them
+        mine = make_version(self.motion, MotionVersion.Status.QUEUED, waiting=True)
+
+        self.detail(self.motion)
+
+        start_render.assert_called_once_with(mine.pk)
+
+    def test_a_render_process_exiting_starts_the_next_in_line(self, start_render):
+        busy = self.fill_slots()
+        version = self.waiting("Next", 10)
+        set_times(busy[0], status=MotionVersion.Status.DONE)
+        process = mock.Mock(exitcode=0)
+
+        # the watcher closes its thread's database connection at the end; here that is the test's own
+        with mock.patch.object(connection, "close"):
+            _watch_render(process, busy[0].pk)
+
+        process.join.assert_called_once()
+        start_render.assert_called_once_with(version.pk)

@@ -9,7 +9,14 @@ import './versions.css'
 function versionName(v: ApiMotionVersion, lost: boolean) {
   const pose = v.source === 'pipeline' && POSE_LABEL[v.pose_model] ? ` · ${POSE_LABEL[v.pose_model]}` : ''
   const active = v.status === 'queued' || v.status === 'running'
-  const status = lost && active ? ' · Lost connection' : v.status === 'done' ? '' : ` · ${v.status}`
+  const status =
+    lost && active
+      ? ' · Lost connection'
+      : v.status === 'done'
+        ? ''
+        : v.queue_position
+          ? ' · waiting'
+          : ` · ${v.status}`
 
   return `v${v.number} · ${SOURCE_LABEL[v.source] ?? v.source}${pose}${status}`
 }

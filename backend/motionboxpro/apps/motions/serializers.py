@@ -12,9 +12,9 @@ from .rendering import fail_stale_renders
 MIN_CAMERAS = 2
 MAX_CAMERAS = 4
 
-# How many renders one user can have queued or running at once, across their motions.
-# TEMPORARY and arbitrary: picked to stop one user from filling the server with render
-# processes, not from any measurement. Revisit once render load is known.
+# How many renders one user can have waiting or running at once, across their motions, so one
+# user can't fill the line. TEMPORARY and arbitrary, not from any measurement. The server-wide
+# limit on renders running at once is rendering.MAX_RENDERS_RUNNING; the rest wait in line.
 MAX_RENDERS_PER_USER = 3
 
 
@@ -120,6 +120,17 @@ class MotionSerializer(serializers.ModelSerializer):
         return {"height_m": link.recording.effective_height, "camera_slot": link.camera_slot}
 
     def get_versions(self, obj):
+        versions = list(obj.versions.order_by("number"))
+        # a version waiting for a render slot gets its place in the server-wide line, 1 = next to start.
+        # The line is only read when this motion has a version in it
+        line = []
+        if any(v.waiting_for_slot for v in versions):
+            line = list(
+                MotionVersion.objects.filter(status=MotionVersion.Status.QUEUED, waiting_for_slot=True)
+                .order_by("created_at", "pk")
+                .values_list("pk", flat=True)
+            )
+
         return [
             {
                 "uuid": str(v.uuid),
@@ -130,8 +141,9 @@ class MotionSerializer(serializers.ModelSerializer):
                 "status": v.status,
                 "error": v.error,
                 "created_at": v.created_at.isoformat(),
+                "queue_position": line.index(v.pk) + 1 if v.pk in line else None,
             }
-            for v in obj.versions.order_by("number")
+            for v in versions
         ]
 
     def create(self, validated_data):
@@ -244,7 +256,7 @@ class StartRenderingSerializer(serializers.Serializer):
             raise serializers.ValidationError("A render of this motion is still running. Wait until it has finished.")
         if busy.count() >= MAX_RENDERS_PER_USER:
             raise serializers.ValidationError(
-                f"You already have {MAX_RENDERS_PER_USER} renders running. Wait until one has finished."
+                f"You already have {MAX_RENDERS_PER_USER} renders running or waiting. Wait until one has finished."
             )
 
         link = render_height_link(links)
@@ -268,4 +280,6 @@ class StartRenderingSerializer(serializers.Serializer):
                 pose_model=validated_data["pose_model"],
                 height_m=validated_data["height_m"],
                 status=MotionVersion.Status.QUEUED,
+                # in line until start_next_renders gives it a slot, which it does at once when one is free
+                waiting_for_slot=True,
             )

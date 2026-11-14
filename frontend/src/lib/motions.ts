@@ -34,6 +34,11 @@ export interface ApiMotionVersion {
   /** why the render failed, when it did */
   error: string
   created_at: string
+  /**
+   * while the version waits for one of the server's render slots: its place in the server-wide line,
+   * 1 = next to start. null once it has a slot (or never needed one)
+   */
+  queue_position: number | null
 }
 
 /** A motion as the Django API returns it. */

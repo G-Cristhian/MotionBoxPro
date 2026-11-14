@@ -14,6 +14,11 @@ the heartbeat stops, and fail_stale_renders marks the version failed so the moti
 Most of those deaths are caught at once: a thread in the web server waits for the process to exit
 and fails the version if it is still queued or running then (_after_render_exit). The heartbeat
 covers what that thread can't see, e.g. the web server itself restarting.
+
+At most MAX_RENDERS_RUNNING renders run at once on the whole server; the rest wait in line, oldest
+first. A render is created waiting (waiting_for_slot), with no process, and start_next_renders gives
+it a slot and starts its process once one is free. Waiting renders have no heartbeat to miss, so the
+stale check skips them.
 """
 
 from __future__ import annotations
@@ -32,6 +37,46 @@ HEARTBEAT_SECONDS = 10
 # a queued or running render with no sign of life for this long counts as dead. Matches the
 # frontend's one-minute lost-connection window
 STALE_AFTER_SECONDS = 60
+# how many renders may run at once across the whole server; the rest wait in line. Measured on a
+# 2-camera, ~80 s take: one render (its process and its detection workers) peaks at ~0.75 GB with
+# MediaPipe and ~1.3 GB with RTMPose, and RTMPose keeps the CPU busy for minutes. Raise it on a
+# machine with more memory and cores
+MAX_RENDERS_RUNNING = 2
+
+
+def start_next_renders() -> None:
+    """
+    Gives the free slots to the renders waiting in line, oldest first, and starts their processes.
+    Safe to call at any time: it is called when a render is asked for, when a render process exits,
+    and when a motion is opened, which also picks the line up again after the web server restarts.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from motionboxpro.apps.motions.models import MotionVersion
+
+    # slots are shared by every user, so any user's dead render must give its slot back
+    fail_stale_renders(MotionVersion.objects.all())
+
+    with transaction.atomic():
+        # every queued or running version is locked, so two callers at once can't both hand out the
+        # same free slot: the second waits for the first's choice and then counts it
+        active = list(
+            MotionVersion.objects.select_for_update()
+            .filter(status__in=[MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING])
+            .order_by("created_at", "pk")
+            .values_list("pk", "waiting_for_slot")
+        )
+        in_use = sum(1 for _, waiting in active if not waiting)
+        chosen = [pk for pk, waiting in active if waiting][: max(0, MAX_RENDERS_RUNNING - in_use)]
+        if chosen:
+            # the sign of life starts now, not at creation: a render that waited a long time still gets
+            # STALE_AFTER_SECONDS for its process to start
+            MotionVersion.objects.filter(pk__in=chosen).update(waiting_for_slot=False, heartbeat_at=timezone.now())
+
+    # only once the slots are saved: a process started earlier could find its version still waiting
+    for pk in chosen:
+        start_render(pk)
 
 
 def start_render(version_pk: int) -> None:
@@ -52,6 +97,8 @@ def _watch_render(process, version_pk: int) -> None:
     try:
         process.join()
         _after_render_exit(version_pk, process.exitcode)
+        # the slot this render held is free now
+        start_next_renders()
     finally:
         # the thread has its own database connection; close it rather than leave it open in the web server
         connection.close()
@@ -152,7 +199,9 @@ def fail_stale_renders(queryset) -> None:
     """
     Marks failed every queued or running version in the queryset that has shown no sign of
     life for STALE_AFTER_SECONDS: its last heartbeat, or its creation if the render process
-    never picked it up. Pass only a scoped queryset, e.g. one motion's or one user's versions.
+    never picked it up. A render waiting in line for a slot is left alone: it has no process yet,
+    so no sign of life is expected. Pass a scoped queryset, e.g. one motion's or one user's
+    versions; start_next_renders passes all of them, since slots are shared.
     """
     from datetime import timedelta
 
@@ -167,6 +216,7 @@ def fail_stale_renders(queryset) -> None:
     queryset.filter(
         Q(heartbeat_at__lt=cutoff) | Q(heartbeat_at__isnull=True, created_at__lt=cutoff),
         status__in=[MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING],
+        waiting_for_slot=False,
     ).update(
         status=MotionVersion.Status.FAILED,
         error="The render stopped unexpectedly (no sign of life for over a minute).",
