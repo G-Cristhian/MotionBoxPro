@@ -3,6 +3,8 @@ Stage 1 run several videos at a time (run_pipeline._detect_videos) and the
 report of which videos failed. The parallel path really spawns processes, so
 the stand-in worker is a module-level function the child can import.
 """
+import errno
+import os
 import sys
 from pathlib import Path
 
@@ -101,14 +103,16 @@ def test_run_reports_every_failed_file_and_keeps_the_good_ones(tmp_path, monkeyp
     assert m["run"]["status"] == "failed" and set(m["stage1"]["failed"]) == {"bad1", "bad2"}
 
 
-def rtmpose_run(tmp_path, monkeypatch, prefetch):
-    """run_pipeline.run with RTMPose and three videos, recording the prefetch and the detection, in order."""
+def rtmpose_run(tmp_path, monkeypatch, prefetch, error=RuntimeError("stop after detection")):
+    """run_pipeline.run with RTMPose and three videos, recording the prefetch and the detection, in order;
+    every video's detection raises `error`."""
     events = []
     monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: events.append(("prefetch", mode)) or prefetch(mode))
+    monkeypatch.setattr(run_pipeline, "rtmpose_damaged_model_advice", lambda mode: f"DELETE-ADVICE {mode}")
 
     def fake_detect(video_path, model_path, detector="mediapipe", options=None):
         events.append(("detect", Path(video_path).name))
-        raise RuntimeError("stop after detection")
+        raise error
 
     monkeypatch.setattr(detect, "detect_video", fake_detect)
     videos = []
@@ -135,15 +139,111 @@ def test_a_failed_model_download_stops_the_run_before_detection(tmp_path, monkey
     events, message = rtmpose_run(tmp_path, monkeypatch, offline)
     assert not [e for e in events if e[0] == "detect"]
     assert message.startswith("Could not download RTMPose's performance models: OSError: no network")
-    assert "~/.cache/rtmlib" in message
+    # cause unknown: the internet first, then the damaged-download fix, on the last line the tester shows
+    last = message.splitlines()[-1]
+    assert "check the internet connection" in last.lower() and "DELETE-ADVICE performance" in last
 
 
-def test_every_rtmpose_video_failing_alike_says_to_delete_the_model_cache(tmp_path, monkeypatch):
-    # rtmpose_run's detection fails the same way for every video, as a broken cached model would
-    monkeypatch.setattr(run_pipeline, "rtmpose_cache_dir", lambda: "/cache/rtmlib/hub/checkpoints")
-    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"])
+def raising(error):
+    def prefetch(mode):
+        raise error
+    return prefetch
+
+
+@pytest.mark.parametrize("text", ["File is not a zip file", "Bad CRC-32 for file 'end2end.onnx'"])
+def test_a_cut_off_download_says_which_files_to_delete(tmp_path, monkeypatch, text):
+    import zipfile
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(zipfile.BadZipFile(text)))
+    last = message.splitlines()[-1]
+    assert last.startswith("A model download was cut off and kept: DELETE-ADVICE performance")
+    assert "internet" not in last
+
+
+def test_no_network_says_only_to_check_the_connection(tmp_path, monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(run_pipeline, "rtmpose_cache_dir", lambda: "/cache/checkpoints")
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(urllib.error.URLError("Name or service not known")))
+    last = message.splitlines()[-1]
+    assert last == ("rtmlib downloads them on first use into /cache/checkpoints; "
+                    "check the internet connection and run again.")
+
+
+def test_missing_rtmlib_says_to_install_the_requirements(tmp_path, monkeypatch):
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(ModuleNotFoundError("No module named 'rtmlib'")))
+    last = message.splitlines()[-1]
+    assert "pip install -r requirements.txt" in last and "internet" not in last and "DELETE" not in last
+
+
+def test_the_models_are_fetched_before_the_detection_processes_start(tmp_path, monkeypatch):
+    # the case the prefetch exists for: several processes, each of which would otherwise download
+    events = []
+    monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: events.append(("prefetch", mode)))
+    monkeypatch.setattr(run_pipeline.os, "cpu_count", lambda: 8)
+
+    def fake_detect_videos(todo, model_path, detector, jobs, worker=None, options=None):
+        events.append(("pool", jobs))
+        return {}, {cid: "RuntimeError: stop" for _, cid, _, _ in todo}
+
+    monkeypatch.setattr(run_pipeline, "_detect_videos", fake_detect_videos)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4", "cam2.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit):
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=2,
+                         detector="rtmpose", rtmpose_mode="lightweight")
+    assert events == [("prefetch", "lightweight"), ("pool", 2)]
+
+
+BROKEN_MODEL = RuntimeError("[ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model from "
+                            "/c/rtmpose-x.onnx failed:Protobuf parsing failed.")
+WRONG_NETWORK = RuntimeError("[ONNXRuntimeError] : 2 : INVALID_ARGUMENT : Got invalid dimensions for input: "
+                             "input for the following indices index: 2 Got: 416 Expected: 256")
+
+
+EMPTY_MODEL = RuntimeError("[ONNXRuntimeError] : 2 : INVALID_ARGUMENT : Load model from /c/rtmpose-x.onnx "
+                           "failed:No graph was found in the protobuf.")
+MISSING_MODEL = RuntimeError("[ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from /c/x.onnx failed. File doesn't exist")
+
+
+@pytest.mark.parametrize("error", [BROKEN_MODEL, WRONG_NETWORK, EMPTY_MODEL, MISSING_MODEL])
+def test_a_damaged_cached_model_says_which_files_to_delete(tmp_path, monkeypatch, error):
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
+    last = message.splitlines()[-1]
+    assert "a file in its model cache is damaged: DELETE-ADVICE performance" in last
+    assert "Every video failed the same way" not in last
+
+
+def test_other_failures_alike_do_not_say_to_delete_models(tmp_path, monkeypatch):
+    # a crashed worker pool fails every video with one text too; deleting the models would not help
+    error = RuntimeError("A process in the process pool was terminated abruptly")
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
     assert "Every video failed the same way" in message
-    assert "delete the folder /cache/rtmlib/hub/checkpoints and run again" in message
+    assert "DELETE-ADVICE" not in message
+
+
+def test_one_video_with_a_damaged_model_still_says_which_files_to_delete(tmp_path, monkeypatch):
+    # as on a --resume run with one video left: the advice used to need two identical failures
+    monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: None)
+    monkeypatch.setattr(run_pipeline, "rtmpose_damaged_model_advice", lambda mode: f"DELETE-ADVICE {mode}")
+
+    def fake_detect(video_path, model_path, detector="mediapipe", options=None):
+        if Path(video_path).name == "cam1.mp4":
+            raise BROKEN_MODEL
+        return make_keypoints(camera_id="cam0", video_path=video_path)
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1,
+                         detector="rtmpose")
+    last = str(info.value).splitlines()[-1]
+    assert last.startswith("Detection failed for 1 of 2 video(s): cam1.mp4.")
+    assert "DELETE-ADVICE balanced" in last and "--resume" in last
+    assert "Check the files" not in last
 
 
 def test_mediapipe_failing_alike_does_not_mention_rtmlib(tmp_path, monkeypatch):
@@ -160,3 +260,43 @@ def test_mediapipe_failing_alike_does_not_mention_rtmlib(tmp_path, monkeypatch):
     message = str(info.value)
     assert "Every video failed the same way" in message
     assert "rtmlib" not in message
+
+
+def test_a_server_error_or_certificate_failure_is_not_blamed_on_the_connection(tmp_path, monkeypatch):
+    import ssl
+    import urllib.error
+    gone = urllib.error.HTTPError("https://x/m.zip", 404, "Not Found", None, None)
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(gone))
+    assert message.splitlines()[-1].startswith("The model server answered 404")
+    cert = urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(cert))
+    assert "certificate" in message.splitlines()[-1] and "internet" not in message.splitlines()[-1]
+
+
+@pytest.mark.parametrize("err", [errno.EACCES, errno.ENOSPC])
+def test_a_full_disk_or_locked_folder_says_so(tmp_path, monkeypatch, err):
+    monkeypatch.setattr(run_pipeline, "rtmpose_cache_dir", lambda: "/cache/checkpoints")
+    _, message = rtmpose_run(tmp_path, monkeypatch, raising(OSError(err, os.strerror(err))))
+    last = message.splitlines()[-1]
+    assert last.startswith("The models could not be saved in /cache/checkpoints")
+    assert "DELETE-ADVICE" not in last
+
+
+def test_a_damaged_model_on_some_videos_and_another_error_on_others_gets_no_delete_advice(tmp_path, monkeypatch):
+    # the advice needs every failure to read like a damaged model; one unreadable video makes the cause unclear
+    monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: None)
+    monkeypatch.setattr(run_pipeline, "rtmpose_damaged_model_advice", lambda mode: f"DELETE-ADVICE {mode}")
+
+    def fake_detect(video_path, model_path, detector="mediapipe", options=None):
+        raise BROKEN_MODEL if Path(video_path).name == "cam0.mp4" else ValueError("No frames could be read")
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1,
+                         detector="rtmpose")
+    assert "DELETE-ADVICE" not in str(info.value)
+    assert "Check the files" in str(info.value).splitlines()[-1]

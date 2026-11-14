@@ -353,4 +353,35 @@ def test_rtmpose_cache_dir_is_where_rtmlib_saves(env, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    assert backends.rtmpose_cache_dir() == os.path.join(rtmlib_file._get_rtmhub_dir(), "checkpoints")
+    # normpath on both sides: rtmlib keeps "~/.cache" as written, which on Windows mixes slashes
+    assert backends.rtmpose_cache_dir() == os.path.normpath(os.path.join(rtmlib_file._get_rtmhub_dir(), "checkpoints"))
+
+
+@pytest.mark.parametrize("mode", backends.RTMPOSE_MODES)
+def test_model_files_are_the_ones_rtmlib_looks_for(mode, tmp_path, monkeypatch):
+    # rtmlib itself finds the .onnx files at the names given, so it neither downloads nor looks elsewhere;
+    # this covers the folder (including its "checkpoints" part) and the file names together
+    pytest.importorskip("rtmlib")
+    from rtmlib import BodyWithFeet
+    from rtmlib.tools import file as rtmlib_file
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))
+    files = backends.rtmpose_model_files(mode)
+    assert len(files) == 4 and all(os.path.dirname(f) == backends.rtmpose_cache_dir() for f in files)
+    onnx = [f for f in files if f.endswith(".onnx")]
+    os.makedirs(backends.rtmpose_cache_dir(), exist_ok=True)
+    for f in onnx:
+        open(f, "wb").close()
+    monkeypatch.setattr(rtmlib_file, "download_url_to_file", lambda *a, **k: pytest.fail("rtmlib downloaded"))
+    found = [rtmlib_file.download_checkpoint(BodyWithFeet.MODE[mode][kind]) for kind in ("det", "pose")]
+    assert [os.path.normpath(f) for f in found] == onnx
+    assert [f for f in files if not f.endswith(".onnx")] == [f[:-len(".onnx")] + ".zip" for f in onnx]
+
+
+def test_damaged_model_advice_names_the_files_not_the_whole_folder(monkeypatch):
+    pytest.importorskip("rtmlib")
+    monkeypatch.setenv("TORCH_HOME", "/data/torch")
+    advice = backends.rtmpose_damaged_model_advice("balanced")
+    names = [os.path.basename(f) for f in backends.rtmpose_model_files("balanced")]
+    assert advice.startswith(f"in {os.path.normpath('/data/torch/hub/checkpoints')}, delete whichever of these")
+    assert all(name in advice for name in names) and "the folder tmp" in advice
+    assert "delete the folder" not in advice

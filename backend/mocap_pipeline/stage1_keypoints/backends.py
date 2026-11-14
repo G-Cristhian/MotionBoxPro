@@ -243,7 +243,47 @@ def rtmpose_cache_dir() -> str:
     message that names it does not depend on a private rtmlib function.
     """
     home = os.getenv("TORCH_HOME", os.path.join(os.getenv("XDG_CACHE_HOME", "~/.cache"), "rtmlib"))
-    return os.path.join(os.path.expanduser(home), "hub", "checkpoints")
+    # normpath: on Windows "~/.cache" would otherwise print with both kinds of slash
+    return os.path.normpath(os.path.join(os.path.expanduser(home), "hub", "checkpoints"))
+
+
+def rtmpose_model_files(mode: str = config.RTMPOSE_MODE) -> list[str]:
+    """
+    The files rtmlib keeps in rtmpose_cache_dir() for `mode`'s person detector
+    and pose model: each model's .onnx, and its .zip, which is there only while
+    a download is unpacked or after one was cut off. Named the way rtmlib
+    0.0.16's download_checkpoint names them (the URL's file name, and the part
+    before its first dot plus .onnx).
+    """
+    if mode not in RTMPOSE_MODES:
+        raise ValueError(f"RTMPose mode must be one of {RTMPOSE_MODES}, got {mode!r}")
+    from urllib.parse import urlparse
+
+    from rtmlib import BodyWithFeet
+
+    files = []
+    for kind in ("det", "pose"):
+        name = os.path.basename(urlparse(BodyWithFeet.MODE[mode][kind]).path)
+        files += [os.path.join(rtmpose_cache_dir(), name.split(".")[0] + ".onnx"),
+                  os.path.join(rtmpose_cache_dir(), name)]
+    return files
+
+
+def rtmpose_damaged_model_advice(mode: str = config.RTMPOSE_MODE) -> str:
+    """
+    What to delete when a cached RTMPose model is damaged: only `mode`'s own
+    files and rtmlib's unpacking folder, never the whole cache folder, which
+    with TORCH_HOME set is PyTorch's and holds other programs' models too.
+    rtmlib trusts any file already there, so a damaged one fails every run
+    until it is deleted.
+    """
+    folder = rtmpose_cache_dir()
+    try:
+        names = [os.path.basename(f) for f in rtmpose_model_files(mode)]
+    except Exception:          # rtmlib missing or an unknown mode: name the folder only
+        return f"delete the RTMPose model files (rtmpose-*, yolox_*) in {folder} and run again; they download afresh."
+    return (f"in {folder}, delete whichever of these are there: {', '.join(names)}, and the folder tmp, "
+            f"then run again; the models download afresh.")
 
 
 def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
