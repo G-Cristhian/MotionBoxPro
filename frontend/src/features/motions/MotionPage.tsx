@@ -158,9 +158,10 @@ export function MotionPage() {
   // action shows its error, under Recordings unless `showError` says otherwise. Returns the motion when
   // this was the newest reload and it succeeded, otherwise null. Called for a motion that is no longer
   // on screen (a handler that started before a switch), it does nothing: it doesn't take a number,
-  // so it can't make the open motion's own reloads count as old
+  // so it can't make the open motion's own reloads count as old. `by` defaults to 'user' so the function
+  // can be passed as a plain callback (e.g. a dialog's onSaved), which is always a user action
   async function reloadDetail(
-    by: 'poll' | 'user',
+    by: 'poll' | 'user' = 'user',
     showError: (message: string) => void = setRecordingError,
   ): Promise<ApiMotion | null> {
     if (!motionId || motionId !== openMotion.current) return null
