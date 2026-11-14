@@ -57,6 +57,20 @@ test('decimal commas are named instead of being split into extra times', () => {
   assert.equal(parseClapTimes('1,2,3', 2), `Give 2 clap times, one per video in camera order (got 3). ${hint}`)
 })
 
+test('a stray comma does not hide a decimal comma, and ",5" is one', () => {
+  const hint = 'Commas separate the times; use a point for decimals (1.25, not 1,25).'
+  // each would otherwise split into exactly as many times as videos: 1, 5, 2, 5 / 1, 25 / 5, 5
+  assert.equal(parseClapTimes('1,5, 2,5,', 4), hint)
+  assert.equal(parseClapTimes('1,25,', 2), hint)
+  assert.equal(parseClapTimes(',5 ,5', 2), hint)
+  assert.equal(parseClapTimes('1,5,, 2,5', 4), hint)
+  // stray commas beside point decimals and whole-second lists are still fine
+  assert.deepEqual(parseClapTimes('1.25, 0.80,', 2), [1.25, 0.8])
+  assert.deepEqual(parseClapTimes(',1.25 0.80', 2), [1.25, 0.8])
+  assert.deepEqual(parseClapTimes('1,2,3,', 3), [1, 2, 3])
+  assert.deepEqual(parseClapTimes('1,,5', 2), [1, 5])
+})
+
 test('a number too long to be finite is refused', () => {
   assert.equal(parseClapTimes(`${'9'.repeat(400)} 1.5`, 2), 'Clap times must be numbers of seconds, e.g. 1.25 0.80 1.10')
 })

@@ -26,6 +26,9 @@ test('listVideos keeps only video files, in numeric camera order, with sizes in 
     )
     assert.equal(videos[2].sizeMb, 2.5)
     assert.equal(videos[0].sizeMb, 0)
+    assert.equal(videos[2].bytes, 1024 * 1024 * 2.5)
+    assert.equal(videos[0].bytes, 1)
+    for (const v of videos) assert.equal(v.modifiedMs, fs.statSync(v.path).mtimeMs)
     for (const v of videos) assert.equal(v.path, path.join(dir, v.name))
   }))
 

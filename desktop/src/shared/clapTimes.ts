@@ -15,8 +15,11 @@ export function parseClapTimes(text: string, videos: number): number[] | null | 
   const trimmed = text.trim()
   if (!trimmed) return null
   // "1,5 2,5" or "1,25" is a decimal comma, not two times: a group of digits, one comma, digits,
-  // standing alone between spaces or semicolons ("1,2,3" and "1.25,0.80" are lists)
-  if (trimmed.split(/[\s;]+/).some((g) => /^\d+,\d+$/.test(g))) return DECIMAL_COMMA_HINT
+  // standing alone between spaces or semicolons ("1,2,3" and "1.25,0.80" are lists). A stray comma
+  // after it ("1,5, 2,5,") does not hide it, and ",5" (half a second, written the decimal-comma
+  // way) is one too: split, they would pass as wrong times whenever the count happened to match
+  const decimalComma = (g: string) => /^(\d+,|,+)\d+$/.test(g.replace(/,+$/, ''))
+  if (trimmed.split(/[\s;]+/).some(decimalComma)) return DECIMAL_COMMA_HINT
   const pieces = trimmed.split(/[\s,;]+/).filter(Boolean)
   const times = pieces.map(Number)
   if (pieces.some((p, i) => !PLAIN_SECONDS.test(p) || !isFinite(times[i]))) {

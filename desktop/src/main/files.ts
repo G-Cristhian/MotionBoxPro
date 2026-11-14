@@ -21,7 +21,13 @@ export async function listVideos(dir: string): Promise<VideoFile[]> {
     if (!e.isFile() || !VIDEO_EXTENSIONS.has(path.extname(e.name).toLowerCase())) continue
     const full = path.join(dir, e.name)
     const st = await fs.stat(full)
-    videos.push({ path: full, name: e.name, sizeMb: Math.round((st.size / 1024 / 1024) * 10) / 10 })
+    videos.push({
+      path: full,
+      name: e.name,
+      sizeMb: Math.round((st.size / 1024 / 1024) * 10) / 10,
+      bytes: st.size,
+      modifiedMs: st.mtimeMs,
+    })
   }
   return videos.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }

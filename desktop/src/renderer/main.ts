@@ -45,7 +45,7 @@ interface PastRun {
 }
 let videoDir: string | null = null
 let picked: Picked[] = []
-let chosenKey = '[]' // the chosen videos in camera order, as the clap times and the check result were made for
+let chosenKey = '[]' // the chosen videos in camera order (path, size, last change), as the clap times and the check result were made for
 let chooseSeq = 0 // the latest folder choice; an older one that finishes late is dropped
 let checkSeq = 0 // the latest check; a check whose selection has changed since is dropped
 let checking = false
@@ -110,20 +110,22 @@ function renderVideos(): void {
 
 /**
  * Typed clap times and a check result belong to one set of videos in one order: the times go to the
- * videos by position. When the ticks, the order or the folder's files change, both are cleared,
- * the times with a note, so no time silently moves to another camera.
+ * videos by position. When the ticks, the order or the folder's files change (a file replaced under
+ * the same name counts, by its size and last change), both are cleared, the times with a note, so no
+ * time silently moves to another camera.
  */
 function selectionChanged(): void {
-  const key = JSON.stringify(chosenVideos())
+  const key = JSON.stringify(picked.filter((p) => p.use).map((p) => [p.path, p.bytes, p.modifiedMs]))
   if (key === chosenKey) return
   chosenKey = key
   checkBox.hidden = true
   const box = $<HTMLInputElement>('clap-times')
-  // a note left from an earlier change would describe a clearing that did not happen now
-  clapNote.textContent = box.value.trim()
-    ? 'Clap times cleared: the videos or their order changed. Type them again, camera 0 first.'
-    : ''
-  box.value = ''
+  if (box.value.trim()) {
+    clapNote.textContent = 'Clap times cleared: the videos or their order changed. Type them again, camera 0 first.'
+    box.value = ''
+  }
+  // otherwise a note from an earlier clearing stays (a reorder often takes two presses): it goes
+  // when the user types in the box, chooses another folder or starts a run
 }
 
 $('choose').addEventListener('click', async () => {
@@ -152,7 +154,7 @@ $('choose').addEventListener('click', async () => {
     return
   }
   if (!videos.length) {
-    folderError.textContent = `No .mov or .mp4 files in ${dir}.${videoDir ? ' The take below is unchanged.' : ''}`
+    folderError.textContent = `No .mov or .mp4 files in ${dir}.${picked.length ? ' The take below is unchanged.' : ''}`
     return
   }
   if (dir === videoDir) {
@@ -181,6 +183,7 @@ $('choose').addEventListener('click', async () => {
   } else {
     videoDir = dir
     folderLabel.textContent = dir
+    clapNote.textContent = ''
     picked = videos.map((v) => ({ ...v, use: true }))
     outDir = newOutDir
     $<HTMLInputElement>('outdir').value = outDir
@@ -319,7 +322,8 @@ checkButton.addEventListener('click', async () => {
   }
   // a result for other videos, or another threshold, would vouch for a check nobody ran
   if (seq === checkSeq && key === chosenKey && thresholdText === $<HTMLInputElement>('clap-threshold').value) renderCheck(result)
-  else setupError.textContent = 'The videos or the clap threshold changed during the check: check again.'
+  // with fewer than two ticked, "Pick at least two videos." stays: it is what keeps Run off
+  else if (chosenVideos().length >= 2) setupError.textContent = 'The videos or the clap threshold changed during the check: check again.'
 })
 
 // ---- 2. progress -------------------------------------------------------------------------
