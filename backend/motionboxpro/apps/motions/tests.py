@@ -11,14 +11,18 @@ from rest_framework.test import APIClient
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
+from . import rendering
 from .rendering import (
+    GB,
     MAX_RENDERS_RUNNING,
+    MEMORY_HEADROOM,
     STALE_AFTER_SECONDS,
     _after_render_exit,
     _finish,
     _watch_render,
     fail_stale_renders,
     mark_failed_if_active,
+    render_memory,
     start_next_renders,
 )
 from .serializers import MAX_RENDERS_PER_USER
@@ -28,10 +32,10 @@ CAP_MESSAGE = f"You already have {MAX_RENDERS_PER_USER} renders running or waiti
 STALE_MESSAGE = "The render stopped unexpectedly (no sign of life for over a minute)."
 
 
-def make_motion(owner, name="Motion"):
-    """A motion with two cameras and a height, so only the busy check can stop a render."""
+def make_motion(owner, name="Motion", cameras=2):
+    """A motion with its cameras and a height, so only the busy check can stop a render."""
     motion = Motion.objects.create(owner=owner, name=name)
-    for slot in range(2):
+    for slot in range(cameras):
         recording = Recording.objects.create(owner=owner, video=f"videos/{name}-{slot}.mp4", performer_height=1.8)
         MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=slot)
 
@@ -342,10 +346,14 @@ class RenderQueueTests(TestCase):
     """
     At most MAX_RENDERS_RUNNING renders run at once on the whole server. A new render waits in line
     (waiting_for_slot) and gets a slot, oldest first, as soon as one is free. A waiting render has no
-    process, so the stale check leaves it alone however long it waits.
+    process, so the stale check leaves it alone however long it waits. Memory is plentiful here;
+    MemoryAdmissionTests covers renders held back by memory.
     """
 
     def setUp(self):
+        memory = mock.patch.object(rendering, "available_memory", return_value=1000 * GB)
+        memory.start()
+        self.addCleanup(memory.stop)
         User = get_user_model()
         self.user = User.objects.create_user(email="owner@example.com", password="unused")
         self.other_user = User.objects.create_user(email="other@example.com", password="unused")
@@ -485,3 +493,120 @@ class RenderQueueTests(TestCase):
 
         process.join.assert_called_once()
         start_render.assert_called_once_with(version.pk)
+
+
+@mock.patch.object(rendering, "MAX_RENDERS_RUNNING", 10)
+@mock.patch("motionboxpro.apps.motions.rendering.start_render")
+class MemoryAdmissionTests(TestCase):
+    """
+    A waiting render starts only when the machine has its render_memory free, after MEMORY_HEADROOM
+    and after the memory of renders still loading. With no render running, the next one starts anyway.
+    The hard cap is patched high here, so only memory holds renders back.
+    """
+
+    MEDIAPIPE_2_CAMERAS = render_memory("mediapipe", 2)
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(email="owner@example.com", password="unused")
+
+    def running(self, seconds_ago_started=600):
+        version = make_version(make_motion(self.user, "Running"), MotionVersion.Status.RUNNING)
+        set_times(version, started_at=seconds_ago(seconds_ago_started))
+
+        return version
+
+    def waiting(self, name, seconds_waited, pose_model="mediapipe", cameras=2):
+        version = make_version(make_motion(self.user, name, cameras), MotionVersion.Status.QUEUED, waiting=True)
+        set_times(version, created_at=seconds_ago(seconds_waited), pose_model=pose_model)
+
+        return version
+
+    def free_memory(self, amount):
+        """The machine reports `amount` of memory free beyond the headroom."""
+        return mock.patch.object(rendering, "available_memory", return_value=MEMORY_HEADROOM + amount)
+
+    def started(self, start_render):
+        return [c.args[0] for c in start_render.call_args_list]
+
+    def test_rtmpose_and_more_cameras_need_more_memory(self, _start_render):
+        self.assertGreater(render_memory("rtmpose", 2), render_memory("mediapipe", 2))
+        self.assertEqual(render_memory("mediapipe", 4), 2 * render_memory("mediapipe", 2))
+
+    def test_a_render_starts_when_there_is_memory_for_it(self, start_render):
+        self.running()
+        version = self.waiting("Next", 10)
+
+        with self.free_memory(self.MEDIAPIPE_2_CAMERAS + 0.1 * GB):
+            start_next_renders()
+
+        self.assertEqual(self.started(start_render), [version.pk])
+
+    def test_a_render_waits_while_memory_is_short(self, start_render):
+        self.running()
+        version = self.waiting("Next", 10)
+
+        with self.free_memory(self.MEDIAPIPE_2_CAMERAS - 0.1 * GB):
+            start_next_renders()
+
+        start_render.assert_not_called()
+        version.refresh_from_db()
+        self.assertTrue(version.waiting_for_slot)
+
+    def test_with_nothing_running_one_render_starts_whatever_the_memory(self, start_render):
+        first = self.waiting("First", 20)
+        self.waiting("Second", 10)
+
+        with self.free_memory(-MEMORY_HEADROOM):
+            start_next_renders()
+
+        self.assertEqual(self.started(start_render), [first.pk])
+
+    def test_memory_is_shared_out_among_the_renders_it_starts(self, start_render):
+        self.running()
+        first = self.waiting("First", 30)
+        second = self.waiting("Second", 20)
+        self.waiting("Third", 10)
+
+        with self.free_memory(2.5 * self.MEDIAPIPE_2_CAMERAS):
+            start_next_renders()
+
+        self.assertEqual(self.started(start_render), [first.pk, second.pk])
+
+    def test_a_render_still_loading_has_its_memory_set_aside(self, start_render):
+        # it started seconds ago, so its models aren't in memory yet and the free memory overstates
+        self.running(seconds_ago_started=5)
+        version = self.waiting("Next", 10)
+
+        with self.free_memory(1.5 * self.MEDIAPIPE_2_CAMERAS):
+            start_next_renders()
+
+        start_render.assert_not_called()
+
+        # a minute on, its memory is in use and counted by the machine itself
+        MotionVersion.objects.filter(status=MotionVersion.Status.RUNNING).update(started_at=seconds_ago(600))
+        with self.free_memory(1.5 * self.MEDIAPIPE_2_CAMERAS):
+            start_next_renders()
+
+        self.assertEqual(self.started(start_render), [version.pk])
+
+    def test_a_render_that_doesnt_fit_holds_back_the_ones_behind_it(self, start_render):
+        self.running()
+        big = self.waiting("Big", 20, pose_model="rtmpose", cameras=4)
+        self.waiting("Small", 10)
+
+        with self.free_memory(self.MEDIAPIPE_2_CAMERAS + 0.1 * GB):
+            start_next_renders()
+
+        start_render.assert_not_called()
+        big.refresh_from_db()
+        self.assertTrue(big.waiting_for_slot)
+
+    def test_the_hard_cap_holds_whatever_the_memory(self, start_render):
+        self.running()
+        self.running()
+        self.waiting("Next", 10)
+
+        with mock.patch.object(rendering, "MAX_RENDERS_RUNNING", 2), self.free_memory(1000 * GB):
+            start_next_renders()
+
+        start_render.assert_not_called()

@@ -1129,12 +1129,17 @@ client code is still in the tree). Both servers default to port 8000, so run
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
 
-- **`start_next_renders()`**. At most `MAX_RENDERS_RUNNING` (2) renders run
-  at once on the whole server; a new render waits in line
-  (`waiting_for_slot`). This gives the free slots to the oldest waiting
-  renders and starts them. It runs when a render is asked for, when a render
-  process exits, and on every motion list or detail request, which also
-  picks the line up again after the server restarts.
+- **`start_next_renders()`**. A new render waits in line
+  (`waiting_for_slot`). This starts the oldest waiting renders for as long as
+  the machine has memory for the next one: its expected use
+  (`render_memory`, by pose model and camera count), after 1 GB of headroom
+  and after the memory of renders started in the last minute, which are
+  still loading their models. It also stops at a hard limit of one render
+  per 4 cores (`MAX_RENDERS_RUNNING`), and with no render running it starts
+  one whatever the memory. A render that doesn't fit holds back the ones
+  behind it. It runs when a render is asked for, when a render process
+  exits, and on every motion list or detail request, which also picks the
+  line up again after the server restarts or once memory frees up.
 - **`fail_stale_renders(queryset)`**. A running render writes a heartbeat
   every 10 s; one with no sign of life for a minute is marked failed, so it
   gives its slot back. A render waiting in line has no process yet and is
@@ -1184,7 +1189,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
 | `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
-| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line while 2 already run on the server |
+| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
 | `recordings/` | GET, POST | the user's recordings; upload one video |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |

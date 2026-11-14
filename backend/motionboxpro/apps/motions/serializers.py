@@ -13,9 +13,8 @@ MIN_CAMERAS = 2
 MAX_CAMERAS = 4
 
 # How many renders one user can have waiting or running at once, across their motions, so one
-# user can't fill the line. Arbitrary, not from any measurement; set to match the server-wide
-# rendering.MAX_RENDERS_RUNNING, so one user's renders can fill every slot but never also wait in line
-# behind their own.
+# user can't fill the line. Arbitrary, not from any measurement. How many renders run at once on
+# the whole server is decided by its free memory (rendering.start_next_renders).
 MAX_RENDERS_PER_USER = 2
 
 

@@ -15,10 +15,10 @@ Most of those deaths are caught at once: a thread in the web server waits for th
 and fails the version if it is still queued or running then (_after_render_exit). The heartbeat
 covers what that thread can't see, e.g. the web server itself restarting.
 
-At most MAX_RENDERS_RUNNING renders run at once on the whole server; the rest wait in line, oldest
-first. A render is created waiting (waiting_for_slot), with no process, and start_next_renders gives
-it a slot and starts its process once one is free. Waiting renders have no heartbeat to miss, so the
-stale check skips them.
+How many renders run at once is decided by the machine's free memory, up to a hard limit of
+MAX_RENDERS_RUNNING; the rest wait in line, oldest first. A render is created waiting
+(waiting_for_slot), with no process, and start_next_renders gives it a slot and starts its process
+once there is memory for it. Waiting renders have no heartbeat to miss, so the stale check skips them.
 """
 
 from __future__ import annotations
@@ -27,9 +27,11 @@ import contextlib
 import io
 import json
 import multiprocessing
+import os
 import tempfile
 import threading
 import traceback
+from datetime import timedelta
 from pathlib import Path
 
 # how often a running render writes its heartbeat
@@ -37,29 +39,51 @@ HEARTBEAT_SECONDS = 10
 # a queued or running render with no sign of life for this long counts as dead. Matches the
 # frontend's one-minute lost-connection window
 STALE_AFTER_SECONDS = 60
-# How many renders may run at once across the whole server; the rest wait in line.
-# ARBITRARY, but picked to keep the worst case small rather than from a load test. Measured on one
-# dev machine (12 cores, 14 GB RAM, ~10 GB free) with a 2-camera take of two ~82 s videos (1080p and
-# 720p): one render, i.e. its process plus its detection workers, peaked at ~0.76 GB with MediaPipe
-# (~5 min) and ~1.26 GB with RTMPose balanced (~25 min, CPU busy throughout). Memory stayed flat for
-# the whole run, so it comes from loading the pipeline and models more than from video length.
-# Without this limit (and with the per-user limit of 3 there was then) 3 users could run 9 RTMPose
-# renders, about 11 GB, more than that machine had free; with 2 it is about 2.5 GB. Not measured:
-# 3-4 camera takes, which start more detection workers and need more. Raise it on a machine with
-# more memory and cores
-MAX_RENDERS_RUNNING = 2
+GB = 1024**3
+# Memory one render takes, per camera, by pose model. Measured on one dev machine (12 cores, 14 GB
+# RAM) with a 2-camera take of two ~82 s videos (1080p and 720p): one render, i.e. its process plus
+# its detection workers, peaked at ~0.76 GB with MediaPipe (~5 min) and ~1.26 GB with RTMPose balanced
+# (~25 min, CPU busy throughout), and stayed flat for the whole run, so it comes from loading the
+# pipeline and models more than from video length. Split evenly per camera, which overestimates a
+# 3-4 camera take (part of it is the shared main process) rather than underestimating it
+RENDER_MEMORY_PER_CAMERA = {"mediapipe": 0.4 * GB, "rtmpose": 0.65 * GB}
+# memory always left free for the web server, the database and everything else on the machine
+MEMORY_HEADROOM = 1 * GB
+# a render loads the pipeline and its models in its first seconds; until then its memory doesn't show
+# in the machine's free memory yet, so it is set aside from its start for this long
+RENDER_LOAD_SECONDS = 60
+# The hard limit on renders running at once, whatever the free memory: the CPU's. Each render runs
+# one detection worker per camera (up to 4) and RTMPose keeps them busy for minutes, so one render
+# per 4 cores keeps renders from starving each other (3 on a 12-core machine). A heuristic, not measured
+MAX_RENDERS_RUNNING = max(1, (os.cpu_count() or 4) // 4)
+
+
+def render_memory(pose_model: str, cameras: int) -> float:
+    """The memory one render is expected to take, in bytes (RENDER_MEMORY_PER_CAMERA)."""
+    return RENDER_MEMORY_PER_CAMERA[pose_model] * cameras
+
+
+def available_memory() -> int:
+    """The machine's memory free for new processes now, in bytes, as the operating system reports it."""
+    import psutil
+
+    return psutil.virtual_memory().available
 
 
 def start_next_renders() -> None:
     """
-    Gives the free slots to the renders waiting in line, oldest first, and starts their processes.
-    Safe to call at any time: it is called when a render is asked for, when a render process exits,
-    and when a motion is opened, which also picks the line up again after the web server restarts.
+    Starts the renders waiting in line, oldest first, while fewer than MAX_RENDERS_RUNNING run and
+    the next one's render_memory fits in the free memory, after MEMORY_HEADROOM and after the memory
+    of renders still loading. A render that doesn't fit holds back the ones behind it, so a big one
+    isn't passed over forever; with none running, the next starts whatever the memory, so the line
+    never stalls. Called when a render is asked for, when a render process exits, and when a motion is
+    opened or polled, which also restarts the line after a server restart or once memory frees up.
     """
     from django.db import transaction
+    from django.db.models import Count
     from django.utils import timezone
 
-    from motionboxpro.apps.motions.models import MotionVersion
+    from motionboxpro.apps.motions.models import MotionRecording, MotionVersion
 
     # slots are shared by every user, so any user's dead render must give its slot back
     fail_stale_renders(MotionVersion.objects.all())
@@ -71,15 +95,39 @@ def start_next_renders() -> None:
 
     with transaction.atomic():
         # every queued or running version is locked, so two callers at once can't both hand out the
-        # same free slot: the second waits for the first's choice and then counts it
+        # same memory: the second waits for the first's choice and then counts it
         active = list(
             MotionVersion.objects.select_for_update()
             .filter(status__in=[MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING])
             .order_by("created_at", "pk")
-            .values_list("pk", "waiting_for_slot")
+            .values("pk", "waiting_for_slot", "started_at", "pose_model", "motion_id")
         )
-        in_use = sum(1 for _, waiting in active if not waiting)
-        chosen = [pk for pk, waiting in active if waiting][: max(0, MAX_RENDERS_RUNNING - in_use)]
+        # counted apart: FOR UPDATE can't be combined with the GROUP BY a count needs
+        cameras = dict(
+            MotionRecording.objects.filter(motion_id__in={v["motion_id"] for v in active})
+            .values("motion_id")
+            .annotate(n=Count("id"))
+            .values_list("motion_id", "n")
+        )
+
+        for v in active:
+            v["need"] = render_memory(v["pose_model"], cameras.get(v["motion_id"], 0))
+        running = [v for v in active if not v["waiting_for_slot"]]
+        waiting = [v for v in active if v["waiting_for_slot"]]
+
+        loading_since = timezone.now() - timedelta(seconds=RENDER_LOAD_SECONDS)
+        loading = sum(v["need"] for v in running if v["started_at"] is None or v["started_at"] > loading_since)
+        free = available_memory() - MEMORY_HEADROOM - loading
+
+        chosen = []
+        for v in waiting:
+            if len(running) + len(chosen) >= MAX_RENDERS_RUNNING:
+                break
+            if (running or chosen) and v["need"] > free:
+                break
+            chosen.append(v["pk"])
+            free -= v["need"]
+
         if chosen:
             # the sign of life starts now, not at creation: a render that waited a long time still gets
             # STALE_AFTER_SECONDS for its process to start
@@ -214,8 +262,6 @@ def fail_stale_renders(queryset) -> None:
     so no sign of life is expected. Pass a scoped queryset, e.g. one motion's or one user's
     versions; start_next_renders passes all of them, since slots are shared.
     """
-    from datetime import timedelta
-
     from django.db.models import Q
     from django.utils import timezone
 
