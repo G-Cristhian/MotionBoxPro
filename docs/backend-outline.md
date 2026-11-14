@@ -774,6 +774,35 @@ once.
   6. The number of contributing cameras per point goes into `num_views`, with
      failed points set to 0.
 
+### `mocap_pipeline/stage2_reconstruct/weighted_triangulation.py`
+
+Not used by the pipeline. It exists for the decision D-004 experiment
+(`tests/evaluate_triangulation_weighting.py`): should a camera's view count
+more when the detector is more confident? `triangulate.py` keeps the method
+above until that is decided. numpy only, no aniposelib.
+
+- **`Options`**. Switches: weights from confidence (none, the score, or the
+  score squared), the drop-the-worst-view loop from step 3 above, robust
+  reweighting (Huber or Cauchy, a few rounds, threshold 1.345 times each
+  camera's noise estimate or a fixed number of pixels), and the depth
+  correction that compares cameras in pixels (Hartley and Sturm). Every
+  option keeps the 0.5 confidence gate, the two-camera rule and the final
+  15-pixel check.
+- **`ARMS`**: the four versions compared. A is today's method, B weights by
+  confidence, C reweights robustly instead of dropping views, D does both.
+  **`SIDE_CHECKS`**: settings checks for the report.
+- **`dlt(points, cameras, weights)`**. The direct linear transform in
+  normalised image coordinates, as aniposelib does it, with each camera's
+  two equations multiplied by its weight.
+- **`triangulate_points(points, confidence, cameras, options)`**. One whole
+  take at once. Returns a `Result`: the 3D points, views used, the gate,
+  each view's weights and pixel error, the noise estimate and threshold per
+  camera, and the views dropped.
+- **`triangulate_sequence_weighted(keypoints, rig, options)`**. The same call
+  shape as `triangulate_sequence`, returning the `Pose3D` and the `Result`.
+  With option A it gives `triangulate_sequence`'s points to well under a
+  micrometre (checked in `tests/test_weighted_triangulation.py`).
+
 ---
 
 ## 8. Step 2c, clean-up: filling gaps and smoothing
@@ -1272,7 +1301,15 @@ synthetic videos in which it finds nobody).
 - `conftest.py`: helpers that build small `Keypoints2D`, `SyncResult`,
   `CameraRig` and `Pose3D` objects, and two fake video files.
 - `synthetic_scene.py`: a synthetic performer, cameras and routine with known
-  truth, used to measure the whole of step 2 against the right answer.
+  truth, used to measure the whole of step 2 against the right answer. Its
+  `Noise` can also make the pixel error uneven, give fake detector scores
+  that behave like MediaPipe's or RTMPose's, and swap left and right joints
+  (all off by default), for the D-004 experiment.
+- `test_weighted_triangulation.py`, `evaluate_triangulation_weighting.py`:
+  the D-004 experiment's tests and its script, which compares the four
+  versions in `weighted_triangulation.py` on the synthetic scene, first on
+  the true cameras, then after calibration, and writes a JSON file and a
+  table to `backend/output/d004/`.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that

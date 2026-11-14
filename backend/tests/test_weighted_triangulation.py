@@ -339,3 +339,64 @@ def test_exact_data_stays_exact_with_every_side_check():
     for name, opts in wt.SIDE_CHECKS.items():
         pose, _ = wt.triangulate_sequence_weighted(scene.synced_keypoints(), scene.rig(), opts)
         assert np.nanmax(joint_errors(pose.points, scene.truth())) < 1e-4, name
+
+
+# ---- slice 6: the experiment runner ------------------------------------------------------
+
+from tests import evaluate_triangulation_weighting as ev
+
+
+def test_fair_set_keeps_only_joints_every_version_kept():
+    nan = np.nan
+    errors = {"A": np.array([[0.01, nan, 0.02], [0.03, 0.04, 0.05]]),
+              "B": np.array([[0.01, 0.02, nan], [0.03, 0.04, 0.05]]),
+              "C": np.array([[0.02, 0.02, 0.02], [nan, 0.04, 0.05]])}
+    np.testing.assert_array_equal(ev.fair_set(errors), [[True, False, False], [False, True, True]])
+    s = ev.error_summary(errors["A"], ev.fair_set(errors))
+    assert s["mpjpe_mm"] == pytest.approx((10 + 40 + 50) / 3)
+
+
+def test_paired_change_and_its_range():
+    rng = np.random.default_rng(0)
+    ref = np.array([10.0, 20.0, 30.0, 40.0])
+    same = ev.paired_change(0.9 * ref, ref, rng)
+    assert same["mean_pct"] == pytest.approx(-10.0)
+    assert same["ci95_pct"] == pytest.approx([-10.0, -10.0])           # identical per-seed change: no spread
+    mixed = ev.paired_change(ref + np.array([-1.0, 1.0, -1.0, 1.0]), ref, rng)
+    assert mixed["mean_mm"] == pytest.approx(0.0)
+    lo, hi = mixed["ci95_pct"]
+    assert lo < 0 < hi
+    assert mixed["ci90_pct"][0] >= lo and mixed["ci90_pct"][1] <= hi
+
+
+def test_decision_rule():
+    good = {"n": 20, "mean_pct": -5.0, "mean_mm": -0.2, "ci95_pct": [-6.0, -4.0], "ci90_pct": [-5.8, -4.2]}
+    v = ev.verdict(good, [dict(good, ci90_pct=[-1.0, 0.5])], missing_pp=0.1, confirm_mm=-0.1)
+    assert v == dict(v, helps=True, safe=True, confirmed=True, resolvable=True)
+    assert not ev.verdict(good, [], missing_pp=0.6, confirm_mm=None)["helps"]               # loses joints
+    assert not ev.verdict(dict(good, mean_pct=-2.0), [], 0.0, None)["helps"]               # under 3%
+    assert not ev.verdict(dict(good, ci95_pct=[-9.0, 0.5]), [], 0.0, None)["helps"]         # range crosses 0
+    assert not ev.verdict(good, [dict(good, ci90_pct=[-1.0, 1.2])], 0.0, None)["safe"]     # 1% worse possible
+    assert not ev.verdict(good, [], 0.0, 0.3)["confirmed"]
+    assert not ev.verdict(dict(good, mean_pct=-1.0), [], 0.0, -0.3)["confirmed"]          # no gain to confirm
+    assert not ev.verdict(dict(good, ci95_pct=[-12.0, -0.5]), [], 0.0, None)["resolvable"]
+
+
+def test_runner_end_to_end_on_one_cell():
+    """Part I and part II on two seeds of one cell, summarised; the full runs are in the report."""
+    t1 = [{"quick": True, "model": "S2", "layout": "L3", "level": "realistic", "seed": s, "side_checks": True}
+          for s in (0, 1)]
+    t2 = [{"quick": True, "model": "S2", "layout": "L3", "level": "realistic", "seed": s} for s in (0, 1)]
+    r1 = [ev.run_part1(t) for t in t1]
+    r2 = [ev.run_part2(t) for t in t2]
+    assert r2[0]["arms"]["A"] == ev.run_part2(t2[0])["arms"]["A"]      # calibration is seeded: repeatable
+    summary = ev.summarise(r1, r2)
+    cell = summary["part1"]["S2|L3|realistic"]
+    assert set(cell["arms"]) == set("ABCD") and cell["arms"]["B"]["change"]["n"] == 2
+    assert set(summary["side"]["S2|L3|realistic"]) == set(wt.SIDE_CHECKS)
+    p2 = summary["part2"]["S2|L3|realistic"]
+    assert p2["calibrations_failed"] == 0 and "calibration_adds_mm" in p2["arms"]["D"]
+    assert set(summary["verdicts"]["S2"]) == {"B", "C", "D"}
+    report = ev.markdown(summary, {"run": "t", "commit": "x", "started": "now", "seconds": 1.0, "jobs": 1,
+                                   "quick": True, "seeds1": 2, "seeds2": 2, "equivalence": ["L3: PASS"]})
+    assert "## S2" in report and "Decision rule for S2" in report
