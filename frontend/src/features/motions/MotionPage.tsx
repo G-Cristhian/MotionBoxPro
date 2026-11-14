@@ -49,6 +49,9 @@ function cameraSpec(r: ApiMotionRecording) {
 // counts as lost; matches STALE_AFTER_SECONDS in the backend's apps/motions/rendering.py
 const POLL_MS = 2000
 const LOST_AFTER_MS = 60_000
+// a poll with no answer by then is given up on (fetch itself never times out), so a hung request
+// can't stall polling; the next tick asks again
+const POLL_TIMEOUT_MS = 15_000
 
 export function MotionPage() {
   const { motionId } = useParams()
@@ -143,7 +146,7 @@ export function MotionPage() {
     if (!motionId) return null
     const seq = ++reloadSeq.current
     try {
-      const fresh = await getMotion(motionId)
+      const fresh = await getMotion(motionId, by === 'poll' ? AbortSignal.timeout(POLL_TIMEOUT_MS) : undefined)
       if (seq !== reloadSeq.current) return null
       setDetail(fresh)
       setRecordingError(null)
@@ -206,13 +209,16 @@ export function MotionPage() {
   }, [motionId, currentNumber, currentStatus, currentError, motionName, lost])
 
   // while a render runs, the motion is asked for again until it has finished. The lost-connection
-  // window is counted in time, not failures: fetch has no timeout, so a hung request never fails.
-  // A render that comes back failed needs no banner; the viewer already says "The render failed: …"
-  const pollInFlight = useRef(false)
+  // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
+  // retried on the next tick. A render that comes back failed needs no banner; the viewer already
+  // says "The render failed: …"
   useEffect(() => {
     if (!runningUuid || lost) return
     // a fresh window each time polling starts or resumes
     lastSuccess.current = Date.now()
+    // one poll at a time. The flag belongs to this run of the effect, so a request left over from
+    // before a lost connection can't block the polling that resumes after it
+    let inFlight = false
     const id = window.setInterval(() => {
       // checked on every tick, skipped ones too
       if (Date.now() - lastSuccess.current > LOST_AFTER_MS) {
@@ -222,10 +228,10 @@ export function MotionPage() {
         setRenderError(null)
         return
       }
-      if (pollInFlight.current) return
-      pollInFlight.current = true
+      if (inFlight) return
+      inFlight = true
       void reloadDetail('poll').finally(() => {
-        pollInFlight.current = false
+        inFlight = false
       })
     }, POLL_MS)
 
