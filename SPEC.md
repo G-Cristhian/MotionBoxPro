@@ -30,6 +30,7 @@ This is the first step toward the feature "Output to any motion capture file typ
 - Spec approved: "1 yes", 14 November 2026.
 - Legs are included in the twist fix (#123 part 3), since they share the code: "2 yes".
 - CSV layout: one row per frame; the first column is the time in seconds from the clap, then x, y and z in metres for each of the same 33 joints as the JSON (for example `NOSE_x, NOSE_y, NOSE_z`), with empty cells where no camera saw a joint: "3 yes".
+- Stage 2 decisions (briefs in `_share/work/CS472_Mocap/2026-11-14-rotations-decision-briefs.md`, checked by an independent review): the head joint pivots at the centre of the ears, with the top of the skull as its end point ("1a"); limb roll has two methods behind a setting, carry-forward ("smooth") as the default and the natural roll ("per-frame") as the alternative ("3 A and B. Make it a toggle switch", then "1 a"); angle jumps are removed by writing, each frame, the equivalent angle set closest to the previous one, with a per-joint angle order revisited only if check 6 lists many near-lock frames ("2 a"); the roll setting lives in the pipeline's options and each version's metrics, with no website control this round ("3 a"); downloads come from one export address with a format choice, the server sets the file name, and the CSV is built on request ("2a", refined after the review to "4 a").
 - MediaPipe on claude-dev: install the missing graphics library (`libEGL.so.1`) as a system change approved on its own, so check 2 runs on the real take here: "4 a".
 
 ## Out of scope
