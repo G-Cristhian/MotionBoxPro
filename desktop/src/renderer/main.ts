@@ -131,8 +131,8 @@ $('choose').addEventListener('click', async () => {
   if (!dir) return
   const seq = ++chooseSeq
   folderError.textContent = ''
-  // read the new folder before touching the page, so a folder that cannot be read, or holds no
-  // videos (the folder above the take, say), leaves the last take as it was
+  // read the new folder before touching the page, so a folder that cannot be read, or another folder
+  // with no videos (the folder above the take, say), leaves the last take as it was
   let videos: VideoFile[]
   let newOutDir: string
   try {
@@ -143,14 +143,24 @@ $('choose').addEventListener('click', async () => {
     return
   }
   if (seq !== chooseSeq) return
+  if (!videos.length && dir === videoDir) {
+    // the take's own videos were moved or deleted: listing them still would let Run start on files
+    // that are gone, so the list empties (Run and Check turn off, typed clap times clear with a note)
+    picked = []
+    folderError.textContent = `No .mov or .mp4 files left in ${dir}: they were moved or deleted.`
+    renderVideos()
+    return
+  }
   if (!videos.length) {
     folderError.textContent = `No .mov or .mp4 files in ${dir}.${videoDir ? ' The take below is unchanged.' : ''}`
     return
   }
   if (dir === videoDir) {
     // choosing the same folder again refreshes the list: files still there keep their tick and place,
-    // new ones go at the end, and a typed output folder stays
+    // files gone from the folder leave it, new ones go at the end, and a typed output folder stays;
+    // the message names every file that came or went
     const byPath = new Map(videos.map((v) => [v.path, v]))
+    const removed = picked.filter((p) => !byPath.has(p.path))
     const kept = picked.filter((p) => byPath.has(p.path)).map((p) => ({ ...byPath.get(p.path)!, use: p.use }))
     const added = videos.filter((v) => !picked.some((p) => p.path === v.path)).map((v) => ({ ...v, use: true }))
     const nameOrder = (a: VideoFile, b: VideoFile) => a.name.localeCompare(b.name, undefined, { numeric: true })
@@ -162,9 +172,12 @@ $('choose').addEventListener('click', async () => {
       // the user set the order by hand, so a new file cannot be placed for them: it goes last, said loudly
       picked = [...kept, ...added]
     }
+    const changes: string[] = []
+    if (removed.length) changes.push(`Removed ${removed.map((v) => v.name).join(', ')} (no longer in the folder).`)
     if (added.length) {
-      folderError.textContent = `Added ${added.map((v) => v.name).join(', ')}${reordered ? ' at the end of the list: check the camera order.' : ' in name order.'}`
+      changes.push(`Added ${added.map((v) => v.name).join(', ')}${reordered ? ' at the end of the list: check the camera order.' : ' in name order.'}`)
     }
+    folderError.textContent = changes.join(' ')
   } else {
     videoDir = dir
     folderLabel.textContent = dir
