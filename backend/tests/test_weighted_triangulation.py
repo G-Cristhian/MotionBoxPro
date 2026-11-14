@@ -185,3 +185,157 @@ def test_confident_outliers_score_like_clean_unhidden_views():
     low_scores, flagged = np.concatenate(low_scores), np.concatenate(flagged)
     assert 0.4 < flagged.mean() < 0.6
     assert np.median(low_scores[flagged]) < np.median(low_scores[~flagged]) - 0.2
+
+
+# ---- slice 3: the weighted DLT is correct -----------------------------------------------
+
+import subprocess
+import sys
+from dataclasses import replace
+
+from mocap_pipeline.stage2_reconstruct import triangulate
+from mocap_pipeline.stage2_reconstruct import weighted_triangulation as wt
+from tests.synthetic_scene import joint_errors, mpjpe
+
+
+def _stacked(scene):
+    kps = scene.synced_keypoints()
+    return np.stack([k.points for k in kps]), np.stack([k.confidence for k in kps]), kps
+
+
+def test_module_needs_numpy_only():
+    """No jax and no aniposelib: the experiment's triangulation runs anywhere numpy does."""
+    code = ("import sys; import mocap_pipeline.stage2_reconstruct.weighted_triangulation; "
+            "bad = [m for m in ('jax', 'aniposelib', 'cv2') if m in sys.modules]; assert not bad, bad")
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("arm", ["A", "B", "C", "D"])
+def test_every_arm_is_exact_without_noise(arm):
+    scene = Scene(routine=SHORT)
+    pose, _ = wt.triangulate_sequence_weighted(scene.synced_keypoints(), scene.rig(), wt.ARMS[arm])
+    err = joint_errors(pose.points, scene.truth())
+    assert not np.isnan(err).any()
+    assert np.nanmax(err) < 1e-4
+    assert (pose.num_views == 3).all()
+
+
+def test_plain_dlt_matches_aniposelib():
+    from mocap_pipeline.stage2_reconstruct.calibrate import rig_to_group
+    scene = Scene(routine=SHORT, angles_deg=(-20, -65, 20, 65), noise=REALISTIC, seed=4)
+    points, _, _ = _stacked(scene)
+    p2 = points.reshape(points.shape[0], -1, 2)
+    ours = wt.dlt(p2, scene.rig().cameras)
+    theirs = rig_to_group(scene.rig()).triangulate(p2)
+    np.testing.assert_array_equal(np.isnan(ours), np.isnan(theirs))
+    assert np.nanmax(np.abs(ours - theirs)) < 1e-6        # 0.001 mm
+
+
+def test_scaling_every_weight_changes_nothing():
+    scene = Scene(routine=SHORT, noise=Noise(**UNEVEN, score_model="spread"), seed=1)
+    points, conf, _ = _stacked(scene)
+    p2, c2 = points.reshape(3, -1, 2), conf.reshape(3, -1)
+    a = wt.dlt(p2, scene.rig().cameras, c2)
+    b = wt.dlt(p2, scene.rig().cameras, 7.5 * c2)
+    assert np.nanmax(np.abs(a - b)) < 1e-9
+
+
+def test_a_zero_weight_is_the_same_as_removing_the_view():
+    scene = Scene(routine=SHORT, noise=REALISTIC, seed=2)
+    points, _, _ = _stacked(scene)
+    p2 = points.reshape(3, -1, 2)
+    w = np.ones(p2.shape[:2])
+    w[1, ::3] = 0.0
+    removed = p2.copy()
+    removed[1, ::3] = np.nan
+    a = wt.dlt(p2, scene.rig().cameras, w)
+    b = wt.dlt(removed, scene.rig().cameras)
+    np.testing.assert_array_equal(np.isnan(a), np.isnan(b))
+    assert np.nanmax(np.abs(a - b)) < 1e-9
+
+
+def test_fewer_than_two_views_gives_a_missing_joint():
+    scene = Scene(routine=SHORT)
+    points, conf, kps = _stacked(scene)
+    p2 = points.reshape(3, -1, 2).copy()
+    p2[1:, 5] = np.nan                     # one view left
+    p2[:, 9] = np.nan                      # none left
+    w = np.ones(p2.shape[:2])
+    w[0, 11] = w[1, 11] = 0.0              # one view with weight
+    out = wt.dlt(p2, scene.rig().cameras, w)
+    assert np.isnan(out[[5, 9, 11]]).all()
+    assert np.isfinite(out[[0, 1, 2, 6]]).all()
+
+
+# ---- slice 4: today's method is reproduced -----------------------------------------------
+
+@pytest.mark.parametrize("angles", [(-35, 35), (0, -60, 60), (-20, -65, 20, 65)])
+def test_option_a_reproduces_todays_triangulation(angles):
+    """Weighting off and the drop-worst loop on gives triangulate_sequence's result (done check 3)."""
+    scene = Scene(routine=SHORT, angles_deg=angles, noise=Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.02), seed=5)
+    kps, rig = scene.synced_keypoints(), scene.rig()
+    today = triangulate.triangulate_sequence(kps, rig)
+    ours, result = wt.triangulate_sequence_weighted(kps, rig, wt.ARMS["A"])
+    np.testing.assert_array_equal(np.isnan(today.points), np.isnan(ours.points))
+    assert np.nanmax(np.abs(today.points - ours.points)) < 1e-6
+    np.testing.assert_array_equal(today.num_views, ours.num_views)
+    if len(angles) > 2:
+        assert result.views_dropped > 0         # the loop was exercised, not skipped
+
+
+# ---- slice 5: robust reweighting ---------------------------------------------------------
+
+@pytest.mark.parametrize("arm", ["C", "D"])
+def test_robust_arms_handle_a_single_outlier_view_as_today_must(arm):
+    """The same bar as test_synthetic_pipeline's test_three_cameras_reject_a_single_outlier_view."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.0, outlier=0.01, outlier_px=60.0))
+    pose, _ = wt.triangulate_sequence_weighted(scene.synced_keypoints(), scene.rig(), wt.ARMS[arm])
+    err = joint_errors(pose.points, scene.truth())
+    assert np.nanquantile(err, 0.99) < 0.02
+    assert np.isnan(err).mean() < 0.01
+
+
+def test_robust_weights_fall_on_outlier_views():
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.0, outlier=0.02, outlier_px=40.0), seed=3)
+    labels = [{} for _ in range(3)]
+    pts3 = scene.truth()
+    obs = [observe(pts3, cam, scene.width, scene.height, scene.noise, scene._rng(i),
+                   extra_rng=scene._extra_rng(i), labels=labels[i]) for i, cam in enumerate(scene.rig().cameras)]
+    p2 = np.stack([o[0] for o in obs]).reshape(3, -1, 2)
+    c2 = np.stack([o[1] for o in obs]).reshape(3, -1)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    outlier = np.stack([lab["outlier"] for lab in labels]).reshape(3, -1)
+    assert np.median(out.robust_weight[outlier]) < 0.2
+    assert np.median(out.robust_weight[~outlier & np.isfinite(p2[..., 0])]) > 0.9
+
+
+def test_depth_correction_converges_in_the_stated_rounds():
+    scene = Scene(routine=SHORT, distance_m=(2.5, 4.0, 5.5), noise=Noise(pixel_sigma=1.5), seed=0)
+    points, conf, _ = _stacked(scene)
+    p2, c2 = points.reshape(3, -1, 2), conf.reshape(3, -1)
+    depth_only = wt.Options(drop_worst=False, depth_correction=True)
+    four = wt.triangulate_points(p2, c2, scene.rig().cameras, replace(depth_only, robust_rounds=4)).points3d
+    five = wt.triangulate_points(p2, c2, scene.rig().cameras, replace(depth_only, robust_rounds=5)).points3d
+    assert np.nanmax(np.abs(four - five)) < 1e-6
+    # and it moves the answer: plain DLT is not already the geometric optimum with unequal distances
+    plain = wt.dlt(p2, scene.rig().cameras)
+    assert np.nanmax(np.abs(plain - five)) > 1e-5
+
+
+def test_noise_scale_and_threshold():
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=2.0), seed=0)
+    points, conf, _ = _stacked(scene)
+    p2, c2 = points.reshape(3, -1, 2), conf.reshape(3, -1)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    # residuals of a 3-view fit are smaller than the noise itself (the fit absorbs part of it)
+    assert all(0.4 * 2.0 < s < 1.1 * 2.0 for s in out.noise_scale_px)
+    np.testing.assert_allclose(out.threshold_px, 1.345 * np.asarray(out.noise_scale_px))
+    fixed = wt.triangulate_points(p2, c2, scene.rig().cameras, replace(wt.ARMS["C"], threshold_px=5.0))
+    np.testing.assert_allclose(fixed.threshold_px, 5.0)
+
+
+def test_exact_data_stays_exact_with_every_side_check():
+    scene = Scene(routine=SHORT)
+    for name, opts in wt.SIDE_CHECKS.items():
+        pose, _ = wt.triangulate_sequence_weighted(scene.synced_keypoints(), scene.rig(), opts)
+        assert np.nanmax(joint_errors(pose.points, scene.truth())) < 1e-4, name
