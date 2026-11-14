@@ -37,10 +37,15 @@ HEARTBEAT_SECONDS = 10
 # a queued or running render with no sign of life for this long counts as dead. Matches the
 # frontend's one-minute lost-connection window
 STALE_AFTER_SECONDS = 60
-# how many renders may run at once across the whole server; the rest wait in line. Measured on a
-# 2-camera, ~80 s take: one render (its process and its detection workers) peaks at ~0.75 GB with
-# MediaPipe and ~1.3 GB with RTMPose, and RTMPose keeps the CPU busy for minutes. Raise it on a
-# machine with more memory and cores
+# How many renders may run at once across the whole server; the rest wait in line.
+# ARBITRARY, but picked to keep the worst case small rather than from a load test. Measured on one
+# dev machine (12 cores, 14 GB RAM, ~10 GB free) with a 2-camera take of two ~82 s videos (1080p and
+# 720p): one render, i.e. its process plus its detection workers, peaked at ~0.76 GB with MediaPipe
+# (~5 min) and ~1.26 GB with RTMPose balanced (~25 min, CPU busy throughout). Memory stayed flat for
+# the whole run, so it comes from loading the pipeline and models more than from video length.
+# Without this limit (and with the per-user limit of 3 there was then) 3 users could run 9 RTMPose
+# renders, about 11 GB, more than that machine had free; with 2 it is about 2.5 GB. Not measured: 3-4 camera takes,
+# which start more detection workers and need more. Raise it on a machine with more memory and cores
 MAX_RENDERS_RUNNING = 2
 
 
@@ -57,6 +62,11 @@ def start_next_renders() -> None:
 
     # slots are shared by every user, so any user's dead render must give its slot back
     fail_stale_renders(MotionVersion.objects.all())
+
+    # the usual case on every page view and poll: nobody waits, so there is nothing to hand out and
+    # no lock is taken. A render that joins the line just after this check starts from its own call
+    if not MotionVersion.objects.filter(status=MotionVersion.Status.QUEUED, waiting_for_slot=True).exists():
+        return
 
     with transaction.atomic():
         # every queued or running version is locked, so two callers at once can't both hand out the

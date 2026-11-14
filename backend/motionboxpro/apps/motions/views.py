@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -95,11 +96,17 @@ class StartRenderingView(OneMotionMixin, APIView):
 
     def post(self, request, motion_uuid):
         motion = self.get_motion()
-        serializer = StartRenderingSerializer(data=request.data, context={"request": request, "motion": motion})
-        serializer.is_valid(raise_exception=True)
-        version = serializer.save()
-        # the version joins the line; once it is in the database it starts at once if a slot is free
-        transaction.on_commit(start_next_renders)
+        with transaction.atomic():
+            # one start at a time per user: the user's row is locked until this request commits, so a
+            # second request (another tab, a double submit) waits, then sees this one's version. Without
+            # it, both pass the checks below: two renders of one motion, the per-user cap exceeded, or
+            # the same version number twice (a database error)
+            get_user_model().objects.select_for_update().get(pk=request.user.pk)
+            serializer = StartRenderingSerializer(data=request.data, context={"request": request, "motion": motion})
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            # the version joins the line; once it is in the database it starts at once if a slot is free
+            transaction.on_commit(start_next_renders)
 
         return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
 

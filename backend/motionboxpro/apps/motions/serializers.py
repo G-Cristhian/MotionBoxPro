@@ -13,9 +13,9 @@ MIN_CAMERAS = 2
 MAX_CAMERAS = 4
 
 # How many renders one user can have waiting or running at once, across their motions, so one
-# user can't fill the line. TEMPORARY and arbitrary, not from any measurement. The server-wide
-# limit on renders running at once is rendering.MAX_RENDERS_RUNNING; the rest wait in line.
-MAX_RENDERS_PER_USER = 3
+# user can't fill the line. Arbitrary, not from any measurement; set to match the server-wide
+# rendering.MAX_RENDERS_RUNNING, so one user can at most take every slot, never also queue behind them.
+MAX_RENDERS_PER_USER = 2
 
 
 def performer_data(performer):

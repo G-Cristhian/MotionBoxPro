@@ -353,12 +353,10 @@ class RenderQueueTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    def fill_slots(self, owner=None):
-        """MAX_RENDERS_RUNNING renders running, by another user unless `owner` says otherwise."""
-        owner = owner or self.other_user
-
+    def fill_slots(self):
+        """MAX_RENDERS_RUNNING renders running, by another user."""
         return [
-            make_version(make_motion(owner, f"Busy {i}"), MotionVersion.Status.RUNNING)
+            make_version(make_motion(self.other_user, f"Busy {i}"), MotionVersion.Status.RUNNING)
             for i in range(MAX_RENDERS_RUNNING)
         ]
 
@@ -459,7 +457,7 @@ class RenderQueueTests(TestCase):
         self.assertFalse(version.waiting_for_slot)
 
     def test_dead_renders_of_any_user_give_their_slots_back(self, start_render):
-        for dead in self.fill_slots(owner=self.other_user):
+        for dead in self.fill_slots():
             set_times(dead, heartbeat_at=seconds_ago(OLD))
         version = self.waiting("Next", 10)
 
