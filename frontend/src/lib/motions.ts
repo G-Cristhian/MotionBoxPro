@@ -163,9 +163,9 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
 
 /** The files a finished version can be downloaded as (the server's export address). */
 export const EXPORT_FORMATS = [
-  { value: 'bvh', label: 'BVH: skeleton animation with joint rotations' },
-  { value: 'json', label: 'JSON: 3D joint positions per frame' },
-  { value: 'csv', label: 'CSV: joint positions as a spreadsheet table' },
+  { value: 'bvh', label: 'BVH: skeleton animation' },
+  { value: 'json', label: 'JSON: 3D joint positions' },
+  { value: 'csv', label: 'CSV: joint positions table' },
 ] as const
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]['value']
 
