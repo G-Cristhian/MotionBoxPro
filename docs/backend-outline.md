@@ -1177,9 +1177,12 @@ The part that touches the pipeline is `apps/motions/rendering.py`:
   left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
-  memory is freed when it ends.
+  memory is freed when it ends. A thread in the web server waits for the
+  process to exit, marks the version failed if it is still queued or running
+  then, and starts the next render in line.
 - **`render_version(version_pk)`**. Sets Django up in the fresh process, marks
-  the version running, makes a temporary folder for the outputs, calls
+  the version running, starts its heartbeat thread, makes a temporary folder
+  for the outputs, calls
   `_run_pipeline` with the recordings' stored video files, keeps the outputs
   and the captured log, and marks the version done or failed with the error
   text.
