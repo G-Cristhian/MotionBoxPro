@@ -167,6 +167,21 @@ SMOOTHER = "savgol"
 BUTTER_CUTOFF_HZ = 8.0
 BUTTER_ORDER = 2
 
+# ---- Stage 3: rig rotations (ours) -----------------------------------------
+# How the twist (roll) of the upper arms, forearms, thighs and shins is chosen;
+# joint positions alone cannot measure it (stage3_rig/rotations.py).
+# "smooth": carry the previous frame's twist forward with the smallest turn
+# that follows the bone, then pull it ROLL_PULL of the way toward the natural
+# twist each frame. "per-frame": the natural twist alone, the smallest turn
+# from the T-pose direction, so every frame stands on its own. Chosen by
+# Gianni on 2026-11-14 (smooth by default, per-frame as the setting) after
+# measuring both on a real three-iPhone take: the old rule flipped the arms by
+# up to 175 degrees between frames (#88); smooth with a 15% pull left the
+# worst shoulder step at 31 to 34 degrees and the worst elbow at 36 to 37.
+# --roll overrides it per run.
+ROLL = "smooth"
+ROLL_PULL = 0.15
+
 # ---- Placement tool (Rahimian & Kearney 2015) ------------------------------
 # Two cameras can triangulate a point only if their viewing rays meet at an
 # angle inside this range (paper section 3.1).

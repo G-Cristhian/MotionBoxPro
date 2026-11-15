@@ -31,8 +31,18 @@ and the spine (up). The T-pose has every joint frame equal to the identity,
 so that measured frame IS the joint's world rotation. Joints whose only child
 is an End Site (ankles, wrists) copy their parent's rotation.
 
-Known limitation: twist along a limb can't be recovered from joint positions,
-so arm twist follows the body's up direction and leg twist the hip line.
+Limbs (upper arms, forearms, thighs, shins) are different: the bone gives
+their direction, but the twist (roll) about the bone can't be measured from
+joint positions. The old video2bvh rule took it from body up (arms) or the
+hip line (legs) and switched to another direction where the bone lined up
+with that one, so the twist flipped by up to 180 degrees as an arm passed
+straight down (issue #88) or a leg reached the hip line (#123 part 3). Now
+the twist comes from one of two methods (the `roll` setting, config.ROLL):
+the natural roll ("per-frame": the smallest turn from the T-pose direction,
+relative to the parent) or that roll approached smoothly ("smooth": the
+previous frame's twist carried forward with the smallest turn that follows
+the bone, pulled config.ROLL_PULL of the way toward the natural roll each
+frame). Both are still a guess at the real twist; they only stop the flips.
 
 A frame where a joint's directions can't define an orientation (a bone of
 zero length, or every candidate secondary direction parallel to the primary,
@@ -44,6 +54,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import config
 from ..joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
 
 AXES = {"x": 0, "y": 1, "z": 2}
@@ -53,17 +64,9 @@ AXES = {"x": 0, "y": 1, "z": 2}
 # (video2bvh's choices, in Y-up: +X performer's left, +Y up)
 FRAME_RULES = {
     "Hip":           (("x", ("LeftHip", "RightHip")), ("y", ("Spine", "Hip"))),
-    "RightHip":      (("y", ("RightHip", "RightKnee")), ("x", ("Hip", "RightHip"))),
-    "RightKnee":     (("y", ("RightKnee", "RightAnkle")), ("x", ("Hip", "RightHip"))),
-    "LeftHip":       (("y", ("LeftHip", "LeftKnee")), ("x", ("LeftHip", "Hip"))),
-    "LeftKnee":      (("y", ("LeftKnee", "LeftAnkle")), ("x", ("LeftHip", "Hip"))),
     "Spine":         (("y", ("Thorax", "Spine")), ("x", ("LeftHip", "RightHip"))),
     "Thorax":        (("x", ("LeftShoulder", "RightShoulder")), ("y", ("Neck", "Thorax"))),
     "Neck":          (("y", ("Head", "Neck")), ("x", ("LeftShoulder", "RightShoulder"))),
-    "LeftShoulder":  (("x", ("LeftElbow", "LeftShoulder")), ("y", ("Neck", "Thorax"))),
-    "LeftElbow":     (("x", ("LeftWrist", "LeftElbow")), ("y", ("Neck", "Thorax"))),
-    "RightShoulder": (("x", ("RightShoulder", "RightElbow")), ("y", ("Neck", "Thorax"))),
-    "RightElbow":    (("x", ("RightElbow", "RightWrist")), ("y", ("Neck", "Thorax"))),
 }
 # secondary direction to use when the rule's own lines up with the primary. The
 # default (body forward for a "y" secondary, body up for an "x" one) is no use for
@@ -75,6 +78,21 @@ FALLBACK_SECONDARY = {
     "Spine": ("LeftShoulder", "RightShoulder"),
     "Neck":  ("LeftHip", "RightHip"),
 }
+# limb joint -> (bone axis, its direction): the axis that follows the bone, as in
+# video2bvh, pointing the way the T-pose has it (+X performer's left, +Y up), so
+# the right arm's x axis points from the elbow to the shoulder and each leg's y
+# axis from the knee to the hip. The twist about it comes from the roll method.
+LIMB_RULES = {
+    "RightHip":      ("y", ("RightHip", "RightKnee")),
+    "RightKnee":     ("y", ("RightKnee", "RightAnkle")),
+    "LeftHip":       ("y", ("LeftHip", "LeftKnee")),
+    "LeftKnee":      ("y", ("LeftKnee", "LeftAnkle")),
+    "LeftShoulder":  ("x", ("LeftElbow", "LeftShoulder")),
+    "LeftElbow":     ("x", ("LeftWrist", "LeftElbow")),
+    "RightShoulder": ("x", ("RightShoulder", "RightElbow")),
+    "RightElbow":    ("x", ("RightElbow", "RightWrist")),
+}
+ROLL_METHODS = ("smooth", "per-frame")
 # below this |sin| between primary and secondary (about 11.5 degrees) the
 # secondary is treated as parallel, too unreliable to fix the joint's twist
 PARALLEL_SIN = 0.2
@@ -155,12 +173,92 @@ def bone_rotation(rest_direction, current_direction):
     return np.eye(3) + s * K + (1 - c) * K @ K
 
 
-def solve_rotations(rig_positions, rest_offsets):
+def _swing(rest_axis, directions):
+    """
+    bone_rotation for every frame: (F, 3, 3) smallest rotations taking the unit
+    axis `rest_axis` onto each of `directions` (F, 3, unit length).
+    """
+    e = np.asarray(rest_axis, dtype=float)
+    d = _normalize(directions)
+    axis = np.cross(e, d)
+    s = np.linalg.norm(axis, axis=-1)
+    c = d @ e
+    k = axis / np.maximum(s, 1e-12)[:, None]
+    K = np.zeros(d.shape[:-1] + (3, 3))
+    K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = -k[:, 2], k[:, 1], -k[:, 0]
+    K[:, 1, 0], K[:, 2, 0], K[:, 2, 1] = k[:, 2], -k[:, 1], k[:, 0]
+    R = np.eye(3) + s[:, None, None] * K + (1 - c)[:, None, None] * (K @ K)
+    near = s < 1e-9                       # parallel or opposite: the scalar version decides
+    for f in np.flatnonzero(near):
+        R[f] = bone_rotation(e, d[f])
+    return R
+
+
+def _turn_about(axis, angle):
+    """Rotation matrix for `angle` radians about the unit vector `axis` (Rodrigues)."""
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
+
+
+def _limb_local(parent_world, bone, bone_axis, roll, pull):
+    """
+    Local rotations (F, 3, 3) of one limb joint relative to its parent, and
+    solved (F,): False where the bone has no direction (zero length or NaN),
+    which keep the previous frame's rotation (the rest pose before the first
+    solved frame).
+
+    The bone's direction in the parent's frame fixes the joint's bone axis
+    (`bone_axis`, "x" or "y"); `roll` decides the twist about it:
+      "per-frame": natural roll, the smallest turn from the T-pose axis onto
+                   the bone (bone_rotation), frame by frame.
+      "smooth":    the previous frame's rotation turned by the smallest turn
+                   from the previous bone direction onto this one, then turned
+                   about the bone by `pull` of the angle between its twist and
+                   the natural one. The first solved frame starts at the
+                   natural roll.
+    Working in the parent's frame means a limb at rest relative to its parent
+    keeps its twist when the parent turns (an arm hanging still while the
+    body turns).
+    """
+    i = AXES[bone_axis]
+    ref = 1 if i == 0 else 0                  # the axis whose direction measures the twist
+    rest = np.eye(3)[i]
+    local_bone = np.einsum("fji,fj->fi", parent_world, bone)     # parent^T x bone
+    length = np.linalg.norm(local_bone, axis=-1)
+    solved = np.isfinite(length) & (length > 1e-9)
+    d = np.where(solved[:, None], local_bone, rest) / np.where(solved, length, 1.0)[:, None]
+    natural = _swing(rest, d)
+
+    if roll == "per-frame":
+        return _hold(natural, solved), solved
+
+    out = np.empty_like(natural)
+    previous, previous_d = None, None
+    for f in range(len(d)):
+        if not solved[f]:
+            out[f] = np.eye(3) if previous is None else previous
+            continue
+        if previous is None:
+            R = natural[f]
+        else:
+            R = bone_rotation(previous_d, d[f]) @ previous
+            a, b = R[:, ref], natural[f][:, ref]
+            gap = np.arctan2(np.dot(np.cross(a, b), d[f]), np.dot(a, b))
+            R = _turn_about(d[f], pull * gap) @ R
+        out[f] = previous = R
+        previous_d = d[f]
+    return out, solved
+
+
+def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: float = config.ROLL_PULL):
     """
       1. Root (Hip): orientation from the hip line and the spine; root
          position = Hip position.
-      2. Every other joint: orientation from FRAME_RULES; ankles and wrists
-         copy their parent's.
+      2. Torso joints: orientation from FRAME_RULES. Limb joints (LIMB_RULES):
+         the bone's direction plus the twist from `roll` ("smooth" or
+         "per-frame", see _limb_local; `pull` is the smooth method's pull
+         toward the natural roll per frame). Ankles and wrists copy their
+         parent's.
       3. Local rotation = inverse(parent world rotation) x world rotation.
       4. Frames where a joint can't be solved keep its previous local
          rotation (the rest pose before its first solved frame); its world
@@ -170,6 +268,8 @@ def solve_rotations(rig_positions, rest_offsets):
     (RIG_JOINTS minus RIG_END_SITES) in RIG_JOINTS order.
     rest_offsets is not needed here: the T-pose frames are all the identity.
     """
+    if roll not in ROLL_METHODS:
+        raise ValueError(f"roll must be one of {ROLL_METHODS}, got {roll!r}")
     index = {name: i for i, name in enumerate(RIG_JOINTS)}
 
     def vec(pair):
@@ -188,6 +288,12 @@ def solve_rotations(rig_positions, rest_offsets):
     # RIG_JOINTS lists parents first, so world[parent] is final when a child needs it
     for r, name in enumerate(rotating):
         parent = RIG_PARENTS[name]
+        if name in LIMB_RULES:
+            axis, pair = LIMB_RULES[name]
+            local[:, r], solved = _limb_local(world[parent], vec(pair), axis, roll, pull)
+            world[name] = world[parent] @ local[:, r]
+            unsolved[:, r] = ~solved
+            continue
         if name in FRAME_RULES:
             (pa, pv), (sa, sv) = FRAME_RULES[name]
             # fallback secondary for the rare frames where the two directions line up

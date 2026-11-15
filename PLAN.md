@@ -96,4 +96,5 @@ Commits on the local branch, each with a Co-Authored-By line; nothing pushed (no
 
 ## Changes during the build
 
-(none yet)
+- 14 November 2026, slice 2 (my choice, within the approved "smooth" method; to raise in the stage 5 report): the smooth roll is carried forward in the parent joint's frame, not in world coordinates as the stage 2 script did. Measured on the real take's saved joints, frames over 30 degrees (left shoulder, left elbow, right shoulder, right elbow): parent frame 3, 8, 1, 4; world 1, 7, 1, 4; worst steps within 1 degree of each other. The parent frame keeps a limb's twist when the whole body turns; in world coordinates the twist trails a performer spinning half a turn a second by 34 degrees (test `test_limbs_still_relative_to_a_turning_body_keep_their_twist`).
+- 14 November 2026, slice 2: `test_rotations.py:50` now names the limb joints from the new `LIMB_RULES` alongside `FRAME_RULES`; the set of joints it expects is unchanged.

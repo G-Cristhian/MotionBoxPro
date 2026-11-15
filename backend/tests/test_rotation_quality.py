@@ -37,3 +37,154 @@ def test_angles_crossing_the_set_switch_do_not_jump():
     # every frame is still the same rotation
     assert np.allclose(_matrices(euler), local, atol=1e-6)
     assert np.allclose(euler[:, 2], path[:, 2], atol=1e-6)
+
+
+# --- limb roll (checks 5 and 7, the roll setting) ---------------------------------
+
+from mocap_pipeline import metrics, run_pipeline                       # noqa: E402
+from mocap_pipeline.joints import RIG_END_SITES, RIG_JOINTS            # noqa: E402
+from mocap_pipeline.stage3_rig import skeleton                         # noqa: E402
+from tests import bvh_reader                                           # noqa: E402
+from tests.synthetic_scene import Routine, Scene                       # noqa: E402
+
+SHORT = Routine(stand_s=1.0, walk_s=2.0, perform_s=1.0)
+ROTATING = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
+RIG = {n: i for i, n in enumerate(RIG_JOINTS)}
+LIMBS = ["RightHip", "RightKnee", "LeftHip", "LeftKnee",
+         "LeftShoulder", "LeftElbow", "RightShoulder", "RightElbow"]
+
+
+def _unit(v):
+    return np.asarray(v, dtype=float) / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def _standing(frames):
+    """The synthetic performer's first frame as rig positions, repeated, and its body axes."""
+    rig = skeleton.rig_joint_positions(Scene(routine=SHORT).truth_pose())[:1]
+    rig = np.repeat(rig, frames, axis=0)
+    left = _unit(rig[0, RIG["LeftShoulder"]] - rig[0, RIG["RightShoulder"]])
+    up = rig[0, RIG["Neck"]] - rig[0, RIG["Thorax"]]
+    up = _unit(up - np.dot(up, left) * left)
+    return rig, left, up, np.cross(left, up)
+
+
+def _place_limb(rig, root, mid, end, upper, lower, lengths=(0.28, 0.25)):
+    """Put a limb's middle and end joints along per-frame directions from its root."""
+    rig[:, RIG[mid]] = rig[:, RIG[root]] + lengths[0] * _unit(upper)
+    rig[:, RIG[end]] = rig[:, RIG[mid]] + lengths[1] * _unit(lower)
+
+
+def _steps(local):
+    """Degrees each joint turns between frames: (F - 1, J)."""
+    F, J = local.shape[:2]
+    r = Rotation.from_matrix(local.reshape(-1, 3, 3))
+    a, b = r[J:], r[:-J]
+    return np.degrees((a * b.inv()).magnitude()).reshape(F - 1, J)
+
+
+def _angle_between(local_a, local_b):
+    return np.degrees(Rotation.from_matrix(np.swapaxes(local_a, -1, -2) @ local_b).magnitude())
+
+
+def _sweep_through_vertical():
+    """Both arms swung from 30 degrees forward to 30 back through straight down (#88), elbows
+    bent 15 degrees; both legs lifted sideways from 60 to 120 degrees, past the hip line
+    (#123 part 3), knees bent 10 degrees. One-degree steps, the same frames for all four."""
+    angles = np.radians(np.arange(-30, 31))
+    rig, left, up, fwd = _standing(len(angles))
+    swing = -np.cos(angles)[:, None] * up + np.sin(angles)[:, None] * fwd
+    bent = -np.cos(angles + np.radians(15))[:, None] * up + np.sin(angles + np.radians(15))[:, None] * fwd
+    for side in ("Left", "Right"):
+        _place_limb(rig, side + "Shoulder", side + "Elbow", side + "Wrist", swing, bent)
+    lift = np.radians(90) + angles
+    for side, out in (("Left", left), ("Right", -left)):
+        thigh = -np.cos(lift)[:, None] * up + np.sin(lift)[:, None] * out
+        shin = _unit(thigh + np.tan(np.radians(10)) * fwd)
+        _place_limb(rig, side + "Hip", side + "Knee", side + "Ankle", thigh, shin, (0.42, 0.40))
+    return rig
+
+
+def test_arm_and_leg_passing_the_old_switch_turn_smoothly():
+    # Check 5: the old rule took the arm's twist from body up, and from body forward once
+    # the arm was within 11.5 degrees of vertical, so the twist flipped as the arm passed
+    # straight down (175 degrees in one frame on the real take). Legs had the same switch
+    # at the hip line. Every real step here is 1 degree of swing.
+    rig = _sweep_through_vertical()
+    for roll in ("smooth", "per-frame"):
+        _, local, unsolved = rotations.solve_rotations(rig, None, roll=roll)
+        assert not unsolved.any()
+        steps = _steps(local)
+        for name in LIMBS:
+            worst = steps[:, ROTATING.index(name)].max()
+            assert worst < 10.0, f"{roll}: {name} turned {worst:.1f} degrees in one frame"
+
+
+def test_per_frame_roll_ignores_history_and_smooth_roll_settles_on_it():
+    # The setting: "per-frame" is the natural roll alone, so the same pose gives the same
+    # rotation whatever came before; "smooth" carries the roll forward, and on a pose held
+    # still it closes in on the natural roll (15% of the gap a frame).
+    rig_a = _sweep_through_vertical()
+    rig_b = rig_a.copy()
+    _, left, up, fwd = _standing(1)
+    # history B: the arms come up sideways and the legs swing forward, then meet history A's last pose
+    sideways = np.radians(np.linspace(80, 0, len(rig_b) - 1))
+    for side, out in (("Left", left), ("Right", -left)):
+        arm = -np.cos(sideways)[:, None] * up + np.sin(sideways)[:, None] * out
+        _place_limb(rig_b[:-1], side + "Shoulder", side + "Elbow", side + "Wrist", arm, arm)
+        leg = -np.cos(sideways / 2)[:, None] * up + np.sin(sideways / 2)[:, None] * fwd
+        _place_limb(rig_b[:-1], side + "Hip", side + "Knee", side + "Ankle", leg, leg, (0.42, 0.40))
+    limbs = [ROTATING.index(n) for n in LIMBS]
+
+    _, a, _ = rotations.solve_rotations(rig_a, None, roll="per-frame")
+    _, b, _ = rotations.solve_rotations(rig_b, None, roll="per-frame")
+    assert np.allclose(a[-1, limbs], b[-1, limbs], atol=1e-9)
+
+    held = np.concatenate([rig_b, np.repeat(rig_b[-1:], 60, axis=0)])
+    _, smooth, _ = rotations.solve_rotations(held, None, roll="smooth")
+    _, natural, _ = rotations.solve_rotations(held, None, roll="per-frame")
+    gap = _angle_between(smooth[-1, limbs], natural[-1, limbs])
+    assert gap.max() < 1.0, dict(zip(LIMBS, gap.round(2)))
+
+
+def _export(pose, bvh_path, roll):
+    metrics.start(str(bvh_path.with_suffix(".json")))
+    try:
+        run_pipeline.export_bvh(pose, str(bvh_path), roll=roll)
+    finally:
+        metrics.finish()
+    return metrics.load(str(bvh_path.with_suffix(".json")))["rig"]
+
+
+def test_limb_directions_survive_both_roll_methods(tmp_path):
+    # Check 7: whatever the twist, each limb bone must still point where it was measured.
+    pose = Scene(routine=SHORT).truth_pose()
+    rig = skeleton.rig_joint_positions(pose)
+    bones = [("LeftHip", "LeftKnee"), ("LeftKnee", "LeftAnkle"), ("RightHip", "RightKnee"),
+             ("RightKnee", "RightAnkle"), ("LeftShoulder", "LeftElbow"), ("LeftElbow", "LeftWrist"),
+             ("RightShoulder", "RightElbow"), ("RightElbow", "RightWrist")]
+    for roll in ("smooth", "per-frame"):
+        path = tmp_path / f"{roll}.bvh"
+        assert _export(pose, path, roll)["roll"] == roll
+        fk = bvh_reader.joint_positions(str(path))
+        for a, b in bones:
+            rebuilt, measured = _unit(fk[b] - fk[a]), _unit(rig[:, RIG[b]] - rig[:, RIG[a]])
+            error = np.degrees(np.arccos(np.clip((rebuilt * measured).sum(axis=1), -1, 1)))
+            assert error.max() < 0.1, f"{roll}: {a}-{b} off by {error.max():.3f} degrees"
+
+
+def test_limbs_still_relative_to_a_turning_body_keep_their_twist():
+    # Why the smooth roll is carried in the parent's frame, not the world's: a performer
+    # spinning half a turn a second (6 degrees a frame at 30 fps) with arms and legs held
+    # still relative to the body. Carried in the world, the twist would trail the body by
+    # about 34 degrees (6 x 0.85 / 0.15); here the limbs' local rotations do not change.
+    rig, left, up, fwd = _standing(1)
+    arm = _unit(-up + 0.3 * fwd + 0.2 * left)
+    _place_limb(rig, "LeftShoulder", "LeftElbow", "LeftWrist", arm, _unit(arm + 0.5 * fwd))
+    _place_limb(rig, "RightShoulder", "RightElbow", "RightWrist", arm - 0.4 * left, _unit(arm + 0.5 * fwd))
+    hip = rig[0, RIG["Hip"]]
+    turns = Rotation.from_rotvec(np.radians(6.0) * np.arange(90)[:, None] * up).as_matrix()
+    spinning = hip + np.einsum("fij,rj->fri", turns, rig[0] - hip)
+    _, local, _ = rotations.solve_rotations(spinning, None, roll="smooth")
+    limbs = [ROTATING.index(n) for n in LIMBS]
+    drift = _angle_between(local[:, limbs], local[:1, limbs])
+    assert drift.max() < 0.01, dict(zip(LIMBS, drift.max(axis=0).round(3)))
