@@ -242,8 +242,12 @@ def mark_interrupted() -> None:
 
 def dispatch(state) -> None:
     """Dispatcher thread: runs queued takes on the pool, one at a time, in order."""
+    # this server's queue, read once: a later start (each test's TestClient) puts a new queue on the
+    # shared app.state, and a dispatcher still finishing a take would otherwise loop onto it and run
+    # a second take at the same time, never seeing the None that stops it
+    work = state.queue
     while True:
-        item = state.queue.get()
+        item = work.get()
         if item is None:
             return
         future, args = item

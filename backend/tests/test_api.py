@@ -285,6 +285,41 @@ def test_takes_run_one_at_a_time_and_a_queued_take_can_be_cancelled(output_dir, 
         assert client.get("/takes").json() == []
 
 
+def test_a_take_still_finishing_when_the_server_stops_does_not_join_the_next_servers_queue(
+        output_dir, ids, monkeypatch, tmp_path):
+    # app.state is shared by every TestClient; a dispatcher whose take was still wrapping up when its
+    # server stopped used to loop onto the next server's queue and run a second take at once (CI flake)
+    real_run_take, release = api.run_take, threading.Event()
+
+    def run_take_that_ends_late(*args):
+        real_run_take(*args)          # the take is "done"...
+        release.wait(timeout=10)      # ...but its job has not returned yet when the server stops
+
+    monkeypatch.setattr(api, "run", fake_run)
+    monkeypatch.setattr(api, "run_take", run_take_that_ends_late)
+    monkeypatch.setattr(api, "new_executor", lambda: ThreadExecutor())
+    with TestClient(api.app) as client:
+        wait_for(client, upload(client).json()["id"])
+
+    monkeypatch.setattr(api, "OUTPUT_DIR", tmp_path / "next-server")
+    monkeypatch.setattr(api, "run_take", real_run_take)
+    gate = threading.Event()
+    monkeypatch.setattr(api, "run", gated_run(gate))
+    with TestClient(api.app) as client:
+        first = upload(client).json()["id"]
+        second = upload(client).json()["id"]
+        wait_for(client, first, statuses=("running",))
+        release.set()                 # the old dispatcher's job returns now
+        deadline, statuses = time.time() + 0.5, set()
+        while time.time() < deadline:
+            statuses.add(client.get(f"/takes/{second}").json()["status"])
+            time.sleep(0.02)
+        gate.set()
+        wait_for(client, second)
+    assert statuses == {"queued"}, f"second take was {statuses} while the first was held"
+
+
+
 def test_delete_many_reports_each_outcome(client):
     done = upload(client).json()["id"]
     wait_for(client, done)
