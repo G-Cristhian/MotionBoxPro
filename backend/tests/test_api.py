@@ -300,6 +300,8 @@ def test_a_take_still_finishing_when_the_server_stops_does_not_join_the_next_ser
     monkeypatch.setattr(api, "new_executor", lambda: ThreadExecutor())
     with TestClient(api.app) as client:
         wait_for(client, upload(client).json()["id"])
+    old_dispatchers = [t for t in threading.enumerate() if "dispatch" in t.name and t.is_alive()]
+    assert old_dispatchers                # still waiting for its take's job to return
 
     monkeypatch.setattr(api, "OUTPUT_DIR", tmp_path / "next-server")
     monkeypatch.setattr(api, "run_take", real_run_take)
@@ -310,6 +312,9 @@ def test_a_take_still_finishing_when_the_server_stops_does_not_join_the_next_ser
         second = upload(client).json()["id"]
         wait_for(client, first, statuses=("running",))
         release.set()                 # the old dispatcher's job returns now
+        for thread in old_dispatchers:    # it must stop, not start serving this server's queue
+            thread.join(timeout=5)
+            assert not thread.is_alive(), "the stopped server's dispatcher is still running"
         deadline, statuses = time.time() + 0.5, set()
         while time.time() < deadline:
             statuses.add(client.get(f"/takes/{second}").json()["status"])
@@ -371,3 +376,37 @@ def test_status_file_is_written_atomically(output_dir):
     assert api.read_status(folder)["status"] == "running"
     (folder / "status.json").write_text("{not json")
     assert api.read_status(folder) is None
+
+
+def test_a_take_ending_after_a_restart_leaves_the_next_servers_queue_alone(output_dir, ids, monkeypatch, tmp_path):
+    # take ids repeat across servers in these tests; the old take's done callback used to pop the new
+    # server's entry for the same id, so DELETE of that queued take answered 409 instead of 204
+    real_run_take, release = api.run_take, threading.Event()
+
+    def run_take_that_ends_late(*args):
+        real_run_take(*args)
+        release.wait(timeout=10)
+
+    monkeypatch.setattr(api, "run", fake_run)
+    monkeypatch.setattr(api, "run_take", run_take_that_ends_late)
+    monkeypatch.setattr(api, "new_executor", lambda: ThreadExecutor())
+    with TestClient(api.app) as client:
+        old = upload(client).json()["id"]
+        wait_for(client, old)
+
+    monkeypatch.setattr(api, "OUTPUT_DIR", tmp_path / "next-server")
+    monkeypatch.setattr(api, "run_take", real_run_take)
+    monkeypatch.setattr(api, "new_take_id", lambda ids=iter([f"{old[:-4]}abce", old]): next(ids))
+    gate = threading.Event()
+    monkeypatch.setattr(api, "run", gated_run(gate))
+    with TestClient(api.app) as client:
+        running = upload(client).json()["id"]
+        wait_for(client, running, statuses=("running",))
+        queued = upload(client).json()["id"]
+        assert queued == old                  # the same id as the take still ending on the old server
+        release.set()
+        time.sleep(0.2)                       # its done callback fires now
+        assert client.delete(f"/takes/{queued}").status_code == 204
+        assert client.delete(f"/takes/{running}").status_code == 409   # still listed as running
+        gate.set()
+        wait_for(client, running)

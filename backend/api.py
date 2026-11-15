@@ -240,12 +240,13 @@ def mark_interrupted() -> None:
                           finished_at=now_iso())
 
 
-def dispatch(state) -> None:
-    """Dispatcher thread: runs queued takes on the pool, one at a time, in order."""
-    # this server's queue, read once: a later start (each test's TestClient) puts a new queue on the
-    # shared app.state, and a dispatcher still finishing a take would otherwise loop onto it and run
-    # a second take at the same time, never seeing the None that stops it
-    work = state.queue
+def dispatch(state, work: queue.Queue) -> None:
+    """
+    Dispatcher thread: runs queued takes on the pool, one at a time, in order. `work` is this
+    server's own queue, given at start: a later start (each test's TestClient) puts a new queue on
+    the shared app.state, and a dispatcher still finishing a take used to loop onto it and run a
+    second take at the same time, never seeing the None that stops it.
+    """
     while True:
         item = work.get()
         if item is None:
@@ -272,7 +273,8 @@ async def lifespan(app: FastAPI):
     app.state.executor = new_executor()
     app.state.jobs = {}  # take_id -> Future, so queued takes can be cancelled
     app.state.queue = queue.Queue()
-    dispatcher = threading.Thread(target=dispatch, args=(app.state,), daemon=True)
+    dispatcher = threading.Thread(target=dispatch, args=(app.state, app.state.queue), daemon=True,
+                                  name="take-dispatcher")
     dispatcher.start()
     yield
     for future in list(app.state.jobs.values()):
@@ -307,10 +309,11 @@ app.add_middleware(
 def submit(take_id: str, video_paths: list[str], height_m: float) -> None:
     folder = take_dir(take_id)
     future = Future()
-    app.state.jobs[take_id] = future
+    jobs = app.state.jobs  # this server's: a take ending after a restart must not touch the next one's
+    jobs[take_id] = future
 
     def finished(f: Future) -> None:
-        app.state.jobs.pop(take_id, None)
+        jobs.pop(take_id, None)
         if f.cancelled():
             return
         error = f.exception()
