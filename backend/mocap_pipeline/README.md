@@ -48,6 +48,14 @@ $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --out 
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --detector rtmpose --out output/rtm/out3d.json --calibration output/rtm/calibration.json
 ```
 
+## Arm and leg twist
+`--roll smooth|per-frame` picks how the `.bvh` twists the upper arms, forearms, thighs and shins about their bones, which joint positions alone cannot measure (default `smooth`, `config.ROLL`).
+
+- `smooth`: the previous frame's twist is carried forward with the smallest turn that follows the bone, then eased 15% a frame (`ROLL_PULL`) toward the natural twist. It never flips; a quick real twist shows up a few frames late.
+- `per-frame`: the natural twist alone, the smallest turn from the T-pose direction, so every frame stands on its own and two runs of the same pose always agree. It can turn quickly when a limb passes close to pointing back along its T-pose direction.
+
+Where MediaPipe sees the hand, the forearm's twist comes from the palm instead, whichever is chosen. The metrics record the choice as `rig.roll`.
+
 ## Choosing the smoother
 `--smoother savgol|butterworth` picks the stage 2c filter that removes jitter from the 3D joints (default `savgol`). Both live in `stage2_reconstruct/smooth.py`; the constants are in `config.py`.
 
@@ -102,6 +110,9 @@ Every run writes `out3d.metrics.json` (next to `--out`, also when the run fails 
 | `pose_raw`, `pose_final` | missing fraction overall and per joint, counting only the joints the detector can find (the others are listed under `joints_not_detected`), mean cameras per joint, before and after smoothing |
 | `rig.bone_lengths` | per bone: median length, standard deviation over the take and as a fraction; the cleanest precision number without ground truth |
 | `rig.unsolved_frames`, `rig.unsolved_frames_per_joint` | frames where a joint's rotation could not be worked out from the 3D joints (a bone of zero length, or its directions all on one line, as when one joint is triangulated metres off); the joint keeps its previous rotation there, the rest pose at the very start |
+| `rig.roll` | how arm and leg twist was chosen (`--roll`) |
+| `rig.feet_and_hands`, `rig.head` | per ankle, wrist and the head: frames whose rotation was measured from the heel and toe, the knuckles and palm, or the ears and nose, and frames that copied the bone above because those points were missing |
+| `rig.hand_points` | whether any hand was measured; false with RTMPose, whose body model has no hand points (the log says so) |
 | `timing` | seconds per stage and total |
 
 Reading it: calibration error under about 3 px and bone-length standard deviation under about 1 cm mean the setup worked. A camera with a much higher reprojection error than the others moved or has the wrong field of view. A high missing fraction on one joint means that joint was hidden from all but one camera. The API serves the file at `GET /takes/<id>/metrics.json`.
@@ -169,12 +180,14 @@ $ python -m mocap_pipeline.run_pipeline cam0.mp4 cam1.mp4 --height-m 1.75 --reca
 
 ---
 # Skeleton animation (.bvh)
-The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton: Hip (root), hips, knees, ankles, Spine, Thorax, Neck, Head, shoulders, elbows, wrists. Centimetres, Y up, character facing +Z; rotation channels Z X Y. It opens in Blender (File > Import > Motion Capture (.bvh)) and three.js's BVHLoader (the frontend viewer).
+The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton with a rotating head: Hip (root), hips, knees, ankles, Spine, Thorax, Neck, Head, shoulders, elbows, wrists, each with three rotation channels, and End Sites for the feet, hands and the top of the skull. Centimetres, Y up, character facing +Z; rotation channels Z X Y. It opens in Blender (File > Import > Motion Capture (.bvh)) and three.js's BVHLoader (the frontend viewer).
 
-- MediaPipe has no spine, neck or top of head, so they are approximated (see `joints.RIG_JOINT_SOURCES`): Spine halfway between hips and shoulders, Neck halfway between shoulders and ears, Head 2/3 of the shoulder-to-ear distance above the ears.
-- Bone lengths are fixed for the whole take: the median over all frames, left and right averaged.
+- MediaPipe has no spine, neck or top of head, so they are approximated (see `joints.RIG_JOINT_SOURCES`): Spine halfway between hips and shoulders, Neck halfway between shoulders and ears, Head at the centre of the ears, and the top of the skull (`HeadTop`, the head's End Site) 2/3 of the shoulder-to-ear distance above the ears. Files made before 14 November 2026 had no Head joint: the top of the skull was the Neck's End Site.
+- Bone lengths are fixed for the whole take: the median over all frames, left and right averaged. The foot and hand End Sites take the measured heel-to-toe and wrist-to-knuckles lengths, or 0.4 of the shin and forearm when never seen.
 - Frames where a joint is missing are filled from the neighbouring frames.
-- Twist along a limb can't be measured from joint positions, so arm twist follows the body's up direction and leg twist the hip line.
+- Feet point and flex: the ankle turns with the heel-to-toe direction. Hands bend at the wrist and the forearm turns with the palm (MediaPipe's index and pinky points); RTMPose has no hand points, so its hands follow the forearms. The head turns and nods with the ear line and the nose. A frame without those points copies the bone above, and the metrics count it.
+- Twist along a limb can't be measured from joint positions; `--roll` decides it (see "Arm and leg twist").
+- Each frame's angles are the one of the two equivalent Z X Y sets closest to the previous frame, so the numbers don't jump by 180 degrees when a joint passes 90 degrees on X.
 
 Stage 3 is based on [video2bvh](https://github.com/KevinLTT/video2bvh) (`bvh_skeleton/h36m_skeleton.py`, `bvh_helper.py`, `math3d.py`), MIT License, Copyright (c) 2020 KevinLTT. Its skeleton, bone-length rules, per-joint orientation rules and BVH writer were adapted to our Y-up data, with the rotation maths done by scipy. The license text is in the header of each `stage3_rig` file.
 
