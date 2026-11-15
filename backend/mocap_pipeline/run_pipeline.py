@@ -720,15 +720,26 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL) -> None:
     roll is how limb twist is chosen (rotations.ROLL_METHODS; config.ROLL).
     """
     rig_positions = skeleton.rig_joint_positions(pose)
+    details = skeleton.detail_points(pose)
     metrics.record(
         "rig.bone_lengths",
         metrics.bone_length_summary(rig_positions, RIG_JOINTS, RIG_PARENTS),
     )
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_positions))
-    root_positions, local_rotations, unsolved = rotations.solve_rotations(rig_positions, offsets, roll=roll)
+    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_positions, details))
+    root_positions, local_rotations, unsolved, copied = rotations.solve_rotations(
+        rig_positions, offsets, roll=roll, details=details)
     metrics.record("rig.roll", roll)
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
+    measured_from_details = {
+        n: {"measured": int(len(copied) - copied[:, i].sum()), "copied": int(copied[:, i].sum())}
+        for i, n in enumerate(rotating) if n in rotations.FOOT_RULES
+    }
+    metrics.record("rig.feet_and_hands", measured_from_details)
+    for n, c in measured_from_details.items():
+        if c["copied"]:
+            print(f"{n}: {c['copied']} of {len(copied)} frames had no usable points to measure it "
+                  "and copy the rotation of the bone above")
     held = int(unsolved.any(axis=1).sum())
     metrics.record("rig.unsolved_frames", held)
     metrics.record("rig.unsolved_frames_per_joint", per_joint)

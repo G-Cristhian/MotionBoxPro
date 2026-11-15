@@ -111,7 +111,7 @@ def test_arm_and_leg_passing_the_old_switch_turn_smoothly():
     # at the hip line. Every real step here is 1 degree of swing.
     rig = _sweep_through_vertical()
     for roll in ("smooth", "per-frame"):
-        _, local, unsolved = rotations.solve_rotations(rig, None, roll=roll)
+        _, local, unsolved, _ = rotations.solve_rotations(rig, None, roll=roll)
         assert not unsolved.any()
         steps = _steps(local)
         for name in LIMBS:
@@ -135,13 +135,13 @@ def test_per_frame_roll_ignores_history_and_smooth_roll_settles_on_it():
         _place_limb(rig_b[:-1], side + "Hip", side + "Knee", side + "Ankle", leg, leg, (0.42, 0.40))
     limbs = [ROTATING.index(n) for n in LIMBS]
 
-    _, a, _ = rotations.solve_rotations(rig_a, None, roll="per-frame")
-    _, b, _ = rotations.solve_rotations(rig_b, None, roll="per-frame")
+    _, a, _, _ = rotations.solve_rotations(rig_a, None, roll="per-frame")
+    _, b, _, _ = rotations.solve_rotations(rig_b, None, roll="per-frame")
     assert np.allclose(a[-1, limbs], b[-1, limbs], atol=1e-9)
 
     held = np.concatenate([rig_b, np.repeat(rig_b[-1:], 60, axis=0)])
-    _, smooth, _ = rotations.solve_rotations(held, None, roll="smooth")
-    _, natural, _ = rotations.solve_rotations(held, None, roll="per-frame")
+    _, smooth, _, _ = rotations.solve_rotations(held, None, roll="smooth")
+    _, natural, _, _ = rotations.solve_rotations(held, None, roll="per-frame")
     gap = _angle_between(smooth[-1, limbs], natural[-1, limbs])
     assert gap.max() < 1.0, dict(zip(LIMBS, gap.round(2)))
 
@@ -184,7 +184,69 @@ def test_limbs_still_relative_to_a_turning_body_keep_their_twist():
     hip = rig[0, RIG["Hip"]]
     turns = Rotation.from_rotvec(np.radians(6.0) * np.arange(90)[:, None] * up).as_matrix()
     spinning = hip + np.einsum("fij,rj->fri", turns, rig[0] - hip)
-    _, local, _ = rotations.solve_rotations(spinning, None, roll="smooth")
+    _, local, _, _ = rotations.solve_rotations(spinning, None, roll="smooth")
     limbs = [ROTATING.index(n) for n in LIMBS]
     drift = _angle_between(local[:, limbs], local[:1, limbs])
     assert drift.max() < 0.01, dict(zip(LIMBS, drift.max(axis=0).round(3)))
+
+
+# --- feet (check 1) ---------------------------------------------------------------
+
+from mocap_pipeline.joints import JOINT_INDEX                          # noqa: E402
+
+
+def _world(local, name):
+    """World rotation (F, 3, 3) of a rig joint from the local rotations, root first."""
+    from mocap_pipeline.joints import RIG_PARENTS
+    chain = []
+    while name is not None:
+        chain.append(name)
+        name = RIG_PARENTS[name]
+    world = np.tile(np.eye(3), (len(local), 1, 1))
+    for n in reversed(chain):
+        world = world @ local[:, ROTATING.index(n)]
+    return world
+
+
+def test_feet_point_and_flex_with_the_heel_and_toe(tmp_path):
+    # Check 1: the ankle used to copy the shin, so feet never pointed or flexed. Each
+    # frame here puts the left foot at a known angle to the shin, built in the shin's
+    # own frame (the knee joint's axes), so the ankle's local rotation must be exactly
+    # that angle: pointed down 30 degrees, toes lifted 20, turned out 15.
+    rig, _, _, _ = _standing(3)
+    _, local, _, _ = rotations.solve_rotations(rig, None)
+    knee = _world(local, "LeftKnee")
+    poses = [Rotation.from_euler("x", 30, degrees=True), Rotation.from_euler("x", -20, degrees=True),
+             Rotation.from_euler("y", 15, degrees=True)]
+    ankle = rig[:, RIG["LeftAnkle"]]
+    feet = np.stack([knee[f] @ poses[f].as_matrix() @ (0.0, 0.0, 1.0) for f in range(3)])
+    shin_up = knee[:, :, 1]
+    heel = ankle - 0.07 * shin_up - 0.03 * feet
+    details = {"LeftHeel": heel, "LeftToe": heel + 0.22 * feet,
+               "RightHeel": np.full((3, 3), np.nan), "RightToe": np.full((3, 3), np.nan)}
+
+    _, local, unsolved, copied = rotations.solve_rotations(rig, None, details=details)
+
+    left, right = ROTATING.index("LeftAnkle"), ROTATING.index("RightAnkle")
+    for f, expected in enumerate(poses):
+        error = _angle_between(local[f, left], expected.as_matrix())
+        assert error < 1.0, f"frame {f}: ankle off by {error:.2f} degrees"
+    assert not copied[:, left].any() and copied[:, right].all()
+    assert np.allclose(local[:, right], np.eye(3))       # no heel or toe: copies the shin
+    assert not unsolved[:, [left, right]].any()
+
+
+def test_missing_heel_or_toe_copies_the_shin_and_is_counted(tmp_path):
+    pose = Scene(routine=SHORT).truth_pose()
+    pose.points[10:20, JOINT_INDEX["LEFT_HEEL"]] = np.nan
+    pose.points[30:35, JOINT_INDEX["LEFT_FOOT_INDEX"]] = np.nan
+    rig = _export(pose, tmp_path / "feet.bvh", "smooth")
+    F = len(pose.points)
+    assert rig["feet_and_hands"]["LeftAnkle"] == {"measured": F - 15, "copied": 15}
+    assert rig["feet_and_hands"]["RightAnkle"] == {"measured": F, "copied": 0}
+
+    _, _, motion = bvh_reader.read_bvh(str(tmp_path / "feet.bvh"))
+    columns = 3 + 3 * ROTATING.index("LeftAnkle")
+    left_ankle = motion[:, columns:columns + 3]
+    assert np.allclose(left_ankle[10:20], 0.0, atol=1e-6) and np.allclose(left_ankle[30:35], 0.0, atol=1e-6)
+    assert np.abs(left_ankle[40:]).max() > 1.0           # measured frames really rotate

@@ -149,8 +149,9 @@ def main() -> None:
     print("\nStage 3 (skeleton, rotations, BVH) on the realistic 3-camera result, read back with forward kinematics\n")
     scene, pose = keep
     rig_pos = skeleton.rig_joint_positions(pose)
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_pos))
-    root, local, _ = rotations.solve_rotations(rig_pos, offsets)
+    details = skeleton.detail_points(pose)
+    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_pos, details))
+    root, local, _, _ = rotations.solve_rotations(rig_pos, offsets, details=details)
     euler = rotations.to_euler_degrees(local, bvh_writer.ROTATION_ORDER)
     path = args.bvh
     bvh_writer.write_bvh(path, offsets, root, euler, pose.fps)

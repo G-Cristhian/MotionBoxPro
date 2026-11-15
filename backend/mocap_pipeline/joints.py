@@ -83,6 +83,18 @@ RIG_PARENTS = {
 }
 RIG_JOINTS = list(RIG_PARENTS)
 
+# Points stage 3 reads beyond the rig joints, for the rotations of the feet
+# (stage3_rig/rotations.py, FOOT_RULES). RTMPose fills HEEL and FOOT_INDEX
+# from its heel and big toe (stage1_keypoints/backends.py). Unlike rig joints
+# they are not filled where missing: a frame without them copies the parent's
+# rotation, and the run counts those frames.
+RIG_DETAIL_SOURCES = {
+    "LeftHeel":  ["LEFT_HEEL"],
+    "LeftToe":   ["LEFT_FOOT_INDEX"],
+    "RightHeel": ["RIGHT_HEEL"],
+    "RightToe":  ["RIGHT_FOOT_INDEX"],
+}
+
 # Rig joints written as a BVH "End Site" (a position only, no rotation of its
 # own), like video2bvh's HeadEndSite. Other leaf joints (ankles, wrists) get an
 # End Site added after them, 0.4 x their own bone length long.

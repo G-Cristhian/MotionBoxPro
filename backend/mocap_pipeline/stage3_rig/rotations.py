@@ -29,7 +29,14 @@ How (video2bvh's approach): every joint's orientation is built from two
 directions measured in the pose, e.g. the hips from the hip line (left/right)
 and the spine (up). The T-pose has every joint frame equal to the identity,
 so that measured frame IS the joint's world rotation. Joints whose only child
-is an End Site (ankles, wrists) copy their parent's rotation.
+is an End Site (wrists, for now) copy their parent's rotation.
+
+Feet: the ankle's orientation comes from the heel-to-toe direction (its z
+axis, forward in the T-pose) and the shin (its y axis, knee above ankle), so
+the foot points and flexes (FOOT_RULES). A frame without the heel or toe
+copies the shin's rotation as before, and solve_rotations says which frames;
+a frame where they are seen but give no direction (on one point, or the foot
+along the shin) keeps the previous rotation like any unsolvable joint.
 
 Limbs (upper arms, forearms, thighs, shins) are different: the bone gives
 their direction, but the twist (roll) about the bone can't be measured from
@@ -93,6 +100,13 @@ LIMB_RULES = {
     "RightElbow":    ("x", ("RightElbow", "RightWrist")),
 }
 ROLL_METHODS = ("smooth", "per-frame")
+# joints measured from detail points (joints.RIG_DETAIL_SOURCES), same form as
+# FRAME_RULES; where those points are missing the joint copies its parent.
+# Ankle: z (forward in the T-pose) from heel to toe, y from the ankle up the shin.
+FOOT_RULES = {
+    "RightAnkle": (("z", ("RightToe", "RightHeel")), ("y", ("RightKnee", "RightAnkle"))),
+    "LeftAnkle":  (("z", ("LeftToe", "LeftHeel")), ("y", ("LeftKnee", "LeftAnkle"))),
+}
 # below this |sin| between primary and secondary (about 11.5 degrees) the
 # secondary is treated as parallel, too unreliable to fix the joint's twist
 PARALLEL_SIN = 0.2
@@ -250,31 +264,42 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull):
     return out, solved
 
 
-def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: float = config.ROLL_PULL):
+def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: float = config.ROLL_PULL,
+                    details: dict | None = None):
     """
       1. Root (Hip): orientation from the hip line and the spine; root
          position = Hip position.
       2. Torso joints: orientation from FRAME_RULES. Limb joints (LIMB_RULES):
          the bone's direction plus the twist from `roll` ("smooth" or
          "per-frame", see _limb_local; `pull` is the smooth method's pull
-         toward the natural roll per frame). Ankles and wrists copy their
-         parent's.
+         toward the natural roll per frame). Ankles: FOOT_RULES, from the
+         detail points in `details` ({name: (F, 3)}, skeleton.detail_points;
+         NaN where missing). Wrists copy their parent's.
       3. Local rotation = inverse(parent world rotation) x world rotation.
       4. Frames where a joint can't be solved keep its previous local
          rotation (the rest pose before its first solved frame); its world
          rotation, which its children are measured against, follows from that.
     Returns (root_positions (F, 3), local_rotations (F, J, 3, 3), unsolved
-    (F, J) bool, True where step 4 was used) with J the rotating joints
-    (RIG_JOINTS minus RIG_END_SITES) in RIG_JOINTS order.
+    (F, J) bool, True where step 4 was used, copied (F, J) bool, True where a
+    joint in FOOT_RULES was missing its detail points and copied its parent)
+    with J the rotating joints (RIG_JOINTS minus RIG_END_SITES) in RIG_JOINTS
+    order.
     rest_offsets is not needed here: the T-pose frames are all the identity.
     """
     if roll not in ROLL_METHODS:
         raise ValueError(f"roll must be one of {ROLL_METHODS}, got {roll!r}")
     index = {name: i for i, name in enumerate(RIG_JOINTS)}
+    details = details or {}
+    F = len(rig_positions)
+
+    def point(name):
+        if name in index:
+            return rig_positions[:, index[name]]
+        return details.get(name, np.full((F, 3), np.nan))
 
     def vec(pair):
         to, frm = pair
-        return rig_positions[:, index[to]] - rig_positions[:, index[frm]]
+        return point(to) - point(frm)
 
     body_up = vec(("Neck", "Thorax"))
     body_left = vec(("LeftShoulder", "RightShoulder"))
@@ -283,6 +308,7 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     local = np.empty((len(rig_positions), len(rotating), 3, 3))
     unsolved = np.zeros((len(rig_positions), len(rotating)), dtype=bool)
+    copied = np.zeros((len(rig_positions), len(rotating)), dtype=bool)
     world = {}
 
     # RIG_JOINTS lists parents first, so world[parent] is final when a child needs it
@@ -293,6 +319,22 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
             local[:, r], solved = _limb_local(world[parent], vec(pair), axis, roll, pull)
             world[name] = world[parent] @ local[:, r]
             unsolved[:, r] = ~solved
+            continue
+        if name in FOOT_RULES:
+            (pa, pv), (sa, sv) = FOOT_RULES[name]
+            primary, secondary = vec(pv), vec(sv)
+            # points missing (no camera saw them): copy the parent, as before feet were measured
+            seen = np.isfinite(primary).all(axis=1) & np.isfinite(secondary).all(axis=1)
+            nowhere = np.full((F, 3), np.nan)        # no fallback direction
+            measured, ok = _frame_from_axes(pa, primary, sa, secondary, nowhere)
+            measured = np.where(ok[:, None, None], measured, np.eye(3))
+            relative = np.transpose(world[parent], (0, 2, 1)) @ measured
+            relative = np.where(ok[:, None, None], relative, np.eye(3))
+            # points seen but giving no direction (a one-frame glitch): hold, like every other joint
+            local[:, r] = _hold(relative, ok | ~seen)
+            world[name] = world[parent] @ local[:, r]
+            copied[:, r] = ~seen
+            unsolved[:, r] = seen & ~ok
             continue
         if name in FRAME_RULES:
             (pa, pv), (sa, sv) = FRAME_RULES[name]
@@ -313,7 +355,7 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
             world[name] = world[parent] @ local[:, r]
         unsolved[:, r] = ~solved
 
-    return rig_positions[:, index["Hip"]].copy(), local, unsolved
+    return rig_positions[:, index["Hip"]].copy(), local, unsolved, copied
 
 
 def to_euler_degrees(local_rotations, order: str = "ZXY"):

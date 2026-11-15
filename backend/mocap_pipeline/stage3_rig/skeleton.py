@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..joints import JOINT_INDEX, RIG_END_SITES, RIG_JOINT_SOURCES, RIG_JOINTS, RIG_PARENTS
+from ..joints import JOINT_INDEX, RIG_DETAIL_SOURCES, RIG_END_SITES, RIG_JOINT_SOURCES, RIG_JOINTS, RIG_PARENTS
 from ..schemas import Pose3D
 
 # T-pose direction of each bone, from its parent joint to the joint (video2bvh's
@@ -52,12 +52,21 @@ REST_DIRECTIONS = {
     "RightElbow":    (-1, 0, 0),
     "RightWrist":    (-1, 0, 0),
 }
-# End Sites added after the leaf joints: (direction, fraction of the joint's own bone length)
+# End Sites added after the leaf joints: (direction, fraction of the joint's own bone
+# length). The fraction is the fallback: where END_SITE_POINTS can be measured, the
+# End Site is that long instead (bone_lengths).
 END_SITE_DIRECTIONS = {
-    "RightAnkle": ((0, 0, 1), 0.4),     # foot, pointing forward
+    "RightAnkle": ((0, 0, 1), 0.4),     # foot, pointing forward: heel to toe
     "LeftAnkle":  ((0, 0, 1), 0.4),
     "LeftWrist":  ((1, 0, 0), 0.4),     # hand, along the forearm
     "RightWrist": ((-1, 0, 0), 0.4),
+}
+
+# End Site -> the two detail points (joints.RIG_DETAIL_SOURCES) whose median
+# distance is its length
+END_SITE_POINTS = {
+    "RightAnkle": ("RightHeel", "RightToe"),
+    "LeftAnkle":  ("LeftHeel", "LeftToe"),
 }
 
 
@@ -99,11 +108,26 @@ def rig_joint_positions(pose: Pose3D):
     return _fill_missing(rig)
 
 
-def bone_lengths(rig_positions):
+def detail_points(pose: Pose3D) -> dict[str, np.ndarray]:
+    """
+    The points in joints.RIG_DETAIL_SOURCES, averaged like rig joints but NOT
+    filled where missing: {name: (F, 3)}, NaN on frames where any source
+    joint is missing.
+    """
+    return {name: np.mean([pose.points[:, JOINT_INDEX[s]] for s in sources], axis=0)
+            for name, sources in RIG_DETAIL_SOURCES.items()}
+
+
+def bone_lengths(rig_positions, details: dict[str, np.ndarray] | None = None):
     """
     For each joint with a parent (joints.RIG_PARENTS), the MEDIAN over all
     frames of its distance to the parent. Left and right versions of a bone
     are averaged so the skeleton is symmetric. Returns {joint_name: length_m}.
+    With details (detail_points), also "<joint>EndSite" for each End Site in
+    END_SITE_POINTS: the median distance between its two points over the
+    frames that have both, averaged over left and right where both sides
+    have it; an End Site never measured is left out (rest_pose_offsets then
+    uses its fallback fraction).
     """
     index = {name: i for i, name in enumerate(RIG_JOINTS)}
     raw = {}
@@ -122,6 +146,21 @@ def bone_lengths(rig_positions):
                 length = (length + raw[other + name[len(side):]]) / 2
 
         lengths[name] = length
+
+    measured = {}
+    for name, (a, b) in END_SITE_POINTS.items():
+        if details is None or a not in details or b not in details:
+            continue
+        d = np.linalg.norm(details[b] - details[a], axis=1)
+        d = d[np.isfinite(d)]
+        if len(d):
+            measured[name] = float(np.median(d))
+    for name, length in measured.items():
+        for side, other in (("Left", "Right"), ("Right", "Left")):
+            mirror = other + name[len(side):]
+            if name.startswith(side) and mirror in measured:
+                length = (length + measured[mirror]) / 2
+        lengths[name + "EndSite"] = length
 
     return lengths
 
@@ -142,6 +181,7 @@ def rest_pose_offsets(lengths):
 
     for name, (direction, fraction) in END_SITE_DIRECTIONS.items():
         if name not in RIG_END_SITES:
-            offsets[name + "EndSite"] = tuple(np.array(direction, dtype=float) * fraction * lengths[name])
+            length = lengths.get(name + "EndSite", fraction * lengths[name])
+            offsets[name + "EndSite"] = tuple(np.array(direction, dtype=float) * length)
             
     return offsets
