@@ -41,6 +41,11 @@ index (its z axis: forward in the T-pose, palms down, thumbs forward). The
 forearm's twist then comes from the palm too (PALM_RULES), so turning the
 palm turns the forearm and the wrist only bends. RTMPose's body model has no
 hand points, so its hands keep copying the forearm.
+Head: a joint at the centre of the ears, its orientation from the ear line
+(x, right to left) and the nose (z, forward), relative to the Neck. No
+correction for the nose sitting below the ears: on the real three-iPhone
+take of 14 November 2026 (RTMPose) the nose sat a median 5 degrees above the
+line square to the neck, so the head reads level when looking ahead.
 A frame without the detail points copies the parent's rotation, as before
 these joints were measured, and solve_rotations says which frames; a frame
 where they are seen but give no direction (on one point, or the foot along
@@ -66,6 +71,8 @@ neck onto one line) keeps that joint's previous rotation, or the rest pose
 before its first solvable frame. solve_rotations says which frames.
 """
 from __future__ import annotations
+
+from typing import NamedTuple
 
 import numpy as np
 
@@ -113,11 +120,13 @@ ROLL_METHODS = ("smooth", "per-frame")
 # Ankle: z (forward in the T-pose) from heel to toe, y from the ankle up the shin.
 # Wrist: x along the hand like the forearm (so the right hand's points from the
 # knuckles to the wrist), z across the palm from pinky to index.
+# Head: x along the ear line, z from the centre of the ears toward the nose.
 DETAIL_RULES = {
     "RightAnkle": (("z", ("RightToe", "RightHeel")), ("y", ("RightKnee", "RightAnkle"))),
     "LeftAnkle":  (("z", ("LeftToe", "LeftHeel")), ("y", ("LeftKnee", "LeftAnkle"))),
     "LeftWrist":  (("x", ("LeftKnuckles", "LeftWrist")), ("z", ("LeftIndex", "LeftPinky"))),
     "RightWrist": (("x", ("RightWrist", "RightKnuckles")), ("z", ("RightIndex", "RightPinky"))),
+    "Head":       (("x", ("LeftEar", "RightEar")), ("z", ("Nose", "Head"))),
 }
 FOOT_RULES = {n: DETAIL_RULES[n] for n in ("RightAnkle", "LeftAnkle")}
 HAND_RULES = {n: DETAIL_RULES[n] for n in ("LeftWrist", "RightWrist")}
@@ -395,6 +404,19 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
     return rig_positions[:, index["Hip"]].copy(), local, unsolved, copied
 
 
+def world_rotations(local_rotations):
+    """
+    (F, J, 3, 3) local rotations of the rotating joints (solve_rotations order)
+    -> their world rotations, each parent's world rotation times the local one.
+    """
+    rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
+    world = np.empty_like(local_rotations)
+    for r, name in enumerate(rotating):
+        parent = RIG_PARENTS[name]
+        world[:, r] = local_rotations[:, r] if parent is None else world[:, rotating.index(parent)] @ local_rotations[:, r]
+    return world
+
+
 def to_euler_degrees(local_rotations, order: str = "ZXY"):
     """
     Euler angles in the channel order written to the BVH header, using
@@ -436,3 +458,37 @@ def to_euler_degrees(local_rotations, order: str = "ZXY"):
         out[f] = np.where(take_second[:, None], second, first)
 
     return out
+
+
+class Rig(NamedTuple):
+    """Everything stage 3 works out from a pose (solve_rig)."""
+    positions: np.ndarray       # (F, R, 3) rig joint positions, RIG_JOINTS order
+    offsets: dict               # rest offsets for the BVH (skeleton.rest_pose_offsets), metres
+    root: np.ndarray            # (F, 3) root position
+    local: np.ndarray           # (F, J, 3, 3) local rotations of the rotating joints
+    unsolved: np.ndarray        # (F, J) bool, held frames (solve_rotations)
+    copied: np.ndarray          # (F, J) bool, frames copying the parent (solve_rotations)
+
+
+def solve_rig(pose, roll: str = config.ROLL, pull: float = config.ROLL_PULL) -> Rig:
+    """
+    Stage 3 from a Pose3D up to the numbers the BVH needs: rig joint positions
+    and detail points (skeleton), bone lengths and rest offsets, rotations
+    (solve_rotations), and the skull top's End Site placed where it sits in
+    the head's own frame (skeleton.end_site_in_joint_frame), since it turns
+    with the head.
+    """
+    from . import skeleton
+
+    positions = skeleton.rig_joint_positions(pose)
+    details = skeleton.detail_points(pose)
+    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(positions, details))
+    root, local, unsolved, copied = solve_rotations(positions, offsets, roll=roll, pull=pull, details=details)
+
+    rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
+    head = rotating.index("Head")
+    offsets["HeadTop"] = skeleton.end_site_in_joint_frame(
+        world_rotations(local)[:, head],
+        positions[:, RIG_JOINTS.index("HeadTop")] - positions[:, RIG_JOINTS.index("Head")],
+        float(np.linalg.norm(offsets["HeadTop"])), frames=~copied[:, head])
+    return Rig(positions, offsets, root, local, unsolved, copied)

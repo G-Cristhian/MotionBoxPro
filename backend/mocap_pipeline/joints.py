@@ -28,7 +28,7 @@ CALIBRATION_JOINTS = [
     "LEFT_KNEE", "RIGHT_KNEE", "LEFT_ANKLE", "RIGHT_ANKLE",
 ]
 
-# Stage 3 rig: the 17-joint Human3.6M (H36M) skeleton, as used by video2bvh
+# Stage 3 rig: the 17-joint Human3.6M (H36M) skeleton, as used by video2bvh, plus a rotating head
 # (github.com/KevinLTT/video2bvh, bvh_skeleton/h36m_skeleton.py, MIT License).
 #
 # Rig joint -> how it is computed from the MediaPipe joints: a list is the
@@ -37,7 +37,10 @@ CALIBRATION_JOINTS = [
 # Approximations (MediaPipe has no spine, neck or top-of-head landmarks):
 #   Spine = halfway between the hip centre and the shoulder centre (thorax)
 #   Neck  = halfway between the thorax and the centre of the ears
-#   Head  = top of the head: the centre of the ears, raised along the
+#   Head  = the centre of the ears, where the head turns (H36M's Head was the
+#           top of the head and did not rotate; changed 2026-11-14 so the
+#           head can turn and nod, decision "1a" in the build's SPEC.md)
+#   HeadTop = top of the head: the centre of the ears, raised along the
 #           thorax-to-ears line by 2/3 of that distance (~12 cm on an adult)
 RIG_JOINT_SOURCES = {
     "Hip":           ["LEFT_HIP", "RIGHT_HIP"],
@@ -50,7 +53,8 @@ RIG_JOINT_SOURCES = {
     "Spine":         ["LEFT_HIP", "RIGHT_HIP", "LEFT_SHOULDER", "RIGHT_SHOULDER"],
     "Thorax":        ["LEFT_SHOULDER", "RIGHT_SHOULDER"],
     "Neck":          ["LEFT_SHOULDER", "RIGHT_SHOULDER", "LEFT_EAR", "RIGHT_EAR"],
-    "Head":          {"LEFT_EAR": 5 / 6, "RIGHT_EAR": 5 / 6,
+    "Head":          ["LEFT_EAR", "RIGHT_EAR"],
+    "HeadTop":       {"LEFT_EAR": 5 / 6, "RIGHT_EAR": 5 / 6,
                       "LEFT_SHOULDER": -1 / 3, "RIGHT_SHOULDER": -1 / 3},
     "LeftShoulder":  ["LEFT_SHOULDER"],
     "LeftElbow":     ["LEFT_ELBOW"],
@@ -74,6 +78,7 @@ RIG_PARENTS = {
     "Thorax": "Spine",
     "Neck": "Thorax",
     "Head": "Neck",
+    "HeadTop": "Head",
     "LeftShoulder": "Thorax",
     "LeftElbow": "LeftShoulder",
     "LeftWrist": "LeftElbow",
@@ -84,7 +89,7 @@ RIG_PARENTS = {
 RIG_JOINTS = list(RIG_PARENTS)
 
 # Points stage 3 reads beyond the rig joints, for the rotations of the feet
-# and hands (stage3_rig/rotations.py, DETAIL_RULES). RTMPose fills HEEL and
+# hands and head (stage3_rig/rotations.py, DETAIL_RULES). RTMPose fills HEEL and
 # FOOT_INDEX from its heel and big toe (stage1_keypoints/backends.py); its
 # 26-point model has no hand points, so its hands are never measured. Knuckles
 # is the centre of MediaPipe's index and pinky landmarks. Unlike rig joints
@@ -101,9 +106,12 @@ RIG_DETAIL_SOURCES = {
     "RightIndex":    ["RIGHT_INDEX"],
     "RightPinky":    ["RIGHT_PINKY"],
     "RightKnuckles": ["RIGHT_INDEX", "RIGHT_PINKY"],
+    "Nose":     ["NOSE"],
+    "LeftEar":  ["LEFT_EAR"],
+    "RightEar": ["RIGHT_EAR"],
 }
 
 # Rig joints written as a BVH "End Site" (a position only, no rotation of its
 # own), like video2bvh's HeadEndSite. Other leaf joints (ankles, wrists) get an
-# End Site added after them, 0.4 x their own bone length long.
-RIG_END_SITES = ["Head"]
+# End Site added after them (stage3_rig/skeleton.py, END_SITE_DIRECTIONS).
+RIG_END_SITES = ["HeadTop"]

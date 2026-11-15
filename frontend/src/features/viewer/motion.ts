@@ -23,11 +23,17 @@ export interface Motion {
   fps: number
 }
 
-/** BVH joint name (the pipeline's H36M skeleton) -> viewport joint id used by the rig parts */
+/**
+ * BVH joint name (the pipeline's H36M skeleton) -> viewport joint id used by the rig parts.
+ * Files made since 14 November 2026 have a rotating Head joint (centre of the ears) whose end
+ * point is the top of the skull; older files end the Neck with that point (NeckEnd), so both
+ * names map to the head and either kind of file plays.
+ */
 const BVH_PART_JOINTS: Record<string, string> = {
   Hip: 'pelvis',
   Thorax: 'chest',
   Neck: 'neck',
+  Head: 'head',
   NeckEnd: 'head',
   LeftShoulder: 'l-shoulder',
   LeftElbow: 'l-elbow',

@@ -35,7 +35,7 @@ from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
                                         check_rtmpose_device, joints_provided)
 from .stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
-from .stage3_rig import bvh_writer, rotations, skeleton
+from .stage3_rig import bvh_writer, rotations
 from .joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
 from .stage2_reconstruct.iphone_camera import (
     is_iphone_video,
@@ -721,15 +721,13 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | N
     pose_model is the stage 1 detector that made the pose, if known; it only
     names the cause in the log when the take has no hand points.
     """
-    rig_positions = skeleton.rig_joint_positions(pose)
-    details = skeleton.detail_points(pose)
+    rig = rotations.solve_rig(pose, roll=roll)
+    rig_positions, offsets, root_positions = rig.positions, rig.offsets, rig.root
+    local_rotations, unsolved, copied = rig.local, rig.unsolved, rig.copied
     metrics.record(
         "rig.bone_lengths",
         metrics.bone_length_summary(rig_positions, RIG_JOINTS, RIG_PARENTS),
     )
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_positions, details))
-    root_positions, local_rotations, unsolved, copied = rotations.solve_rotations(
-        rig_positions, offsets, roll=roll, details=details)
     metrics.record("rig.roll", roll)
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
@@ -737,7 +735,8 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | N
         n: {"measured": int(len(copied) - copied[:, i].sum()), "copied": int(copied[:, i].sum())}
         for i, n in enumerate(rotating) if n in rotations.DETAIL_RULES
     }
-    metrics.record("rig.feet_and_hands", measured_from_details)
+    metrics.record("rig.feet_and_hands", {n: c for n, c in measured_from_details.items() if n != "Head"})
+    metrics.record("rig.head", measured_from_details["Head"])
     hand_points = any(measured_from_details[n]["measured"] for n in rotations.HAND_RULES)
     metrics.record("rig.hand_points", hand_points)
     if not hand_points:

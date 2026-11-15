@@ -312,3 +312,55 @@ def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(t
     for side in ("Left", "Right"):
         c = 3 + 3 * ROTATING.index(side + "Wrist")
         assert np.allclose(motion[:, c:c + 3], 0.0, atol=1e-6)
+
+
+# --- head (checks 4 and 8) --------------------------------------------------------
+
+def test_head_turns_and_nods_on_its_own_joint():
+    # Check 4: the head was a point on top of the skull with no rotation. It is now a joint
+    # at the centre of the ears, its x axis along the ear line (right to left) and its z
+    # axis toward the nose. Frames built in the neck's own frame: looking ahead, turned 45
+    # degrees to the performer's left, nodded 20 degrees down. The neck must not change.
+    rig, _, _, _ = _standing(3)
+    _, local, _, _ = rotations.solve_rotations(rig, None)
+    neck = _world(local, "Neck")
+    turns = [np.eye(3), Rotation.from_euler("y", 45, degrees=True).as_matrix(),
+             Rotation.from_euler("x", 20, degrees=True).as_matrix()]
+    head = np.stack([neck[f] @ turns[f] for f in range(3)])
+    centre = rig[:, RIG["Head"]]
+    details = {"LeftEar": centre + 0.09 * head[:, :, 0], "RightEar": centre - 0.09 * head[:, :, 0],
+               "Nose": centre + 0.10 * head[:, :, 2]}
+
+    _, local, unsolved, copied = rotations.solve_rotations(rig, None, details=details)
+
+    h, n = ROTATING.index("Head"), ROTATING.index("Neck")
+    for f, expected in enumerate(turns):
+        error = _angle_between(local[f, h], expected)
+        assert error < 1.0, f"frame {f}: head off by {error:.2f} degrees"
+    assert _angle_between(local[:, n], local[:1, n]).max() < 1e-6
+    assert not unsolved[:, h].any() and not copied[:, h].any()
+
+    # no nose: the head copies the neck, and that is counted
+    details["Nose"] = np.full((3, 3), np.nan)
+    _, local, _, copied = rotations.solve_rotations(rig, None, details=details)
+    assert copied[:, h].all() and np.allclose(local[:, h], np.eye(3))
+
+
+def test_bvh_has_the_head_as_a_joint_with_the_skull_top_as_its_end(tmp_path):
+    # Check 8, file side: the head is a rotating JOINT whose End Site is the top of the skull,
+    # forward kinematics puts both where the rig has them, and the metrics count the head.
+    pose = Scene(routine=SHORT).truth_pose()
+    path = tmp_path / "head.bvh"
+    rig_metrics = _export(pose, path, "smooth")
+    text = path.read_text()
+    assert "JOINT Head" in text
+    assert text.index("JOINT Head") > text.index("JOINT Neck")
+    assert rig_metrics["head"] == {"measured": len(pose.points), "copied": 0}
+
+    fk = bvh_reader.joint_positions(str(path))
+    rig = skeleton.rig_joint_positions(pose)
+    assert np.linalg.norm(fk["Head"] - rig[:, RIG["Head"]], axis=1).max() < 0.03
+    top = fk["Head_end"]
+    assert np.linalg.norm(top - rig[:, RIG["HeadTop"]], axis=1).max() < 0.03
+    ears = (pose.points[:, JOINT_INDEX["LEFT_EAR"]] + pose.points[:, JOINT_INDEX["RIGHT_EAR"]]) / 2
+    assert np.allclose(rig[:, RIG["Head"]], ears)

@@ -21,7 +21,7 @@ Stage 3a: turn 33 loose points into a skeleton with fixed bone lengths.
 Input : cleaned Pose3D (metres, Y up).
 Output: rig joint positions per frame + one constant length per bone.
 
-The rig is the 17-joint H36M skeleton (joints.RIG_JOINTS). Axes: +Y up,
+The rig is the 17-joint H36M skeleton plus a rotating head (joints.RIG_JOINTS). Axes: +Y up,
 +X the performer's left, +Z the way they face in the T-pose.
 """
 from __future__ import annotations
@@ -45,6 +45,7 @@ REST_DIRECTIONS = {
     "Thorax":        (0, 1, 0),
     "Neck":          (0, 1, 0),
     "Head":          (0, 1, 0),
+    "HeadTop":       (0, 1, 0),
     "LeftShoulder":  (1, 0, 0),
     "LeftElbow":     (1, 0, 0),
     "LeftWrist":     (1, 0, 0),
@@ -192,3 +193,25 @@ def rest_pose_offsets(lengths):
             offsets[name + "EndSite"] = tuple(np.array(direction, dtype=float) * length)
             
     return offsets
+
+
+def end_site_in_joint_frame(joint_world, vectors, length, frames=None):
+    """
+    The offset of an End Site that is fixed to its joint but not along the
+    joint's rest direction: the average direction of `vectors` (F, 3, joint
+    to end point, world) as seen in the joint's own frame (joint_world, its
+    world rotations (F, 3, 3)), times `length`. frames (F,) bool limits the
+    average to those frames (all when None or none are True). Used for the top
+    of the skull, which turns with the head: the head's facing comes from the
+    nose, so in its own frame the skull top leans by however far the nose sits
+    below or above the ear line (about 24 degrees back on the synthetic
+    performer, a few degrees on real takes). Returns (x, y, z) in metres.
+    """
+    local = np.einsum("fji,fj->fi", joint_world, vectors)
+    local /= np.maximum(np.linalg.norm(local, axis=1, keepdims=True), 1e-12)
+    use = np.isfinite(local).all(axis=1)
+    if frames is not None and (use & frames).any():
+        use &= frames
+    direction = local[use].mean(axis=0)
+    direction /= np.linalg.norm(direction)
+    return tuple(direction * length)
