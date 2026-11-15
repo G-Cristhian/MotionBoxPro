@@ -49,6 +49,8 @@ let chosenKey = '[]' // the chosen videos in camera order (path, size, last chan
 let chooseSeq = 0 // the latest folder choice; an older one that finishes late is dropped
 let checkSeq = 0 // the latest check; a check whose selection has changed since is dropped
 let checking = false
+let choosing = false // a chosen folder is still being read: Run and Check wait for it
+let verifying = false // Run or Check is reading the take's folder again before it starts
 let outDir = ''
 let viewer: BvhViewer | null = null
 let lastOptions: RunOptions | null = null
@@ -102,10 +104,91 @@ function renderVideos(): void {
     videoList.append(li)
   })
   const chosen = picked.filter((p) => p.use).length
-  runButton.disabled = chosen < 2
-  checkButton.disabled = chosen < 1 || checking
+  updateButtons()
   setupError.textContent = picked.length && chosen < 2 ? 'Pick at least two videos.' : ''
   selectionChanged()
+}
+
+function updateButtons(): void {
+  const chosen = picked.filter((p) => p.use).length
+  // while a folder is being read the list on screen may be about to change, so nothing starts from it
+  const reading = choosing || verifying
+  runButton.disabled = chosen < 2 || reading
+  checkButton.disabled = chosen < 1 || checking || reading
+}
+
+/**
+ * Applies a fresh listing of the take's own folder (videoDir) to the list: files still there keep their
+ * tick and place, files gone from the folder leave it, new ones go in name order (or last, if the list
+ * was ordered by hand), and the output folder stays. Returns the note naming every file that came, went
+ * or was replaced. With no videos left the list empties: listing them still would let Run start on
+ * files that are gone. The caller re-renders, which clears typed clap times if the chosen videos changed.
+ */
+function refreshTake(videos: VideoFile[]): string {
+  if (!videos.length) {
+    picked = []
+    return `No .mov or .mp4 files left in ${videoDir}: they were moved or deleted.`
+  }
+  const byPath = new Map(videos.map((v) => [v.path, v]))
+  const removed = picked.filter((p) => !byPath.has(p.path))
+  const replaced = picked.filter((p) => {
+    const now = byPath.get(p.path)
+    return now !== undefined && (now.bytes !== p.bytes || now.modifiedMs !== p.modifiedMs)
+  })
+  const kept = picked.filter((p) => byPath.has(p.path)).map((p) => ({ ...byPath.get(p.path)!, use: p.use }))
+  const added = videos.filter((v) => !picked.some((p) => p.path === v.path)).map((v) => ({ ...v, use: true }))
+  const nameOrder = (a: VideoFile, b: VideoFile) => a.name.localeCompare(b.name, undefined, { numeric: true })
+  const reordered = kept.some((p, i) => i > 0 && nameOrder(kept[i - 1], p) > 0)
+  if (!reordered) {
+    // name order is camera order (filming.md section 8): a file copied in late takes its place
+    picked = [...kept, ...added].sort(nameOrder)
+  } else {
+    // the user set the order by hand, so a new file cannot be placed for them: it goes last, said loudly
+    picked = [...kept, ...added]
+  }
+  const changes: string[] = []
+  if (removed.length) changes.push(`Removed ${removed.map((v) => v.name).join(', ')} (no longer in the folder).`)
+  if (replaced.length) changes.push(`Replaced ${replaced.map((v) => v.name).join(', ')} (changed since the folder was read).`)
+  if (added.length) {
+    changes.push(`Added ${added.map((v) => v.name).join(', ')}${reordered ? ' at the end of the list: check the camera order.' : ' in name order.'}`)
+  }
+  return changes.join(' ')
+}
+
+/**
+ * Before Run or Check: reads the take's folder again, since a video can be replaced, trimmed or removed
+ * after the folder was chosen (fixed after a failed run, say). If the chosen videos changed, the list
+ * refreshes as choosing the folder again would (typed clap times clear with their note, the check
+ * result hides) and the answer is false: nothing starts, so no time typed for the old file reaches the
+ * new one. A change to unticked files only is noted and does not stop it.
+ */
+async function takeStillMatches(): Promise<boolean> {
+  if (!videoDir) return true
+  const dir = videoDir
+  const seq = chooseSeq
+  const key = chosenKey
+  verifying = true
+  updateButtons()
+  let videos: VideoFile[]
+  try {
+    videos = await backend.listVideos(dir)
+  } catch (e) {
+    folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
+    return false
+  } finally {
+    verifying = false
+    updateButtons()
+  }
+  // another folder was chosen meanwhile: that choice redraws the list
+  if (seq !== chooseSeq || dir !== videoDir) return false
+  const note = refreshTake(videos)
+  if (note) folderError.textContent = note
+  renderVideos()
+  if (chosenKey === key) return true
+  if (!setupError.textContent) {
+    setupError.textContent = 'The videos changed since the folder was read: check the list and the clap times, then press again.'
+  }
+  return false
 }
 
 /**
@@ -133,6 +216,8 @@ $('choose').addEventListener('click', async () => {
   if (!dir) return
   const seq = ++chooseSeq
   folderError.textContent = ''
+  choosing = true
+  updateButtons()
   // read the new folder before touching the page, so a folder that cannot be read, or another folder
   // with no videos (the folder above the take, say), leaves the last take as it was
   let videos: VideoFile[]
@@ -143,43 +228,20 @@ $('choose').addEventListener('click', async () => {
   } catch (e) {
     if (seq === chooseSeq) folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
     return
+  } finally {
+    // only the latest choice ends the wait: an older one finishing first changes nothing on the page
+    if (seq === chooseSeq) {
+      choosing = false
+      updateButtons()
+    }
   }
   if (seq !== chooseSeq) return
-  if (!videos.length && dir === videoDir) {
-    // the take's own videos were moved or deleted: listing them still would let Run start on files
-    // that are gone, so the list empties (Run and Check turn off, typed clap times clear with a note)
-    picked = []
-    folderError.textContent = `No .mov or .mp4 files left in ${dir}: they were moved or deleted.`
-    renderVideos()
-    return
-  }
-  if (!videos.length) {
+  if (dir === videoDir) {
+    // choosing the same folder again refreshes the list (refreshTake), the note naming what changed
+    folderError.textContent = refreshTake(videos)
+  } else if (!videos.length) {
     folderError.textContent = `No .mov or .mp4 files in ${dir}.${picked.length ? ' The take below is unchanged.' : ''}`
     return
-  }
-  if (dir === videoDir) {
-    // choosing the same folder again refreshes the list: files still there keep their tick and place,
-    // files gone from the folder leave it, new ones go at the end, and a typed output folder stays;
-    // the message names every file that came or went
-    const byPath = new Map(videos.map((v) => [v.path, v]))
-    const removed = picked.filter((p) => !byPath.has(p.path))
-    const kept = picked.filter((p) => byPath.has(p.path)).map((p) => ({ ...byPath.get(p.path)!, use: p.use }))
-    const added = videos.filter((v) => !picked.some((p) => p.path === v.path)).map((v) => ({ ...v, use: true }))
-    const nameOrder = (a: VideoFile, b: VideoFile) => a.name.localeCompare(b.name, undefined, { numeric: true })
-    const reordered = kept.some((p, i) => i > 0 && nameOrder(kept[i - 1], p) > 0)
-    if (!reordered) {
-      // name order is camera order (filming.md section 8): a file copied in late takes its place
-      picked = [...kept, ...added].sort(nameOrder)
-    } else {
-      // the user set the order by hand, so a new file cannot be placed for them: it goes last, said loudly
-      picked = [...kept, ...added]
-    }
-    const changes: string[] = []
-    if (removed.length) changes.push(`Removed ${removed.map((v) => v.name).join(', ')} (no longer in the folder).`)
-    if (added.length) {
-      changes.push(`Added ${added.map((v) => v.name).join(', ')}${reordered ? ' at the end of the list: check the camera order.' : ' in name order.'}`)
-    }
-    folderError.textContent = changes.join(' ')
   } else {
     videoDir = dir
     folderLabel.textContent = dir
@@ -302,6 +364,7 @@ checkButton.addEventListener('click', async () => {
     return
   }
   setupError.textContent = ''
+  if (!(await takeStillMatches())) return
   const seq = ++checkSeq
   const key = chosenKey
   const thresholdText = $<HTMLInputElement>('clap-threshold').value
@@ -318,7 +381,7 @@ checkButton.addEventListener('click', async () => {
     offLog()
     checking = false
     checkButton.textContent = 'Check the videos'
-    checkButton.disabled = chosenVideos().length < 1
+    updateButtons()
   }
   // a result for other videos, or another threshold, would vouch for a check nobody ran
   if (seq === checkSeq && key === chosenKey && thresholdText === $<HTMLInputElement>('clap-threshold').value) renderCheck(result)
@@ -401,7 +464,9 @@ backend.onProgress((p) => {
   latestProgress = p
 })
 
-runButton.addEventListener('click', () => {
+runButton.addEventListener('click', async () => {
+  // a video replaced since the folder was read must not get the clap times typed for the old one
+  if (!(await takeStillMatches())) return
   const options = readOptions()
   if (typeof options === 'string') {
     setupError.textContent = options

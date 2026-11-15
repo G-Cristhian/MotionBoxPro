@@ -19,7 +19,12 @@ export function parseClapTimes(text: string, videos: number): number[] | null | 
   // after it ("1,5, 2,5,") does not hide it, and ",5" (half a second, written the decimal-comma
   // way) is one too: split, they would pass as wrong times whenever the count happened to match
   const decimalComma = (g: string) => /^(\d+,|,+)\d+$/.test(g.replace(/,+$/, ''))
-  if (trimmed.split(/[\s;]+/).some(decimalComma)) return DECIMAL_COMMA_HINT
+  const group = trimmed.split(/[\s;]+/).find(decimalComma)
+  if (group !== undefined) {
+    // "10,20" may as well be two whole seconds: say how to write that too, with the user's own numbers
+    const pair = group.replace(/,+$/, '').match(/^(\d+),(\d+)$/)
+    return pair ? `${DECIMAL_COMMA_HINT} If ${pair[0]} is two times, put a space after the comma (${pair[1]}, ${pair[2]}).` : DECIMAL_COMMA_HINT
+  }
   const pieces = trimmed.split(/[\s,;]+/).filter(Boolean)
   const times = pieces.map(Number)
   if (pieces.some((p, i) => !PLAIN_SECONDS.test(p) || !isFinite(times[i]))) {
