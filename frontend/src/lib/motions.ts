@@ -34,6 +34,11 @@ export interface ApiMotionVersion {
   /** why the render failed, when it did */
   error: string
   created_at: string
+  /**
+   * while the version waits for one of the server's render slots: its place in the server-wide line,
+   * 1 = next to start. null once it has a slot (or never needed one)
+   */
+  queue_position: number | null
 }
 
 /** A motion as the Django API returns it. */
@@ -101,9 +106,12 @@ export async function listMotions(): Promise<Motion[]> {
   return body.map(toMotion)
 }
 
-/** One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's. */
-export async function getMotion(uuid: string): Promise<ApiMotion> {
-  return djangoJson<ApiMotion>(`${BASE}${uuid}/`)
+/**
+ * One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's,
+ * and when `signal` aborts first (e.g. AbortSignal.timeout).
+ */
+export async function getMotion(uuid: string, signal?: AbortSignal): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${uuid}/`, { signal })
 }
 
 /** Creates a motion. With a projectId it goes into that project; with null it goes into none. */

@@ -240,15 +240,15 @@ def mark_interrupted() -> None:
                           finished_at=now_iso())
 
 
-def dispatch(state, work: queue.Queue) -> None:
+def dispatch(state, jobs: queue.Queue) -> None:
     """
-    Dispatcher thread: runs queued takes on the pool, one at a time, in order. `work` is this
-    server's own queue, given at start: a later start (each test's TestClient) puts a new queue on
-    the shared app.state, and a dispatcher still finishing a take used to loop onto it and run a
-    second take at the same time, never seeing the None that stops it.
+    Dispatcher thread: runs queued takes on the pool, one at a time, in order. It reads only the
+    queue it was started with, never state.queue: a later server start in the same process (the
+    tests start one per test) replaces state.queue, and a dispatcher still busy with a take when its
+    server stopped would otherwise miss its stop signal and run the next server's takes too.
     """
     while True:
-        item = work.get()
+        item = jobs.get()
         if item is None:
             return
         future, args = item
@@ -272,14 +272,13 @@ async def lifespan(app: FastAPI):
     mark_interrupted()
     app.state.executor = new_executor()
     app.state.jobs = {}  # take_id -> Future, so queued takes can be cancelled
-    app.state.queue = queue.Queue()
-    dispatcher = threading.Thread(target=dispatch, args=(app.state, app.state.queue), daemon=True,
-                                  name="take-dispatcher")
+    jobs = app.state.queue = queue.Queue()
+    dispatcher = threading.Thread(target=dispatch, args=(app.state, jobs), daemon=True)
     dispatcher.start()
     yield
     for future in list(app.state.jobs.values()):
         future.cancel()
-    app.state.queue.put(None)
+    jobs.put(None)
     stop_workers(app.state.executor)
 
 

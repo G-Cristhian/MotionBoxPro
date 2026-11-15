@@ -28,6 +28,7 @@ opt_einsum==3.4.0
 packaging==26.3
 pandas==3.0.6
 pillow==12.3.0
+psutil==7.2.2
 psycopg2==2.9.13
 pycparser==3.11
 pyparsing==3.3.3
