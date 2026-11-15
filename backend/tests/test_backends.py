@@ -3,6 +3,7 @@ Stage 1 pose backends: the Halpe-26 -> MediaPipe joint mapping, picking the
 performer, the RTMPose backend's frame handling with a fake model in
 place of rtmlib (no model download needed), and its ONNX Runtime threads.
 """
+import contextlib
 import os
 
 import numpy as np
@@ -561,3 +562,24 @@ def test_prefetch_lock_is_released_when_the_download_fails(tmp_path, monkeypatch
         backends.prefetch_rtmpose_models("balanced")
     with open(os.path.join(backends.rtmpose_cache_dir(), backends.RTMPOSE_LOCK_FILE), "a+b") as f:
         assert backends._try_lock(f)
+
+
+def test_prefetch_deletes_the_leftover_only_once_it_holds_the_lock(tmp_path, monkeypatch):
+    # deleting tmp before locking would pull another run's unpack out from under it
+    pytest.importorskip("rtmlib")
+    from rtmlib.tools import file as rtmlib_file
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))
+    leftover = os.path.join(backends.rtmpose_cache_dir(), "tmp")
+    os.makedirs(os.path.join(leftover, "0"))
+    there_when_locking = []
+    real_lock = backends.rtmpose_cache_lock
+
+    @contextlib.contextmanager
+    def watched_lock():
+        there_when_locking.append(os.path.isdir(leftover))
+        with real_lock():
+            yield
+    monkeypatch.setattr(backends, "rtmpose_cache_lock", watched_lock)
+    monkeypatch.setattr(rtmlib_file, "download_checkpoint", lambda url: url)
+    backends.prefetch_rtmpose_models("balanced")
+    assert there_when_locking == [True] and not os.path.exists(leftover)
