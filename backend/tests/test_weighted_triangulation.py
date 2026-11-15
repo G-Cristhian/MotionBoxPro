@@ -327,8 +327,8 @@ def test_noise_scale_and_threshold():
     points, conf, _ = _stacked(scene)
     p2, c2 = points.reshape(3, -1, 2), conf.reshape(3, -1)
     out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
-    # residuals of a 3-view fit are smaller than the noise itself (the fit absorbs part of it)
-    assert all(0.4 * 2.0 < s < 1.1 * 2.0 for s in out.noise_scale_px)
+    # corrected for what the fit absorbs (test_noise_scale_estimates_the_true_noise holds the tight bound)
+    assert all(0.8 * 2.0 < s < 1.2 * 2.0 for s in out.noise_scale_px)
     np.testing.assert_allclose(out.threshold_px, 1.345 * np.asarray(out.noise_scale_px))
     fixed = wt.triangulate_points(p2, c2, scene.rig().cameras, replace(wt.ARMS["C"], threshold_px=5.0))
     np.testing.assert_allclose(fixed.threshold_px, 5.0)
@@ -400,3 +400,264 @@ def test_runner_end_to_end_on_one_cell():
     report = ev.markdown(summary, {"run": "t", "commit": "x", "started": "now", "seconds": 1.0, "jobs": 1,
                                    "quick": True, "seeds1": 2, "seeds2": 2, "equivalence": ["L3: PASS"]})
     assert "## S2" in report and "Decision rule for S2" in report
+
+
+# ---- slice 7: fixes from the scan of 3feb583 (2026-11-14) ----------------------------------
+# Finding numbers refer to _share/work/CS472_Mocap/2026-11-14-d004-scan-results.md.
+
+CLEAN = Noise(pixel_sigma=1.5)
+
+
+def _flat(scene):
+    points, conf, _ = _stacked(scene)
+    n = points.shape[0]
+    return points.reshape(n, -1, 2), conf.reshape(n, -1)
+
+
+@pytest.mark.parametrize("angles,lo,hi", [((0, -60, 60), 0.9, 1.1), ((-20, -65, 20, 65), 0.9, 1.1)])
+def test_noise_scale_estimates_the_true_noise(angles, lo, hi):
+    """Finding 1: residuals are corrected for what the fit absorbs, so s is the pixel noise itself."""
+    scene = Scene(routine=SHORT, angles_deg=angles, noise=Noise(pixel_sigma=2.0), seed=0)
+    p2, c2 = _flat(scene)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    assert not out.robust_skipped
+    assert all(lo * 2.0 < s < hi * 2.0 for s in out.noise_scale_px), out.noise_scale_px
+    np.testing.assert_allclose(out.threshold_px, 1.345 * np.asarray(out.noise_scale_px))
+
+
+def test_robust_reweighting_is_skipped_without_joints_seen_three_times():
+    """Finding 1: two phones give no joint with 3 views, so there is no noise estimate and no reweighting."""
+    scene = Scene(routine=SHORT, angles_deg=(-35, 35), noise=CLEAN, seed=0)
+    p2, c2 = _flat(scene)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    assert out.robust_skipped
+    assert out.noise_scale_px == [None, None] and out.threshold_px == [None, None]
+    assert (out.robust_weight[out.used] == 1.0).all()
+    assert (out.robust_weight_axes[out.used] == 1.0).all()
+    # a fixed threshold needs no estimate, so it still reweights
+    fixed = wt.triangulate_points(p2, c2, scene.rig().cameras, replace(wt.ARMS["C"], threshold_px=1.0))
+    assert not fixed.robust_skipped and (fixed.robust_weight[fixed.used] < 1.0).any()
+
+
+def test_robust_costs_little_on_clean_data():
+    """Finding 1: with no outliers, C should be about as good as A (it was 1.7% worse on 3 phones)."""
+    ratios = []
+    for seed in (0, 1):
+        scene = Scene(routine=SHORT, noise=CLEAN, seed=seed)
+        p2, c2 = _flat(scene)
+        truth = scene.truth().reshape(-1, 3)
+        a = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["A"]).points3d
+        c = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"]).points3d
+        ratios.append(np.nanmean(np.linalg.norm(c - truth, axis=1)) / np.nanmean(np.linalg.norm(a - truth, axis=1)))
+    assert np.mean(ratios) < 1.01, ratios
+
+
+def _with_x_errors(scene, cam=1, every=7, px=10.0):
+    """Clean points with a pure x error on one camera's every 7th point (under the 15 px drop limit)."""
+    p2, c2 = _flat(scene)
+    hit = np.zeros(p2.shape[:2], dtype=bool)
+    hit[cam, ::every] = True
+    hit &= np.isfinite(p2[..., 0])
+    p2 = p2.copy()
+    p2[hit, 0] += px
+    return p2, c2, hit
+
+
+def test_robust_weights_are_per_axis():
+    """Finding 1: an error along x down-weights that view's x equation, not its y equation."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=0.5), seed=0)
+    p2, c2, hit = _with_x_errors(scene)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    w = out.robust_weight_axes
+    assert w.shape == p2.shape
+    assert np.median(w[hit & out.used][:, 0]) < 0.3
+    assert np.median(w[hit & out.used][:, 1]) == 1.0
+    np.testing.assert_allclose(out.robust_weight[out.used], w[out.used].mean(axis=-1))
+
+
+def _huber(e, k):
+    return np.where(e <= k, 1.0, k / e)
+
+
+def test_reported_robust_weights_follow_the_final_points():
+    """Finding 1 (Fable's note): the weights reported are those of the final solve, not one round older."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=0.5), seed=1)
+    p2, c2, _ = _with_x_errors(scene)
+    cams = scene.rig().cameras
+    out = wt.triangulate_points(p2, c2, cams, wt.ARMS["C"])
+    pix, _ = wt.project(out.points3d, cams)
+    e = np.abs(p2 - pix)
+    k = np.asarray(out.threshold_px, float)[:, None, None]
+    ok = out.used & ~out.failed[None, :]
+    expected = _huber(e, k)
+    np.testing.assert_allclose(out.robust_weight_axes[ok], expected[ok], atol=1e-6)
+    assert (out.robust_weight_axes[ok] < 0.5).any()           # not trivially all ones
+
+
+def test_a_dropped_view_is_solved_again_as_if_it_had_never_been_there():
+    """Finding 1: after the drop, weights and depth factors are recomputed, not carried over."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.0, outlier=0.02, outlier_px=60.0), seed=2)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+    opts = replace(wt.ARMS["C"], threshold_px=3.0)             # a fixed threshold: no pooled estimate to move
+    out = wt.triangulate_points(p2, c2, cams, opts)
+    dropped = np.isfinite(p2[..., 0]) & ~out.gated & ~out.used
+    assert out.views_dropped > 0 and dropped.any()
+    removed = p2.copy()
+    removed[dropped] = np.nan
+    again = wt.triangulate_points(removed, c2, cams, opts)
+    np.testing.assert_array_equal(np.isnan(out.points3d), np.isnan(again.points3d))
+    assert np.nanmax(np.abs(out.points3d - again.points3d)) < 1e-9
+
+
+def test_huber_and_cauchy_weight_formulas():
+    """Finding 4: the IRLS weight formulas themselves."""
+    e = np.array([0.0, 0.5, 1.0, 2.0, 4.0, np.nan])
+    np.testing.assert_allclose(wt._robust_weight(e, 1.0, "huber"), [1, 1, 1, 0.5, 0.25, 0])
+    np.testing.assert_allclose(wt._robust_weight(e, 1.0, "cauchy"), [1, 0.8, 0.5, 0.2, 1 / 17, 0])
+    np.testing.assert_allclose(wt._robust_weight(np.array([3.0]), 2.0, "huber"), [2 / 3])
+
+
+def test_weighting_changes_the_answer_through_the_full_path():
+    """Finding 4: B and D use the scores (a test that called dlt() directly missed B turning into A)."""
+    scene = Scene(routine=SHORT, noise=Noise(**UNEVEN, score_model="spread", score_link=0.7), seed=0)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+    res = {a: wt.triangulate_points(p2, c2, cams, wt.ARMS[a]) for a in "ABCD"}
+    for weighted, plain in (("B", "A"), ("D", "C")):
+        both = np.isfinite(res[weighted].points3d[:, 0]) & np.isfinite(res[plain].points3d[:, 0])
+        assert np.median(np.linalg.norm(res[weighted].points3d[both] - res[plain].points3d[both], axis=1)) > 1e-4
+        r = res[weighted]
+        np.testing.assert_allclose(r.base_weight[r.used], np.clip(c2, 0, 1)[r.used])
+    assert (res["A"].base_weight[res["A"].used] == 1.0).all()
+
+
+def test_depth_correction_lowers_the_pixel_error():
+    """Finding 4: the correction must bring the answer closer in pixels (the inverse factor makes it worse)."""
+    scene = Scene(routine=SHORT, distance_m=(2.5, 4.0, 5.5), noise=Noise(pixel_sigma=1.5), seed=0)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+
+    def sq_px(p3):
+        pix, _ = wt.project(p3, cams)
+        return np.nanmean(np.sum((p2 - pix) ** 2, axis=-1))
+
+    corrected = wt.triangulate_points(p2, c2, cams, wt.Options(drop_worst=False, depth_correction=True)).points3d
+    assert sq_px(corrected) < 0.95 * sq_px(wt.dlt(p2, cams))
+
+
+@pytest.mark.parametrize("angles", [(-35, 35), (0, -60, 60), (-20, -65, 20, 65)])
+def test_option_a_reproduces_todays_triangulation_with_the_gate_firing(angles):
+    """Finding 4: the parity check with scores under 0.5, so the shared gate is exercised too."""
+    scene = Scene(routine=SHORT, angles_deg=angles, seed=5,
+                  noise=Noise(**UNEVEN, dropout=0.02, outlier=0.02, score_model="spread", score_link=0.7))
+    kps, rig = scene.synced_keypoints(), scene.rig()
+    today = triangulate.triangulate_sequence(kps, rig)
+    ours, result = wt.triangulate_sequence_weighted(kps, rig, wt.ARMS["A"])
+    has_point = np.isfinite(np.stack([k.points for k in kps])[..., 0]).reshape(len(angles), -1)
+    assert result.gated[has_point].mean() > 0.02             # the gate fired on real views, not only dropouts
+    np.testing.assert_array_equal(np.isnan(today.points), np.isnan(ours.points))
+    assert np.nanmax(np.abs(today.points - ours.points)) < 1e-6
+    np.testing.assert_array_equal(today.num_views, ours.num_views)
+
+
+def test_a_nan_confidence_is_kept_as_today():
+    """Finding 5: triangulate.py gates with confidence < 0.5, which keeps a NaN score; so must A."""
+    scene = Scene(routine=SHORT, noise=REALISTIC, seed=0)
+    kps, rig = scene.synced_keypoints(), scene.rig()
+    kps[1].confidence[: kps[1].confidence.shape[0] // 3] = np.nan
+    today = triangulate.triangulate_sequence(kps, rig)
+    ours, result = wt.triangulate_sequence_weighted(kps, rig, wt.ARMS["A"])
+    np.testing.assert_array_equal(today.num_views, ours.num_views)
+    np.testing.assert_array_equal(np.isnan(today.points), np.isnan(ours.points))
+    assert np.nanmax(np.abs(today.points - ours.points)) < 1e-6
+    # a weighted version uses such a view at full weight (no score to scale it by), and records 1
+    _, b = wt.triangulate_sequence_weighted(kps, rig, wt.ARMS["B"])
+    nan_view = np.isnan(np.stack([k.confidence for k in kps]).reshape(3, -1)) & b.used
+    assert nan_view.any() and (b.base_weight[nan_view] == 1.0).all()
+
+
+# runner: findings 2, 3, 6 and 7
+
+def test_joint_classes_follow_the_views_that_reach_triangulation():
+    """Finding 2: a joint is hit if any view that passes the gate carries an outlier (or a swap)."""
+    pts = np.zeros((2, 4, 2))
+    pts[1, 3] = np.nan                                       # view missing: its label does not count
+    conf = np.array([[0.9, 0.9, 0.3, 0.9], [0.9, 0.9, 0.9, 0.9]])   # cam 0 point 2 is gated
+    labels = {"outlier": np.array([[True, False, True, False], [False, False, False, True]]),
+              "swap": np.array([[False, False, False, False], [True, True, False, False]])}
+    cls = ev.joint_classes(pts, conf, labels)
+    np.testing.assert_array_equal(cls["outlier"], [True, False, False, False])
+    np.testing.assert_array_equal(cls["swap"], [True, True, False, False])
+    np.testing.assert_array_equal(cls["clean"], [False, False, True, True])
+
+
+def test_error_summary_splits_by_class_and_adds_p99():
+    err = np.array([[0.001, 0.002, 0.100, np.nan]])
+    mask = np.isfinite(err)
+    classes = {"clean": np.array([[True, True, False, True]]), "outlier": np.array([[False, False, True, False]]),
+               "swap": np.array([[False, False, False, False]])}
+    s = ev.error_summary(err, mask, classes)
+    assert s["classes"]["clean"] == {"mpjpe_mm": pytest.approx(1.5), "n": 2}
+    assert s["classes"]["outlier"] == {"mpjpe_mm": pytest.approx(100.0), "n": 1}
+    assert s["classes"]["swap"] == {"mpjpe_mm": None, "n": 0}
+    assert s["p99_mm"] == pytest.approx(np.quantile([1.0, 2.0, 100.0], 0.99))
+
+
+def _fake_part2(seed, failed=False, model="S2"):
+    task = {"quick": True, "model": model, "layout": "L3", "level": "realistic", "seed": seed}
+    if failed:
+        return {"task": task, "calibration_failed": "RuntimeError: no"}
+    arm = {"aligned_raw_mm": 10.0, "aligned_smoothed_mm": 9.0, "world_frame_mm": 50.0, "height_err_cm": 1.0,
+           "cam_err_cm": 5.0, "cam_err_aligned_cm": 2.0, "missing_pct": 1.0, "aligned_raw_fair_mm": 10.0 + seed}
+    return {"task": task, "calib_s": 1.0, "calib_px": 2.0, "arms": {a: dict(arm) for a in ev.MAIN_ARMS}}
+
+
+META = {"run": "t", "commit": "x", "started": "now", "seconds": 1.0, "jobs": 1, "quick": True,
+        "seeds1": 2, "seeds2": 3, "equivalence": ["L3: PASS"]}
+
+
+def test_part2_shows_the_scenes_it_really_used():
+    """Findings 3 and 7: failed calibrations are counted in the row and the header; part II alone still reports."""
+    r2 = [_fake_part2(0), _fake_part2(1, failed=True), _fake_part2(2)]
+    summary = ev.summarise([], r2)
+    cell = summary["part2"]["S2|L3|realistic"]
+    assert cell["seeds"] == 3 and cell["seeds_used"] == 2 and cell["calibrations_failed"] == 1
+    assert cell["seeds_used_list"] == [0, 2]
+    report = ev.markdown(summary, dict(META, part="2"))
+    assert "Part I not run" in report
+    assert "## S2" in report and "2 of 3" in report          # the row shows used of requested
+    assert "Part II scenes used: 2 of 3 (1 calibration failed" in report
+    assert "## S3" not in report and "Diagnostics" not in report     # no part I sections without part I
+
+
+def test_lowest_link_from_which_b_helps_at_every_stronger_link():
+    """Finding 6: the bar is the link above which B keeps helping, not the first link where it happens to."""
+    rows = lambda flags: [{"link": l, "B_helps": f} for l, f in zip(ev.S3_LINKS, flags)]
+    assert ev.lowest_link_b_helps_from(rows([False, True, False, True, True])) == 0.75
+    assert ev.lowest_link_b_helps_from(rows([True, True, True, True, True])) == 0.0
+    assert ev.lowest_link_b_helps_from(rows([True, True, True, True, False])) is None
+    assert ev.lowest_link_b_helps_from([]) is None
+
+
+def test_runner_reports_the_new_columns():
+    """Findings 2 and 6 end to end on one quick cell: classes, p99, dropped shares, half-width, gate share."""
+    t1 = [{"quick": True, "model": "S2", "layout": "L3", "level": "realistic", "seed": s, "side_checks": False}
+          for s in (0, 1)]
+    t1 += [{"quick": True, "model": "S3", "link": 0.5, "layout": "L3", "level": "stressed", "seed": s,
+            "side_checks": False} for s in (0, 1)]
+    r1 = [ev.run_part1(t) for t in t1]
+    rec = r1[0]["arms"]["C"]
+    assert set(rec["fair"]["classes"]) == {"clean", "outlier", "swap"}
+    assert rec["fair"]["classes"]["outlier"]["n"] > 0 and rec["fair"]["classes"]["swap"]["n"] > 0
+    assert 0 <= rec["diag"]["outlier_dropped_pct"] <= 100
+    summary = ev.summarise(r1, [])
+    arm = summary["part1"]["S2|L3|realistic"]["arms"]["C"]
+    assert arm["outlier_mm"] > arm["clean_mm"] and "p99_mm" in arm and arm["outlier_joint_pct"] > 0
+    assert "gated_pct" in summary["s3"]["stressed"]["rows"][0]
+    report = ev.markdown(summary, dict(META, part="1"))
+    assert "views still used" in report and "outlier views dropped %" in report
+    assert "own joints" in report
+    assert "MPJPE by joint class" in report
+    assert "95% range half-width" in report                  # printed whether or not it resolves the bar
+    assert "Part II not run" in report

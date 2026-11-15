@@ -16,7 +16,9 @@ alternatives on exactly the same data:
   D  B and C together
 
 Every option shares today's confidence gate (views below
-TRIANGULATION_MIN_CONFIDENCE are ignored), the rule that a joint needs two
+TRIANGULATION_MIN_CONFIDENCE are ignored; as in triangulate.py, a NaN score
+is not below it, so that view is kept, and a weighted option gives it
+weight 1), the rule that a joint needs two
 views, and the final step that drops a joint still more than
 MAX_REPROJECTION_ERROR_PX off. With weighting and reweighting off, the
 result matches triangulate_sequence to well under a micrometre
@@ -33,12 +35,25 @@ a near one. The depth correction (Hartley and Sturm 1997, "Triangulation",
 section 5.2) rescales each view's rows by focal length / depth from the
 previous estimate, which turns the algebraic error into pixels.
 
-The robust threshold is tune * s for each camera, where s = MAD / 0.6745 of
-that camera's signed x and y residuals after a first unweighted pass over
-all the points passed in, and tune = 1.345 (MathWorks robustfit and
-statsmodels HuberT defaults: about 95% efficient under Gaussian error).
-Using per-axis residuals and one s per camera rather than per point (three
-or four views are too few for a median) is our choice, not the sources'.
+Robust reweighting works per axis: each view's x row and y row get their own
+Huber (or Cauchy) weight from that axis's reprojection error, the textbook
+one-dimensional case. The threshold is tune * s for each camera, with tune
+= 1.345 (MathWorks robustfit and statsmodels HuberT defaults: about 95%
+efficient under Gaussian error) and s an estimate of the camera's pixel
+noise per axis: MAD / 0.6745 of its signed x and y residuals after a first
+unweighted pass over all the points passed in. A fit absorbs part of the
+noise (2n equations, 3 unknowns for a joint seen n times), so each residual
+is first multiplied by sqrt(2n / (2n - 3)), and only joints seen by 3 or
+more cameras are used: a 2-view fit leaves 1 degree of freedom in 4, far
+too little to read the noise from. A camera with fewer than
+MIN_NOISE_SAMPLES such residuals gets no estimate and is not reweighted;
+when no camera has one (two phones), robust reweighting is skipped and
+Result.robust_skipped says so (the depth correction still applies). A
+fixed threshold_px needs no estimate. The correction is standard
+least-squares reasoning (expected residual sum of squares = (equations -
+unknowns) x variance); we have not found a source that applies it to
+triangulation. One s per camera rather than per point (three or four views
+are too few for a median) is our choice, not the sources'.
 
 numpy only: no jax, no aniposelib, no OpenCV.
 """
@@ -54,6 +69,7 @@ from ..schemas import Camera, CameraRig, Keypoints2D, Pose3D
 HUBER_TUNE = 1.345        # robustfit / statsmodels default for Huber
 CAUCHY_TUNE = 2.385       # robustfit default for Cauchy
 MAD_TO_SIGMA = 0.6745     # median absolute deviation of a unit Gaussian
+MIN_NOISE_SAMPLES = 20    # residuals (x and y counted apart) a camera needs for its noise estimate
 
 
 @dataclass(frozen=True)
@@ -117,13 +133,16 @@ class Result:
     used: np.ndarray                # bool: view passed the gate and was not dropped
     gated: np.ndarray               # bool: view had a point but its confidence was under the gate
     base_weight: np.ndarray         # the confidence weight (1 when unweighted), 0 where not used
-    robust_weight: np.ndarray       # final robust weight (1 when not robust), 0 where not used
+    robust_weight: np.ndarray       # mean of the two axis weights below, 0 where not used
+    robust_weight_axes: np.ndarray  # (n_cams, n_points, 2) robust weight of the x and y rows at the
+                                    # final points (1 when not robust), 0 where not used
     residual_px: np.ndarray         # final reprojection error in pixels, NaN where not used
     mean_error_px: np.ndarray       # (n_points,) mean over used views, NaN under 2 views
     failed: np.ndarray              # (n_points,) dropped by the final check or too few views
     views_dropped: int = 0
-    noise_scale_px: list = field(default_factory=list)     # per camera, robust options only
-    threshold_px: list = field(default_factory=list)       # per camera, robust options only
+    noise_scale_px: list = field(default_factory=list)     # per camera, robust options only; None: no estimate
+    threshold_px: list = field(default_factory=list)       # per camera, robust options only; None: not reweighted
+    robust_skipped: bool = False    # robust option asked for, but no camera had a noise estimate
 
 
 # ---- geometry ------------------------------------------------------------------------
@@ -164,18 +183,23 @@ def _focal(cameras: list[Camera]) -> np.ndarray:
 def _solve(norm: np.ndarray, row_weight: np.ndarray, M: np.ndarray) -> np.ndarray:
     """
     Weighted DLT for every point at once. norm (n_cams, N, 2) normalised
-    points, NaN where missing; row_weight (n_cams, N), 0 to leave a view out.
-    Returns (N, 3), NaN where fewer than two views have weight.
+    points, NaN where missing; row_weight (n_cams, N) for both of a view's
+    rows, or (n_cams, N, 2) for its x row and y row apart; a view counts only
+    if both its weights are finite and above 0. Returns (N, 3), NaN where
+    fewer than two views have weight.
     """
     n_cams, n = norm.shape[:2]
-    ok = np.isfinite(norm[..., 0]) & np.isfinite(row_weight) & (row_weight > 0)
-    w = np.where(ok, row_weight, 0.0)
+    row_weight = np.asarray(row_weight, float)
+    if row_weight.ndim == 2:
+        row_weight = np.repeat(row_weight[..., None], 2, axis=-1)
+    ok = np.isfinite(norm[..., 0]) & np.all(np.isfinite(row_weight) & (row_weight > 0), axis=-1)
+    w = np.where(ok[..., None], row_weight, 0.0)
     x = np.where(ok, norm[..., 0], 0.0)
     y = np.where(ok, norm[..., 1], 0.0)
     # rows (n_cams, N, 2, 4): x * M[2] - M[0] and y * M[2] - M[1]
     rx = x[..., None] * M[:, None, 2, :] - M[:, None, 0, :]
     ry = y[..., None] * M[:, None, 2, :] - M[:, None, 1, :]
-    A = np.stack([rx, ry], axis=2) * w[..., None, None]
+    A = np.stack([rx, ry], axis=2) * w[..., None]
     A = A.transpose(1, 0, 2, 3).reshape(n, 2 * n_cams, 4)
     out = np.full((n, 3), np.nan)
     good = ok.sum(axis=0) >= 2
@@ -207,6 +231,25 @@ def _residuals(points3d, points, used, cameras):
     return r, np.linalg.norm(r, axis=-1), depth
 
 
+def _noise_scale(r: np.ndarray, used: np.ndarray) -> list:
+    """
+    Per camera: the pixel noise per axis, from signed residuals r (n_cams,
+    N, 2) of an unweighted fit, corrected for the fit's degrees of freedom
+    and taken from joints seen by 3 or more cameras (see the module
+    docstring). None where a camera has fewer than MIN_NOISE_SAMPLES.
+    """
+    n = used.sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        corr = np.sqrt(2 * n / (2 * n - 3.0))
+    out = []
+    for i in range(r.shape[0]):
+        keep = used[i] & (n >= 3)
+        v = (r[i][keep] * corr[keep][:, None]).ravel()
+        v = v[np.isfinite(v)]
+        out.append(float(np.median(np.abs(v - np.median(v))) / MAD_TO_SIGMA) if v.size >= MIN_NOISE_SAMPLES else None)
+    return out
+
+
 def _mean_error(err: np.ndarray) -> np.ndarray:
     """Mean over the views present; NaN under two views (as aniposelib's mean=True)."""
     n = np.sum(np.isfinite(err), axis=0)
@@ -216,7 +259,7 @@ def _mean_error(err: np.ndarray) -> np.ndarray:
 
 
 def _robust_weight(err, k, loss):
-    """IRLS weights: Huber min(1, k / e), Cauchy 1 / (1 + (e / k)^2)."""
+    """IRLS weights: Huber min(1, k / e), Cauchy 1 / (1 + (e / k)^2); 0 where e is NaN."""
     with np.errstate(invalid="ignore", divide="ignore"):
         if loss == "huber":
             w = np.where(err <= k, 1.0, k / err)
@@ -236,20 +279,22 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
     confidence = np.asarray(confidence, float)
     n_cams, n = points.shape[:2]
     has_point = np.isfinite(points[..., 0])
-    gated = has_point & ~(confidence >= options.min_confidence)
+    # as triangulate.py: confidence < the gate, so a NaN score is not gated
+    gated = has_point & (confidence < options.min_confidence)
     points[gated] = np.nan
     used = has_point & ~gated
 
     if options.weights == "none":
         base = np.ones((n_cams, n))
     else:
-        base = np.clip(confidence, 0.0, None) ** (2 if options.weights == "confidence_squared" else 1)
+        # a view with no score (NaN) passed the gate as today; with nothing to scale it by it counts fully
+        base = np.clip(np.nan_to_num(confidence, nan=1.0), 0.0, None) ** (2 if options.weights == "confidence_squared" else 1)
     base = np.where(used, base, 0.0)
 
     M = _extrinsics(cameras)
     norm = _normalise(points, cameras)
     focal = _focal(cameras)[:, None]
-    robust_w = np.where(used, 1.0, 0.0)
+    robust_axes = np.repeat(np.where(used, 1.0, 0.0)[..., None], 2, axis=-1)
     rounds = options.robust_rounds if (options.robust != "none" or options.depth_correction) else 0
 
     def solve(row_weight, mask):
@@ -265,6 +310,7 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
 
     views_dropped = 0
     noise_scale, thresholds = [], []
+    robust_skipped = False
 
     if options.robust == "none":
         p3 = solve(base, used)
@@ -286,30 +332,38 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
                 p3[bad] = solve(base, used)[bad]
     else:
         # noise estimate per camera from a first unweighted pass
-        first = _solve(norm, np.where(used, 1.0, 0.0), M)
-        r, _, _ = _residuals(first, points, used, cameras)
-        for i in range(n_cams):
-            v = r[i][np.isfinite(r[i])]
-            s = float(np.median(np.abs(v - np.median(v))) / MAD_TO_SIGMA) if v.size else float("nan")
-            noise_scale.append(s)
-            thresholds.append(options.threshold_px if options.threshold_px is not None else options.tune * s)
-        k = np.asarray(thresholds, float)[:, None]
+        if options.threshold_px is not None:
+            thresholds = [float(options.threshold_px)] * n_cams
+        else:
+            first = _solve(norm, np.where(used, 1.0, 0.0), M)
+            r, _, _ = _residuals(first, points, used, cameras)
+            noise_scale = _noise_scale(r, used)
+            thresholds = [None if s is None else options.tune * s for s in noise_scale]
+            robust_skipped = all(t is None for t in thresholds)
+        # a camera with no threshold is not reweighted (infinite threshold: every weight 1)
+        k = np.array([np.inf if t is None else t for t in thresholds], float)[:, None, None]
 
-        p3 = _solve(norm, base, M)
-        row = base
-        for _ in range(rounds):
-            _, err, depth = _residuals(p3, points, used, cameras)
-            robust_w = np.where(used, _robust_weight(err, k, options.robust), 0.0)
-            row = base * np.sqrt(robust_w)
-            if options.depth_correction:
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    row = row * focal / np.abs(depth)
-            p3 = _solve(norm, np.where(used, row, 0.0), M)
+        def irls(cols, mask):
+            """Reweighting rounds for the points cols, from a fresh start on the views in mask."""
+            nm, pt, b = norm[:, cols], points[:, cols], base[:, cols]
+            q = _solve(nm, np.where(mask, b, 0.0), M)
+            for _ in range(rounds):
+                rr, _, depth = _residuals(q, pt, mask, cameras)
+                w_axes = _robust_weight(np.abs(rr), k, options.robust)
+                row = b[..., None] * np.sqrt(w_axes)
+                if options.depth_correction:
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        row = row * (focal / np.abs(depth))[..., None]
+                q = _solve(nm, np.where(mask[..., None], row, 0.0), M)
+            return q
+
+        p3 = irls(slice(None), used)
         # a view still over the limit after reweighting is dropped by today's rule (worst first, only
-        # while the joint keeps more than 2 views), and the joint is solved again without it: a
-        # monotone loss such as Huber never takes a gross outlier's pull to zero, and a dropped view
-        # should not shape the answer. Keeping today's floor of 2 views means a robust option never
-        # loses a joint that today's method would keep for that reason alone.
+        # while the joint keeps more than 2 views), and the joint is solved again from a fresh start
+        # without it, so neither its weights nor its depth factors carry over: a monotone loss such as
+        # Huber never takes a gross outlier's pull to zero, and a dropped view should not shape the
+        # answer. Keeping today's floor of 2 views means a robust option never loses a joint that
+        # today's method would keep for that reason alone.
         for _ in range(n_cams - 2):
             _, err, _ = _residuals(p3, points, used, cameras)
             bad = (np.nanmax(np.nan_to_num(err, nan=-1.0), axis=0) > options.max_error_px) & (used.sum(axis=0) > 2)
@@ -319,7 +373,11 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
             views_dropped += int(bad.sum())
             used = used.copy()
             used[worst, np.flatnonzero(bad)] = False
-            p3[bad] = _solve(norm, np.where(used, row, 0.0), M)[bad]
+            cols = np.flatnonzero(bad)
+            p3[cols] = irls(cols, used[:, cols])
+        # the weights reported are those the final points give, so they describe the final answer
+        rr, _, _ = _residuals(p3, points, used, cameras)
+        robust_axes = _robust_weight(np.abs(rr), k, options.robust)
 
     _, err, _ = _residuals(p3, points, used, cameras)
     mean_err = _mean_error(err)
@@ -329,9 +387,12 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
     num_views = used.sum(axis=0)
     num_views[failed] = 0
     return Result(points3d=p3, num_views=num_views, used=used, gated=gated,
-                  base_weight=np.where(used, base, 0.0), robust_weight=np.where(used, robust_w, 0.0),
+                  base_weight=np.where(used, base, 0.0),
+                  robust_weight=np.where(used, robust_axes.mean(axis=-1), 0.0),
+                  robust_weight_axes=np.where(used[..., None], robust_axes, 0.0),
                   residual_px=np.where(used, err, np.nan), mean_error_px=mean_err, failed=failed,
-                  views_dropped=views_dropped, noise_scale_px=noise_scale, threshold_px=thresholds)
+                  views_dropped=views_dropped, noise_scale_px=noise_scale, threshold_px=thresholds,
+                  robust_skipped=robust_skipped)
 
 
 

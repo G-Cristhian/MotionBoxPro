@@ -783,11 +783,15 @@ above until that is decided. numpy only, no aniposelib.
 
 - **`Options`**. Switches: weights from confidence (none, the score, or the
   score squared), the drop-the-worst-view loop from step 3 above, robust
-  reweighting (Huber or Cauchy, a few rounds, threshold 1.345 times each
-  camera's noise estimate or a fixed number of pixels), and the depth
-  correction that compares cameras in pixels (Hartley and Sturm). Every
-  option keeps the 0.5 confidence gate, the two-camera rule and the final
-  15-pixel check.
+  reweighting (Huber or Cauchy, a few rounds, with a separate weight for
+  each camera's x and y equation; threshold 1.345 times each camera's noise
+  estimate or a fixed number of pixels), and the depth correction that
+  compares cameras in pixels (Hartley and Sturm). The noise estimate uses
+  only joints seen by 3 or more cameras, corrected for what the fit absorbs;
+  with none (two phones) robust reweighting is skipped and the `Result`
+  says so. Every option keeps the 0.5 confidence gate (a view with no score
+  is kept, as in step 3), the two-camera rule and the final 15-pixel
+  check.
 - **`ARMS`**: the four versions compared. A is today's method, B weights by
   confidence, C reweights robustly instead of dropping views, D does both.
   **`SIDE_CHECKS`**: settings checks for the report.
@@ -796,8 +800,9 @@ above until that is decided. numpy only, no aniposelib.
   two equations multiplied by its weight.
 - **`triangulate_points(points, confidence, cameras, options)`**. One whole
   take at once. Returns a `Result`: the 3D points, views used, the gate,
-  each view's weights and pixel error, the noise estimate and threshold per
-  camera, and the views dropped.
+  each view's weights (per axis too) and pixel error, the noise estimate and
+  threshold per camera, whether robust reweighting was skipped, and the
+  views dropped.
 - **`triangulate_sequence_weighted(keypoints, rig, options)`**. The same call
   shape as `triangulate_sequence`, returning the `Pose3D` and the `Result`.
   With option A it gives `triangulate_sequence`'s points to well under a
@@ -1309,7 +1314,9 @@ synthetic videos in which it finds nobody).
   the D-004 experiment's tests and its script, which compares the four
   versions in `weighted_triangulation.py` on the synthetic scene, first on
   the true cameras, then after calibration, and writes a JSON file and a
-  table to `backend/output/d004/`.
+  table to `backend/output/d004/`. The table splits the error into clean
+  joints and joints with an outlier or swapped view, and shows how many
+  calibrated scenes each row really used.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that

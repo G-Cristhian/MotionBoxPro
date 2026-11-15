@@ -38,6 +38,13 @@ is measured on the joints every version kept (the fair set), and the
 per-seed differences from A are resampled over seeds (paired bootstrap,
 1000 resamples; Koehn 2004).
 
+The fair-set error is also split by joint class: clean joints, joints
+where some view that reaches triangulation (has a point and passes the
+shared gate) carries an outlier, and joints where one carries a left/right
+swap (a joint with both counts in both). These are 1 to 3% of joints but
+can decide the mean, and the 95th percentile cannot see them; the report
+adds a 99th percentile too.
+
 Decision rule (fixed before the run), per score model, on L3 at the
 realistic level, true cameras:
   helps      MPJPE at least 3% below A's, the 95% range excludes zero, and
@@ -94,6 +101,7 @@ JOINT_GROUPS = {
     "legs": [f"{s}_{j}" for s in ("LEFT", "RIGHT") for j in ("KNEE", "ANKLE", "HEEL", "FOOT_INDEX")],
 }
 JOINT_GROUPS["head"] = [n for n in MEDIAPIPE_JOINTS if not any(n in g for g in JOINT_GROUPS.values())]
+JOINT_CLASSES = ("clean", "outlier", "swap")
 
 # the decision rule, fixed before the run (plan section 6, revised 2026-11-14)
 HELPS_PCT = -3.0
@@ -143,12 +151,36 @@ def fair_set(errors: dict) -> np.ndarray:
     return np.logical_and.reduce([np.isfinite(e) for e in errors.values()])
 
 
-def error_summary(err: np.ndarray, mask: np.ndarray) -> dict:
-    """MPJPE (mean), median and 95th percentile in mm over mask, plus MPJPE per joint group. err (F, J) metres."""
+def joint_classes(points: np.ndarray, confidence: np.ndarray, labels: dict,
+                  min_confidence: float = config.TRIANGULATION_MIN_CONFIDENCE) -> dict:
+    """
+    Joint classes, each (N,) bool, from views (n_cams, N) that reach
+    triangulation (a point, and not below the shared gate): "outlier" if any
+    such view is an outlier, "swap" if any is a swap (a joint can be both),
+    "clean" if neither. The same for every version.
+    """
+    reaches = np.isfinite(points[..., 0]) & ~(confidence < min_confidence)
+    outlier = (labels["outlier"] & reaches).any(axis=0)
+    swap = (labels["swap"] & reaches).any(axis=0)
+    return {"clean": ~outlier & ~swap, "outlier": outlier, "swap": swap}
+
+
+def error_summary(err: np.ndarray, mask: np.ndarray, classes: dict | None = None) -> dict:
+    """
+    MPJPE (mean), median, 95th and 99th percentile in mm over mask, plus MPJPE
+    per joint group and, given classes (name -> bool like err), MPJPE and the
+    joint count per class. err (F, J) metres.
+    """
     e = err[mask] * 1000
     out = {"mpjpe_mm": float(e.mean()) if e.size else None,
            "median_mm": float(np.median(e)) if e.size else None,
-           "p95_mm": float(np.quantile(e, 0.95)) if e.size else None}
+           "p95_mm": float(np.quantile(e, 0.95)) if e.size else None,
+           "p99_mm": float(np.quantile(e, 0.99)) if e.size else None}
+    if classes is not None:
+        out["classes"] = {}
+        for name, cls in classes.items():
+            sub = err[mask & cls] * 1000
+            out["classes"][name] = {"mpjpe_mm": float(sub.mean()) if sub.size else None, "n": int(sub.size)}
     if err.shape[-1] != len(MEDIAPIPE_JOINTS):
         return out                   # not a whole skeleton: no per-group breakdown
     for g, names in JOINT_GROUPS.items():
@@ -159,7 +191,13 @@ def error_summary(err: np.ndarray, mask: np.ndarray) -> dict:
 
 
 def diagnostics(result: wt.Result, labels: dict) -> dict:
+    """
+    Gate share, drops and noise estimate, and per view class (outlier, swap,
+    clean): the median weight of the views still used, and for outliers and
+    swaps the share of those that passed the gate which were dropped.
+    """
     has_point = labels["visible"] & ~labels["dropout"]
+    passed = has_point & ~result.gated
     out = {
         "gated_pct": float(result.gated.sum() / max(1, has_point.sum()) * 100),
         "views_dropped": int(result.views_dropped),
@@ -167,10 +205,13 @@ def diagnostics(result: wt.Result, labels: dict) -> dict:
         if (~result.failed).any() else None,
         "noise_scale_px": result.noise_scale_px,
         "threshold_px": result.threshold_px,
+        "robust_skipped": bool(result.robust_skipped),
     }
     for name in ("outlier", "swap"):
         m = labels[name] & result.used
+        reached = labels[name] & passed
         out[f"{name}_views_used"] = int(m.sum())
+        out[f"{name}_dropped_pct"] = float((reached & ~result.used).sum() / reached.sum() * 100) if reached.any() else None
         out[f"{name}_weight_median"] = float(np.median(result.robust_weight[m] * result.base_weight[m])) if m.any() else None
     clean = result.used & ~labels["outlier"] & ~labels["swap"]
     out["clean_weight_median"] = float(np.median(result.robust_weight[clean] * result.base_weight[clean])) if clean.any() else None
@@ -193,7 +234,10 @@ def run_part1(task: dict) -> dict:
         results[name] = r
         errors[name] = joint_errors(r.points3d.reshape(*shape, 3), truth)
     fair = fair_set({a: errors[a] for a in MAIN_ARMS})
-    out = {"task": task, "fair_pct": float(fair.mean() * 100), "arms": {}}
+    classes = {k: v.reshape(shape) for k, v in joint_classes(pts, conf, labels).items()}
+    out = {"task": task, "fair_pct": float(fair.mean() * 100),
+           "class_pct": {k: float((v & fair).sum() / max(1, fair.sum()) * 100) for k, v in classes.items()},
+           "arms": {}}
     for name in arms:
         e = errors[name]
         rec = {"missing_pct": float(np.isnan(e).mean() * 100),
@@ -202,7 +246,7 @@ def run_part1(task: dict) -> dict:
         al, _, _ = aligned_mpjpe(results[name].points3d.reshape(*shape, 3), truth)
         rec["own"]["aligned_mpjpe_mm"] = al * 1000
         if name in MAIN_ARMS:
-            rec["fair"] = error_summary(e, fair)
+            rec["fair"] = error_summary(e, fair, classes)
         else:
             pair = np.isfinite(e) & np.isfinite(errors["A"])
             rec["pair_vs_A"] = {"mpjpe_mm": float(e[pair].mean() * 1000), "A_mpjpe_mm": float(errors["A"][pair].mean() * 1000)}
@@ -343,21 +387,35 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
     summary = {"part1": {}, "part2": {}, "side": {}, "verdicts": {}, "s3": {}}
     for key, recs in sorted(cells1.items()):
         recs = sorted(recs, key=lambda r: r["task"]["seed"])
-        cell = {"seeds": len(recs), "fair_pct": float(np.mean([r["fair_pct"] for r in recs])), "arms": {}}
+        cell = {"seeds": len(recs), "fair_pct": float(np.mean([r["fair_pct"] for r in recs])),
+                "class_pct": {c: float(np.mean([r["class_pct"][c] for r in recs])) for c in JOINT_CLASSES},
+                "arms": {}}
         mp = {a: np.array([r["arms"][a]["fair"]["mpjpe_mm"] for r in recs], float) for a in MAIN_ARMS}
         for a in MAIN_ARMS:
             arm = {"mpjpe_mm": float(np.mean(mp[a])),
                    "p95_mm": float(np.mean([r["arms"][a]["fair"]["p95_mm"] for r in recs])),
+                   "p99_mm": float(np.mean([r["arms"][a]["fair"]["p99_mm"] for r in recs])),
                    "missing_pct": float(np.mean([r["arms"][a]["missing_pct"] for r in recs])),
                    "aligned_own_mm": float(np.mean([r["arms"][a]["own"]["aligned_mpjpe_mm"] for r in recs])),
                    "gated_pct": float(np.mean([r["arms"][a]["diag"]["gated_pct"] for r in recs])),
                    "views_dropped": float(np.mean([r["arms"][a]["diag"]["views_dropped"] for r in recs]))}
             for g in JOINT_GROUPS:
                 arm[f"{g}_mm"] = float(np.mean([r["arms"][a]["fair"][f"{g}_mm"] for r in recs]))
+            for c in JOINT_CLASSES:
+                # mean over the seeds that have joints of this class
+                v = [r["arms"][a]["fair"]["classes"][c]["mpjpe_mm"] for r in recs]
+                v = [x for x in v if x is not None]
+                arm[f"{c}_mm"] = float(np.mean(v)) if v else None
+                arm[f"{c}_joint_pct"] = cell["class_pct"][c]
             for name in ("outlier", "swap", "clean"):
                 w = [r["arms"][a]["diag"][f"{name}_weight_median"] for r in recs]
                 w = [x for x in w if x is not None]
                 arm[f"{name}_weight_median"] = float(np.median(w)) if w else None
+            for name in ("outlier", "swap"):
+                d = [r["arms"][a]["diag"][f"{name}_dropped_pct"] for r in recs]
+                d = [x for x in d if x is not None]
+                arm[f"{name}_dropped_pct"] = float(np.mean(d)) if d else None
+            arm["robust_skipped_seeds"] = int(sum(r["arms"][a]["diag"]["robust_skipped"] for r in recs))
             if a != "A":
                 arm["change"] = paired_change(mp[a], mp["A"], rng)
                 arm["missing_change_pp"] = arm["missing_pct"] - float(np.mean([r["arms"]["A"]["missing_pct"] for r in recs]))
@@ -378,9 +436,12 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
     for key, recs in sorted(cells2.items()):
         ok = [r for r in recs if "calibration_failed" not in r and all("failed" not in r["arms"].get(a, {"failed": 1})
                                                                         for a in MAIN_ARMS)]
-        cell = {"seeds": len(recs), "calibrations_failed": len(recs) - len(ok), "arms": {}}
+        calib_failed = sum("calibration_failed" in r for r in recs)
+        ok = sorted(ok, key=lambda r: r["task"]["seed"])
+        cell = {"seeds": len(recs), "seeds_used": len(ok), "seeds_used_list": [r["task"]["seed"] for r in ok],
+                "calibrations_failed": calib_failed, "scale_failed": len(recs) - len(ok) - calib_failed,
+                "arms": {}}
         if ok:
-            ok = sorted(ok, key=lambda r: r["task"]["seed"])
             cell["calib_px"] = float(np.mean([r["calib_px"] for r in ok]))
             fair = {a: np.array([r["arms"][a]["aligned_raw_fair_mm"] for r in ok]) for a in MAIN_ARMS}
             p1 = {}
@@ -427,10 +488,25 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
                 arm = summary["part1"][k]["arms"]["B"]
                 v = verdict(arm["change"], [], arm["missing_change_pp"], None)
                 rows.append({"link": link, "B_change": arm["change"], "B_helps": v["helps"],
-                             "D_change": summary["part1"][k]["arms"]["D"]["change"]})
-        lowest = next((r["link"] for r in rows if r["B_helps"]), None)
-        summary["s3"][level] = {"rows": rows, "lowest_link_where_B_helps": lowest}
+                             "D_change": summary["part1"][k]["arms"]["D"]["change"],
+                             "gated_pct": summary["part1"][k]["arms"]["A"]["gated_pct"]})
+        if rows:
+            summary["s3"][level] = {"rows": rows, "lowest_link_B_helps_from": lowest_link_b_helps_from(rows)}
     return summary
+
+
+def lowest_link_b_helps_from(rows: list[dict]) -> float | None:
+    """
+    The lowest link from which B helps at that link and at every stronger
+    one (the plan's "link value above which B beats A"); None if B does not
+    help at the strongest link swept.
+    """
+    lowest = None
+    for r in sorted(rows, key=lambda r: r["link"], reverse=True):
+        if not r["B_helps"]:
+            break
+        lowest = r["link"]
+    return lowest
 
 
 # ---- the report ---------------------------------------------------------------------
@@ -446,30 +522,52 @@ def _f(x, fmt="{:.2f}"):
     return "n/a" if x is None else fmt.format(x)
 
 
+def _seeds_line(summary: dict, meta: dict) -> str:
+    part = meta.get("part", "both")
+    p1 = f"Part I seeds {meta['seeds1']}." if part in ("1", "both") else "Part I not run."
+    if part not in ("2", "both"):
+        return p1 + " Part II not run."
+    cells = summary["part2"].values()
+    asked = sum(c["seeds"] for c in cells)
+    used = sum(c["seeds_used"] for c in cells)
+    calib = sum(c["calibrations_failed"] for c in cells)
+    scale = sum(c["scale_failed"] for c in cells)
+    return (f"{p1} Part II seeds {meta['seeds2']} per cell; Part II scenes used: {used} of {asked} "
+            f"({calib} calibration{'' if calib == 1 else 's'} failed, {scale} scale step{'' if scale == 1 else 's'} failed; "
+            f"a scene that fails for one version is left out for all).")
+
+
 def markdown(summary: dict, meta: dict) -> str:
     out = [f"# D-004 triangulation weighting: {meta['run']}", "",
            f"Commit {meta['commit']}, {meta['started']}, {meta['seconds']:.0f} s on {meta['jobs']} workers. "
-           f"Routine: {'short (quick run)' if meta['quick'] else 'full'}. Part I seeds {meta['seeds1']}, part II seeds {meta['seeds2']}.",
-           "", "Changes are against A on the joints every version kept, mean over seeds with a 95% paired bootstrap range.", ""]
+           f"Routine: {'short (quick run)' if meta['quick'] else 'full'}. {_seeds_line(summary, meta)}",
+           "", "Changes are against A on the joints every version kept (part II: each version aligned on that "
+           "same set), mean over seeds with a 95% paired bootstrap range. Columns marked \"own joints\" use each "
+           "version's own joints instead.", ""]
     out += ["## Equivalence check (done check 3)", ""] + [f"- {line}" for line in meta["equivalence"]] + [""]
-    models = sorted({k.split("|")[0] for k in summary["part1"] if not k.startswith("S3")})
+    keys = list(summary["part1"]) + list(summary["part2"])
+    models = sorted({k.split("|")[0] for k in keys if not k.startswith("S3")})
     for model in models:
         out += [f"## {model}", "",
-                "| level | layout | version | I: MPJPE mm | I: change vs A | I: p95 mm | I: missing % | "
-                "II: aligned mm | II: change vs A | II: smoothed mm | calibration adds mm | II: calib px | II: cam err cm (rigid fit) | II: height err cm |",
-                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+                "| level | layout | version | I: MPJPE mm | I: change vs A | I: p95 mm | I: p99 mm | I: missing % | "
+                "II: scenes used | II: aligned mm | II: change vs A | II: smoothed mm (own joints) | "
+                "calibration adds mm (own joints) | II: calib px | II: cam err cm (rigid fit) | II: height err cm |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for level in LEVELS:
             for layout in LAYOUTS:
                 k = f"{model}|{layout}|{level}"
-                if k not in summary["part1"]:
+                if k not in summary["part1"] and k not in summary["part2"]:
                     continue
-                c1, c2 = summary["part1"][k], summary["part2"].get(k, {})
+                c1, c2 = summary["part1"].get(k, {}), summary["part2"].get(k, {})
                 for a in MAIN_ARMS:
-                    a1 = c1["arms"][a]
+                    a1 = c1.get("arms", {}).get(a, {})
                     a2 = c2.get("arms", {}).get(a, {})
+                    used = f"{c2['seeds_used']} of {c2['seeds']}" if c2 else ""
                     out.append(
-                        f"| {level} | {layout} | {a} | {a1['mpjpe_mm']:.2f} | {_ch(a1.get('change')) if a != 'A' else ''} | "
-                        f"{a1['p95_mm']:.1f} | {a1['missing_pct']:.2f} | {_f(a2.get('aligned_raw_fair_mm'))} | "
+                        f"| {level} | {layout} | {a} | {_f(a1.get('mpjpe_mm'))} | "
+                        f"{_ch(a1.get('change')) if a != 'A' and a1 else ''} | "
+                        f"{_f(a1.get('p95_mm'), '{:.1f}')} | {_f(a1.get('p99_mm'), '{:.1f}')} | {_f(a1.get('missing_pct'))} | "
+                        f"{used} | {_f(a2.get('aligned_raw_fair_mm'))} | "
                         f"{_ch(a2.get('change')) if a != 'A' and a2 else ''} | {_f(a2.get('aligned_smoothed_mm'))} | "
                         f"{_f(a2.get('calibration_adds_mm'))} | {_f(c2.get('calib_px'))} | {_f(a2.get('cam_err_aligned_cm'), '{:.1f}')} | "
                         f"{_f(a2.get('height_err_cm'), '{:+.1f}')} |")
@@ -478,7 +576,11 @@ def markdown(summary: dict, meta: dict) -> str:
         if v:
             out += [f"Decision rule for {model} (L3, realistic, true cameras):", ""]
             for a, r in v.items():
-                note = "" if r["resolvable"] else f" (95% range half-width {r['ci95_half_width_pct']:.1f}%: too wide to resolve the 3% bar; add seeds)"
+                if "ci95_half_width_pct" in r:
+                    note = (f" (95% range half-width {r['ci95_half_width_pct']:.1f}%"
+                            f"{'' if r['resolvable'] else ': too wide to resolve the 3% bar; add seeds'})")
+                else:
+                    note = " (no seeds to compare)"
                 out.append(f"- {a}: helps {'yes' if r['helps'] else 'no'}, safe {'yes' if r['safe'] else 'no'}, "
                            f"confirmed with calibration {'yes' if r['confirmed'] else 'no'} "
                            f"(part II: {r['part2_direction'] or 'n/a'}){note}")
@@ -487,31 +589,58 @@ def markdown(summary: dict, meta: dict) -> str:
             if it.get("n"):
                 out.append(f"- interaction (D - C) - (B - A): {it['mean_pct']:+.1f}% [{it['ci95_pct'][0]:+.1f}, {it['ci95_pct'][1]:+.1f}]")
             out.append("")
-    out += ["## S3: RTMPose-like link sweep on L3 (B and D against A)", "",
-            "| level | link | B change | D change |", "|---|---|---|---|"]
-    for level, s in summary["s3"].items():
-        for r in s["rows"]:
-            out.append(f"| {level} | {r['link']} | {_ch(r['B_change'])} | {_ch(r['D_change'])} |")
-    for level, s in summary["s3"].items():
-        out.append(f"\nLowest link where B helps ({level}): {s['lowest_link_where_B_helps']}")
-    out += ["", "## Settings checks (L3, true cameras; each against A on the joints both kept)", "",
-            "| model | level | check | MPJPE mm | change vs A | missing % |", "|---|---|---|---|---|---|"]
-    for k, side in summary["side"].items():
-        model, _, level = k.split("|")
-        for n, s in side.items():
-            out.append(f"| {model} | {level} | {n} | {s['mpjpe_mm']:.2f} | {_ch(s['change'])} | {s['missing_pct']:.2f} |")
-    out += ["", "## Diagnostics (part I, L3)", "",
-            "| model | level | version | gated % | views dropped | outlier view weight | swap view weight | clean view weight | torso | arms | legs | head |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for k, c in summary["part1"].items():
-        model, layout, level = k.split("|")
-        if layout != "L3" or model.startswith("S3"):
-            continue
-        for a in MAIN_ARMS:
-            x = c["arms"][a]
-            out.append(f"| {model} | {level} | {a} | {x['gated_pct']:.1f} | {x['views_dropped']:.0f} | "
-                       f"{_f(x['outlier_weight_median'])} | {_f(x['swap_weight_median'])} | {_f(x['clean_weight_median'])} | "
-                       f"{x['torso_mm']:.2f} | {x['arms_mm']:.2f} | {x['legs_mm']:.2f} | {x['head_mm']:.2f} |")
+        rows = [(k, c) for k, c in summary["part1"].items() if k.startswith(model + "|")]
+        if rows:
+            out += [f"MPJPE by joint class for {model} (part I, joints every version kept; a joint is an outlier or "
+                    "swap joint if any view that passes the gate carries one):", "",
+                    "| level | layout | version | clean mm | outlier joints mm | swap joints mm | outlier joints % | swap joints % |",
+                    "|---|---|---|---|---|---|---|---|"]
+            for level in LEVELS:
+                for layout in LAYOUTS:
+                    c = summary["part1"].get(f"{model}|{layout}|{level}")
+                    if not c:
+                        continue
+                    for a in MAIN_ARMS:
+                        x = c["arms"][a]
+                        out.append(f"| {level} | {layout} | {a} | {_f(x['clean_mm'])} | {_f(x['outlier_mm'], '{:.1f}')} | "
+                                   f"{_f(x['swap_mm'], '{:.1f}')} | {x['outlier_joint_pct']:.2f} | {x['swap_joint_pct']:.2f} |")
+            out.append("")
+    if summary["s3"]:
+        out += ["## S3: RTMPose-like link sweep on L3 (B and D against A)", "",
+                "The gate share is the share of views with a point that the shared 0.5 gate removes, for every version.", "",
+                "| level | link | gated % | B change | D change |", "|---|---|---|---|---|"]
+        for level, s in summary["s3"].items():
+            for r in s["rows"]:
+                out.append(f"| {level} | {r['link']} | {r['gated_pct']:.1f} | {_ch(r['B_change'])} | {_ch(r['D_change'])} |")
+        for level, s in summary["s3"].items():
+            out.append(f"\nLowest link from which B helps at that link and every stronger one ({level}): "
+                       f"{_f(s['lowest_link_B_helps_from'], '{}')}")
+    if summary["side"]:
+        out += ["", "## Settings checks (L3, true cameras; each against A on the joints both kept)", "",
+                "| model | level | check | MPJPE mm | change vs A | missing % |", "|---|---|---|---|---|---|"]
+        for k, side in summary["side"].items():
+            model, _, level = k.split("|")
+            for n, s in side.items():
+                out.append(f"| {model} | {level} | {n} | {s['mpjpe_mm']:.2f} | {_ch(s['change'])} | {s['missing_pct']:.2f} |")
+    diag = [(k, c) for k, c in summary["part1"].items() if k.split("|")[1] == "L3" and not k.startswith("S3")]
+    if diag:
+        out += ["", "## Diagnostics (part I, L3)", "",
+                "Weights are medians over views still used (robust weight times confidence weight); the dropped "
+                "shares are of the outlier or swap views that passed the gate. \"Robust skipped\" counts seeds with "
+                "no noise estimate (no joint seen by 3 phones).", "",
+                "| model | level | version | gated % | views dropped | outlier view weight (views still used) | "
+                "outlier views dropped % | swap view weight (views still used) | swap views dropped % | "
+                "clean view weight (views still used) | robust skipped | torso | arms | legs | head |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for k, c in diag:
+            model, layout, level = k.split("|")
+            for a in MAIN_ARMS:
+                x = c["arms"][a]
+                out.append(f"| {model} | {level} | {a} | {x['gated_pct']:.1f} | {x['views_dropped']:.0f} | "
+                           f"{_f(x['outlier_weight_median'])} | {_f(x['outlier_dropped_pct'], '{:.0f}')} | "
+                           f"{_f(x['swap_weight_median'])} | {_f(x['swap_dropped_pct'], '{:.0f}')} | "
+                           f"{_f(x['clean_weight_median'])} | {x['robust_skipped_seeds']} | "
+                           f"{x['torso_mm']:.2f} | {x['arms_mm']:.2f} | {x['legs_mm']:.2f} | {x['head_mm']:.2f} |")
     return "\n".join(out) + "\n"
 
 
