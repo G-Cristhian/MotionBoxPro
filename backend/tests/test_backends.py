@@ -454,7 +454,8 @@ def test_prefetch_clears_a_leftover_unpack_folder_before_downloading(tmp_path, m
     # cache, so without the clean-up the next model downloaded would be saved as that leftover
     pytest.importorskip("rtmlib")
     monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
-    planted = os.path.join(backends.rtmpose_cache_dir(), "tmp", "x", "end2end.onnx")
+    # "0": rtmlib walks the folder in name order on Windows, so this leftover comes before the new unpack
+    planted = os.path.join(backends.rtmpose_cache_dir(), "tmp", "0", "end2end.onnx")
     os.makedirs(os.path.dirname(planted))
     with open(planted, "w") as f:
         f.write("leftover")
