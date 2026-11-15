@@ -250,3 +250,65 @@ def test_missing_heel_or_toe_copies_the_shin_and_is_counted(tmp_path):
     left_ankle = motion[:, columns:columns + 3]
     assert np.allclose(left_ankle[10:20], 0.0, atol=1e-6) and np.allclose(left_ankle[30:35], 0.0, atol=1e-6)
     assert np.abs(left_ankle[40:]).max() > 1.0           # measured frames really rotate
+
+
+# --- hands (checks 2 and 3) -------------------------------------------------------
+
+def test_hands_bend_at_the_wrist_and_the_forearm_turns_with_the_palm():
+    # Check 2: the wrist used to copy the forearm. Frame 0: each hand bent 40 degrees at the
+    # wrist (about the forearm's z axis), palm as the forearm frame E has it. Frame 1: the
+    # same forearm direction with the palm turned 90 degrees about it. The forearm (elbow
+    # joint) must take its twist from the palm (E, then E turned 90 degrees) and the wrist's
+    # local rotation must be the bend alone in both frames, whichever roll method runs.
+    rig, _, _, _ = _standing(2)
+    bend = Rotation.from_euler("z", 40, degrees=True).as_matrix()
+    details, expected = {}, {}
+    for side, sign in (("Left", 1.0), ("Right", -1.0)):
+        elbow, wrist = rig[0, RIG[side + "Elbow"]], rig[0, RIG[side + "Wrist"]]
+        x = sign * _unit(wrist - elbow)                # the forearm frame's x axis (T-pose +X)
+        z = _unit(np.cross(x, (0.3, 0.2, 0.9)))
+        E = np.column_stack([x, np.cross(z, x), z])
+        frames = [E, E @ Rotation.from_euler("x", 90, degrees=True).as_matrix()]
+        hand = np.stack([sign * (F @ bend)[:, 0] for F in frames])       # wrist to knuckles
+        across = np.stack([(F @ bend)[:, 2] for F in frames])           # pinky to index
+        knuckles = wrist + 0.085 * hand
+        details[side + "Index"], details[side + "Pinky"] = knuckles + 0.025 * across, knuckles - 0.025 * across
+        details[side + "Knuckles"] = knuckles
+        expected[side] = np.stack(frames)
+
+    for roll in ("smooth", "per-frame"):
+        _, local, unsolved, copied = rotations.solve_rotations(rig, None, roll=roll, details=details)
+        assert not unsolved.any()
+        for side in ("Left", "Right"):
+            forearm = _angle_between(_world(local, side + "Elbow"), expected[side])
+            assert forearm.max() < 1.0, f"{roll} {side}: forearm twist off by {forearm.max():.2f} degrees"
+            wrist = _angle_between(local[:, ROTATING.index(side + "Wrist")], bend)
+            assert wrist.max() < 1.0, f"{roll} {side}: wrist off by {wrist.max():.2f} degrees"
+            assert not copied[:, ROTATING.index(side + "Wrist")].any()
+
+
+def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(tmp_path, capsys):
+    # Check 3: RTMPose's 26-point model has no hand points (stage1 backends.RTMPoseBackend),
+    # so its takes have NaN there. The hands copy the forearms as before, and the log and
+    # the metrics say why in plain words.
+    pose = Scene(routine=SHORT).truth_pose()
+    for name in ("LEFT_INDEX", "RIGHT_INDEX", "LEFT_PINKY", "RIGHT_PINKY", "LEFT_THUMB", "RIGHT_THUMB"):
+        pose.points[:, JOINT_INDEX[name]] = np.nan
+    path = tmp_path / "rtmpose.bvh"
+    metrics.start(str(path.with_suffix(".json")))
+    try:
+        run_pipeline.export_bvh(pose, str(path), pose_model="rtmpose")
+    finally:
+        metrics.finish()
+    rig = metrics.load(str(path.with_suffix(".json")))["rig"]
+    F = len(pose.points)
+
+    assert rig["hand_points"] is False
+    for side in ("Left", "Right"):
+        assert rig["feet_and_hands"][side + "Wrist"] == {"measured": 0, "copied": F}
+    out = capsys.readouterr().out
+    assert "The rtmpose pose model has no hand points, so the hands follow the forearms" in out
+    _, _, motion = bvh_reader.read_bvh(str(path))
+    for side in ("Left", "Right"):
+        c = 3 + 3 * ROTATING.index(side + "Wrist")
+        assert np.allclose(motion[:, c:c + 3], 0.0, atol=1e-6)

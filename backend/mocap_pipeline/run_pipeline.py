@@ -709,15 +709,17 @@ def _run_stages(
     if bvh:
         bvh_path = Path(out_path).with_suffix(".bvh")
         with metrics.time("rig"):
-            export_bvh(pose, str(bvh_path), roll=roll)
+            export_bvh(pose, str(bvh_path), roll=roll, pose_model=detector)
         print(f"Saved skeleton animation to {bvh_path}")
     return None
 
 
-def export_bvh(pose, bvh_path: str, roll: str = config.ROLL) -> None:
+def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | None = None) -> None:
     """
     Stage 3: Pose3D -> H36M skeleton with fixed bone lengths -> joint rotations -> .bvh.
     roll is how limb twist is chosen (rotations.ROLL_METHODS; config.ROLL).
+    pose_model is the stage 1 detector that made the pose, if known; it only
+    names the cause in the log when the take has no hand points.
     """
     rig_positions = skeleton.rig_joint_positions(pose)
     details = skeleton.detail_points(pose)
@@ -733,11 +735,19 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL) -> None:
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
     measured_from_details = {
         n: {"measured": int(len(copied) - copied[:, i].sum()), "copied": int(copied[:, i].sum())}
-        for i, n in enumerate(rotating) if n in rotations.FOOT_RULES
+        for i, n in enumerate(rotating) if n in rotations.DETAIL_RULES
     }
     metrics.record("rig.feet_and_hands", measured_from_details)
+    hand_points = any(measured_from_details[n]["measured"] for n in rotations.HAND_RULES)
+    metrics.record("rig.hand_points", hand_points)
+    if not hand_points:
+        model_lacks_hands = pose_model is not None and "LEFT_INDEX" not in joints_provided(pose_model)
+        cause = f"The {pose_model} pose model has no hand points" if model_lacks_hands else \
+            "No hand points were found in this take"
+        print(f"{cause}, so the hands follow the forearms in the skeleton file "
+              "(no wrist bend or palm turn); MediaPipe measures them.")
     for n, c in measured_from_details.items():
-        if c["copied"]:
+        if c["copied"] and (hand_points or n not in rotations.HAND_RULES):
             print(f"{n}: {c['copied']} of {len(copied)} frames had no usable points to measure it "
                   "and copy the rotation of the bone above")
     held = int(unsolved.any(axis=1).sum())

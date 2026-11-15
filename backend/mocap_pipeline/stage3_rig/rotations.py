@@ -29,14 +29,22 @@ How (video2bvh's approach): every joint's orientation is built from two
 directions measured in the pose, e.g. the hips from the hip line (left/right)
 and the spine (up). The T-pose has every joint frame equal to the identity,
 so that measured frame IS the joint's world rotation. Joints whose only child
-is an End Site (wrists, for now) copy their parent's rotation.
+is an End Site would copy their parent's rotation; the ankles and wrists are
+measured instead (DETAIL_RULES):
 
 Feet: the ankle's orientation comes from the heel-to-toe direction (its z
 axis, forward in the T-pose) and the shin (its y axis, knee above ankle), so
-the foot points and flexes (FOOT_RULES). A frame without the heel or toe
-copies the shin's rotation as before, and solve_rotations says which frames;
-a frame where they are seen but give no direction (on one point, or the foot
-along the shin) keeps the previous rotation like any unsolvable joint.
+the foot points and flexes.
+Hands: the wrist's orientation comes from the wrist-to-knuckles direction
+(its x axis, along the arm in the T-pose) and the palm's width, pinky to
+index (its z axis: forward in the T-pose, palms down, thumbs forward). The
+forearm's twist then comes from the palm too (PALM_RULES), so turning the
+palm turns the forearm and the wrist only bends. RTMPose's body model has no
+hand points, so its hands keep copying the forearm.
+A frame without the detail points copies the parent's rotation, as before
+these joints were measured, and solve_rotations says which frames; a frame
+where they are seen but give no direction (on one point, or the foot along
+the shin) keeps the previous rotation like any unsolvable joint.
 
 Limbs (upper arms, forearms, thighs, shins) are different: the bone gives
 their direction, but the twist (roll) about the bone can't be measured from
@@ -103,9 +111,21 @@ ROLL_METHODS = ("smooth", "per-frame")
 # joints measured from detail points (joints.RIG_DETAIL_SOURCES), same form as
 # FRAME_RULES; where those points are missing the joint copies its parent.
 # Ankle: z (forward in the T-pose) from heel to toe, y from the ankle up the shin.
-FOOT_RULES = {
+# Wrist: x along the hand like the forearm (so the right hand's points from the
+# knuckles to the wrist), z across the palm from pinky to index.
+DETAIL_RULES = {
     "RightAnkle": (("z", ("RightToe", "RightHeel")), ("y", ("RightKnee", "RightAnkle"))),
     "LeftAnkle":  (("z", ("LeftToe", "LeftHeel")), ("y", ("LeftKnee", "LeftAnkle"))),
+    "LeftWrist":  (("x", ("LeftKnuckles", "LeftWrist")), ("z", ("LeftIndex", "LeftPinky"))),
+    "RightWrist": (("x", ("RightWrist", "RightKnuckles")), ("z", ("RightIndex", "RightPinky"))),
+}
+FOOT_RULES = {n: DETAIL_RULES[n] for n in ("RightAnkle", "LeftAnkle")}
+HAND_RULES = {n: DETAIL_RULES[n] for n in ("LeftWrist", "RightWrist")}
+# limb joint -> (axis, direction) that measures its twist where the points are
+# seen: the forearm's z axis follows the palm's width, as the wrist's does
+PALM_RULES = {
+    "LeftElbow":  ("z", ("LeftIndex", "LeftPinky")),
+    "RightElbow": ("z", ("RightIndex", "RightPinky")),
 }
 # below this |sin| between primary and secondary (about 11.5 degrees) the
 # secondary is treated as parallel, too unreliable to fix the joint's twist
@@ -214,7 +234,7 @@ def _turn_about(axis, angle):
     return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
 
 
-def _limb_local(parent_world, bone, bone_axis, roll, pull):
+def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None):
     """
     Local rotations (F, 3, 3) of one limb joint relative to its parent, and
     solved (F,): False where the bone has no direction (zero length or NaN),
@@ -233,6 +253,10 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull):
     Working in the parent's frame means a limb at rest relative to its parent
     keeps its twist when the parent turns (an arm hanging still while the
     body turns).
+    twist, if given, is (axis, directions (F, 3) in world coordinates): on
+    frames where that direction is seen and not along the bone, the twist is
+    measured (that axis as close to it as the bone allows) and both methods
+    use it as it is; the roll method only fills the other frames.
     """
     i = AXES[bone_axis]
     ref = 1 if i == 0 else 0                  # the axis whose direction measures the twist
@@ -242,6 +266,14 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull):
     solved = np.isfinite(length) & (length > 1e-9)
     d = np.where(solved[:, None], local_bone, rest) / np.where(solved, length, 1.0)[:, None]
     natural = _swing(rest, d)
+    measured = np.zeros(len(d), dtype=bool)
+    if twist is not None:
+        axis, direction = twist
+        local_direction = np.einsum("fji,fj->fi", parent_world, direction)
+        nowhere = np.full_like(d, np.nan)
+        exact, measured = _frame_from_axes(bone_axis, d, axis, local_direction, nowhere)
+        measured &= solved
+        natural = np.where(measured[:, None, None], exact, natural)
 
     if roll == "per-frame":
         return _hold(natural, solved), solved
@@ -252,7 +284,7 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull):
         if not solved[f]:
             out[f] = np.eye(3) if previous is None else previous
             continue
-        if previous is None:
+        if previous is None or measured[f]:
             R = natural[f]
         else:
             R = bone_rotation(previous_d, d[f]) @ previous
@@ -272,16 +304,17 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
       2. Torso joints: orientation from FRAME_RULES. Limb joints (LIMB_RULES):
          the bone's direction plus the twist from `roll` ("smooth" or
          "per-frame", see _limb_local; `pull` is the smooth method's pull
-         toward the natural roll per frame). Ankles: FOOT_RULES, from the
-         detail points in `details` ({name: (F, 3)}, skeleton.detail_points;
-         NaN where missing). Wrists copy their parent's.
+         toward the natural roll per frame); forearms take their twist from
+         the palm where it is seen (PALM_RULES). Ankles and wrists:
+         DETAIL_RULES, from the detail points in `details` ({name: (F, 3)},
+         skeleton.detail_points; NaN where missing).
       3. Local rotation = inverse(parent world rotation) x world rotation.
       4. Frames where a joint can't be solved keep its previous local
          rotation (the rest pose before its first solved frame); its world
          rotation, which its children are measured against, follows from that.
     Returns (root_positions (F, 3), local_rotations (F, J, 3, 3), unsolved
     (F, J) bool, True where step 4 was used, copied (F, J) bool, True where a
-    joint in FOOT_RULES was missing its detail points and copied its parent)
+    joint in DETAIL_RULES was missing its detail points and copied its parent)
     with J the rotating joints (RIG_JOINTS minus RIG_END_SITES) in RIG_JOINTS
     order.
     rest_offsets is not needed here: the T-pose frames are all the identity.
@@ -316,12 +349,16 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
         parent = RIG_PARENTS[name]
         if name in LIMB_RULES:
             axis, pair = LIMB_RULES[name]
-            local[:, r], solved = _limb_local(world[parent], vec(pair), axis, roll, pull)
+            twist = None
+            if name in PALM_RULES:
+                twist_axis, twist_pair = PALM_RULES[name]
+                twist = (twist_axis, vec(twist_pair))
+            local[:, r], solved = _limb_local(world[parent], vec(pair), axis, roll, pull, twist)
             world[name] = world[parent] @ local[:, r]
             unsolved[:, r] = ~solved
             continue
-        if name in FOOT_RULES:
-            (pa, pv), (sa, sv) = FOOT_RULES[name]
+        if name in DETAIL_RULES:
+            (pa, pv), (sa, sv) = DETAIL_RULES[name]
             primary, secondary = vec(pv), vec(sv)
             # points missing (no camera saw them): copy the parent, as before feet were measured
             seen = np.isfinite(primary).all(axis=1) & np.isfinite(secondary).all(axis=1)

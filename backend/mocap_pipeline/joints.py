@@ -84,8 +84,10 @@ RIG_PARENTS = {
 RIG_JOINTS = list(RIG_PARENTS)
 
 # Points stage 3 reads beyond the rig joints, for the rotations of the feet
-# (stage3_rig/rotations.py, FOOT_RULES). RTMPose fills HEEL and FOOT_INDEX
-# from its heel and big toe (stage1_keypoints/backends.py). Unlike rig joints
+# and hands (stage3_rig/rotations.py, DETAIL_RULES). RTMPose fills HEEL and
+# FOOT_INDEX from its heel and big toe (stage1_keypoints/backends.py); its
+# 26-point model has no hand points, so its hands are never measured. Knuckles
+# is the centre of MediaPipe's index and pinky landmarks. Unlike rig joints
 # they are not filled where missing: a frame without them copies the parent's
 # rotation, and the run counts those frames.
 RIG_DETAIL_SOURCES = {
@@ -93,6 +95,12 @@ RIG_DETAIL_SOURCES = {
     "LeftToe":   ["LEFT_FOOT_INDEX"],
     "RightHeel": ["RIGHT_HEEL"],
     "RightToe":  ["RIGHT_FOOT_INDEX"],
+    "LeftIndex":     ["LEFT_INDEX"],
+    "LeftPinky":     ["LEFT_PINKY"],
+    "LeftKnuckles":  ["LEFT_INDEX", "LEFT_PINKY"],
+    "RightIndex":    ["RIGHT_INDEX"],
+    "RightPinky":    ["RIGHT_PINKY"],
+    "RightKnuckles": ["RIGHT_INDEX", "RIGHT_PINKY"],
 }
 
 # Rig joints written as a BVH "End Site" (a position only, no rotation of its

@@ -58,15 +58,17 @@ REST_DIRECTIONS = {
 END_SITE_DIRECTIONS = {
     "RightAnkle": ((0, 0, 1), 0.4),     # foot, pointing forward: heel to toe
     "LeftAnkle":  ((0, 0, 1), 0.4),
-    "LeftWrist":  ((1, 0, 0), 0.4),     # hand, along the forearm
+    "LeftWrist":  ((1, 0, 0), 0.4),     # hand, along the forearm: wrist to knuckles
     "RightWrist": ((-1, 0, 0), 0.4),
 }
 
-# End Site -> the two detail points (joints.RIG_DETAIL_SOURCES) whose median
-# distance is its length
+# End Site -> the two points (rig joints or joints.RIG_DETAIL_SOURCES) whose
+# median distance is its length
 END_SITE_POINTS = {
     "RightAnkle": ("RightHeel", "RightToe"),
     "LeftAnkle":  ("LeftHeel", "LeftToe"),
+    "RightWrist": ("RightWrist", "RightKnuckles"),
+    "LeftWrist":  ("LeftWrist", "LeftKnuckles"),
 }
 
 
@@ -147,11 +149,16 @@ def bone_lengths(rig_positions, details: dict[str, np.ndarray] | None = None):
 
         lengths[name] = length
 
+    def point(name):
+        if name in index:
+            return rig_positions[:, index[name]]
+        return (details or {}).get(name)
+
     measured = {}
     for name, (a, b) in END_SITE_POINTS.items():
-        if details is None or a not in details or b not in details:
+        if details is None or point(a) is None or point(b) is None:
             continue
-        d = np.linalg.norm(details[b] - details[a], axis=1)
+        d = np.linalg.norm(point(b) - point(a), axis=1)
         d = d[np.isfinite(d)]
         if len(d):
             measured[name] = float(np.median(d))
