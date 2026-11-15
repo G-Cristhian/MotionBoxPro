@@ -393,6 +393,26 @@ produce stay NaN with confidence 0.
 - **`check_rtmpose_device(device)`**. Raises, saying what to install, if
   RTMPose cannot run on the device: for "cuda", if ONNX Runtime does not
   offer its CUDA provider. Called before any video is read.
+- **`rtmpose_cache_dir()`**. The folder rtmlib keeps its downloaded models in:
+  `~/.cache/rtmlib/hub/checkpoints`, unless `TORCH_HOME` or `XDG_CACHE_HOME`
+  moves it, by the same rule as rtmlib 0.0.16.
+- **`rtmpose_model_files(mode)`**. The four files rtmlib keeps there for a
+  mode: the person detector's and the pose model's `.onnx`, and each one's
+  `.zip`, there only while a download is unpacked or after one was cut off.
+- **`rtmpose_damaged_model_advice(mode)`**. The sentence that says which files
+  to delete when a cached model is damaged: the mode's own files and rtmlib's
+  `tmp` folder, never the whole cache folder.
+- **`RTMPOSE_LOCK_FILE`**: `mocap-model-download.lock`, the file in the cache
+  folder that a run locks while it fetches models.
+- **`rtmpose_cache_lock()`**. A context manager that holds that file locked,
+  waiting (and saying so) while another process holds it, so only one process
+  on the machine fetches models at a time.
+- **`prefetch_rtmpose_models(mode)`**. Downloads the mode's person detector
+  and pose model in the calling process, before detection processes start,
+  so they do not all download the same files at once. Models already in place
+  are not fetched again and take no lock; otherwise it holds the lock, first
+  deletes a `tmp` folder left by a killed run, then fetches. Returns the two
+  model files.
 - **`RTMPoseBackend`** (class). The RTMPose model through the rtmlib package,
   which downloads its own files on first use. Built with a `mode`, a `device`
   and `detect_every`. A person detector finds everyone, `pick_person`
@@ -961,6 +981,13 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   `_run_stages` inside a total timer, and closes the run as done, stopped
   early, or failed with the error text. The metrics and log files are written
   even when the run fails.
+- **`_looks_like_broken_model(error)`**. True if an error text reads like a
+  damaged or wrong cached model: ONNX Runtime's words for a file it cannot
+  parse or find, or a model with the wrong input size, or a zip that is not one.
+- **`_prefetch_advice(e, mode)`**. The last line of the message when RTMPose's
+  models cannot be fetched, the line the desktop tester shows: by cause, it
+  says to install the requirements, delete the damaged files, try again later,
+  fix the certificates, check the connection, or free disk space.
 - **`_run_stages(...)`**. The steps in order.
   1. Decide the camera ids, file paths and camera types.
   2. Step 1. With resume, reuse a video's saved landmarks if the video's
@@ -969,10 +996,14 @@ The one file that knows the order of the steps. Everything else calls `run()`.
      still to detect go to `_detect_videos`, several at a time, each in its
      own process when more than one is detected at once (`_detect_worker`,
      which also saves the landmark file and sends what it prints back through
-     a queue so it lands in the main log).
+     a queue so it lands in the main log). With RTMPose, the mode's models are
+     fetched first, once (`prefetch_rtmpose_models`); if that fails, the run
+     stops with a last line chosen by the cause (`_prefetch_advice`).
      Every video is attempted even if one fails; then each failure is
      printed with its file and reason, and the run stops with a summary
-     naming the failed files. The landmarks of the videos that worked stay
+     naming the failed files. With RTMPose, when every failure reads like a
+     damaged model file (`_looks_like_broken_model`), the summary names the
+     files to delete. The landmarks of the videos that worked stay
      saved, so a resumed run only redoes the bad ones. Record the time per
      video and the per-camera summary.
   3. Step 2a. With resume and a saved sync file for these cameras, take the
@@ -1146,9 +1177,12 @@ The part that touches the pipeline is `apps/motions/rendering.py`:
   left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
-  memory is freed when it ends.
+  memory is freed when it ends. A thread in the web server waits for the
+  process to exit, marks the version failed if it is still queued or running
+  then, and starts the next render in line.
 - **`render_version(version_pk)`**. Sets Django up in the fresh process, marks
-  the version running, makes a temporary folder for the outputs, calls
+  the version running, starts its heartbeat thread, makes a temporary folder
+  for the outputs, calls
   `_run_pipeline` with the recordings' stored video files, keeps the outputs
   and the captured log, and marks the version done or failed with the error
   text.
