@@ -214,8 +214,19 @@ def to_euler_degrees(local_rotations, order: str = "ZXY"):
     """
     Euler angles in the channel order written to the BVH header, using
     scipy.spatial.transform.Rotation (upper case = intrinsic, which is how
-    BVH channels compose: R = Rz Rx Ry for ZXY). Angles are unwrapped over
-    time so they don't jump by 360 degrees between frames.
+    BVH channels compose: R = Rz Rx Ry for ZXY).
+
+    Every rotation has two angle sets, (a, b, c) and (a + 180, 180 - b, c + 180)
+    (issue #123 part 2). SciPy always returns the one with the middle angle in
+    [-90, 90], so a joint whose middle angle passes 90 degrees would be written
+    with the other two angles jumping by 180 degrees between frames while the
+    joint barely moved. Here each frame takes, per joint, whichever set is
+    closer to the previous frame's angles, each angle also moved by whole turns
+    to sit within 180 degrees of the previous one (the old 360-degree unwrap).
+    The first frame uses SciPy's set. The rotation itself never changes.
+
+    Close to gimbal lock (middle angle near +-90) the first and last angles are
+    not separately defined; SciPy's split there can still change quickly.
     Returns (F, J, 3), angles in `order`.
     """
     from scipy.spatial.transform import Rotation
@@ -223,5 +234,20 @@ def to_euler_degrees(local_rotations, order: str = "ZXY"):
     F, J = local_rotations.shape[:2]
     euler = Rotation.from_matrix(local_rotations.reshape(-1, 3, 3)).as_euler(order.upper(), degrees=True)
     euler = euler.reshape(F, J, 3)
-    
-    return np.unwrap(euler, period=360.0, axis=0)
+    other = euler + np.array([180.0, 0.0, 180.0])
+    other[..., 1] = 180.0 - euler[..., 1]
+
+    out = np.empty_like(euler)
+    if F == 0:
+        return out
+    out[0] = euler[0]
+
+    for f in range(1, F):
+        previous = out[f - 1]
+        # each set moved by whole turns to sit nearest the previous frame
+        first = euler[f] + 360.0 * np.round((previous - euler[f]) / 360.0)
+        second = other[f] + 360.0 * np.round((previous - other[f]) / 360.0)
+        take_second = np.abs(second - previous).sum(axis=-1) < np.abs(first - previous).sum(axis=-1)
+        out[f] = np.where(take_second[:, None], second, first)
+
+    return out
