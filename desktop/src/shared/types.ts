@@ -39,8 +39,9 @@ export type Stage =
   | 'writing'
   | 'done'
   | 'failed'
+  | 'cancelled'
 
-export type VideoState = 'waiting' | 'detecting' | 'done' | 'reused' | 'failed'
+export type VideoState = 'waiting' | 'detecting' | 'done' | 'reused' | 'failed' | 'cancelled'
 
 /** Stage 1 as seen per video, so a failed file is named while the others carry on. */
 export interface VideoProgress {
@@ -66,6 +67,8 @@ export interface RunResult {
   jsonPath?: string
   metricsPath?: string
   error?: string
+  /** the person pressed Cancel: not a failure, and shown as cancelled */
+  cancelled?: boolean
 }
 
 /** What check_videos printed about one file. */

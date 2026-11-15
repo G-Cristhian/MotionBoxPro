@@ -46,7 +46,7 @@ If the window does not open, the terminal says why:
 
 Press **Run the pipeline**. The bar follows detection frame by frame, then jumps through sync, calibration, triangulation and writing.[^10] Detection is three quarters of the bar because it is nearly all of the wall time.[^11] Under the bar, one line per video says where it is: waiting, detecting (with the frame), done (with the seconds it took), reused (saved joints from an earlier run) or failed, with the reason. The videos are detected several at a time, so the lines move independently; a video that fails does not stop the others, and the run ends after detection with a message naming every failed file.[^21] The log is everything the pipeline printed, the same lines a terminal run shows.
 
-**Cancel** stops the pipeline and the detection workers it started; a cancelled run leaves whatever stage files it had finished, which Resume can pick up.[^12]
+**Cancel** stops the pipeline and the detection workers it started; a cancelled run leaves whatever stage files it had finished, which Resume can pick up.[^12] The window shows the run as cancelled, in grey, not as a failure.
 
 ## 4. Read the result
 

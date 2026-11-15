@@ -125,7 +125,7 @@ export const mock: Backend = {
     lastSmoother = options.smoother
     const tracker = new ProgressTracker(options.videos)
     for (const line of script(options)) {
-      if (cancelled) return { ok: false, exitCode: null, error: 'Cancelled' }
+      if (cancelled) return tracker.result(null, true)
       await new Promise((r) => setTimeout(r, line.startsWith('progress') ? 60 : 250))
       logListeners.forEach((cb) => cb(line))
       const p = tracker.feed(line)

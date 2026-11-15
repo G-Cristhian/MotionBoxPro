@@ -246,7 +246,7 @@ checkButton.addEventListener('click', async () => {
 function showProgress(p: Progress): void {
   bar.value = Math.round(p.fraction * 1000)
   stageLabel.textContent = p.stage
-  stageLabel.className = `pill ${p.stage === 'done' || p.stage === 'failed' ? p.stage : ''}`
+  stageLabel.className = `pill ${p.stage === 'done' || p.stage === 'failed' || p.stage === 'cancelled' ? p.stage : ''}`
   detailLabel.textContent = p.detail
   videoProgress.replaceChildren()
   for (const v of p.videos ?? []) {
@@ -277,6 +277,7 @@ async function startRun(options: RunOptions): Promise<void> {
   preview.hidden = true
   progressPanel.hidden = false
   log.textContent = ''
+  resultError.classList.remove('note')
   showProgress({ stage: 'starting', fraction: 0, detail: 'Starting the pipeline', videos: [] })
   $<HTMLButtonElement>('cancel').disabled = false
   lastOptions = options
@@ -294,11 +295,28 @@ async function startRun(options: RunOptions): Promise<void> {
   }
   $<HTMLButtonElement>('cancel').disabled = true
 
+  if (result.cancelled) {
+    // the person's own stop, not a failure: no red, and the log stays as they left it
+    const videos = currentProgress().videos.map((v) =>
+      v.state === 'detecting' || v.state === 'waiting' ? { ...v, state: 'cancelled' as const, detail: '' } : v,
+    )
+    showProgress({ ...currentProgress(), videos, stage: 'cancelled', detail: 'Cancelled' })
+    preview.hidden = false
+    resultError.classList.add('note')
+    resultError.textContent =
+      'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.'
+    metricsBox.replaceChildren()
+    rerunButton.disabled = true
+    return
+  }
   if (!result.ok) {
     // the first line only: the whole message is in the result box below
-    // videos still detecting or queued when the run died did not finish
+    // videos that were detecting or queued when the run died did not finish; a video that never started
+    // (the run died before detection: bad arguments, a missing model) is not at fault and stays as it was
     const videos = currentProgress().videos.map((v) =>
-      v.state === 'detecting' || v.state === 'waiting' ? { ...v, state: 'failed' as const, detail: 'stopped' } : v,
+      v.state === 'detecting' || (v.state === 'waiting' && v.detail === 'queued')
+        ? { ...v, state: 'failed' as const, detail: 'stopped' }
+        : v,
     )
     showProgress({ ...currentProgress(), videos, stage: 'failed', detail: (result.error ?? 'Failed').split('\n')[0] })
     preview.hidden = false

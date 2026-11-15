@@ -277,7 +277,10 @@ test('"Chirp at" ends the sync stage like "Clap at" (#121)', () => {
 
 test('cancel wins over the exit code', () => {
   const { t } = run(['Cameras: cam0 webcam, cam1 webcam'])
-  assert.deepEqual(t.result(null, true), { ok: false, exitCode: null, error: 'Cancelled' })
+  // cancelled: true lets the window show it as cancelled, not as a failure
+  assert.deepEqual(t.result(null, true), { ok: false, exitCode: null, error: 'Cancelled', cancelled: true })
+  assert.equal(t.result(0, true).cancelled, true)
+  assert.equal(t.result(1).cancelled, undefined)
 })
 
 test('unknown lines change nothing', () => {
@@ -331,4 +334,65 @@ test('a fatal glog line before a native crash is kept; info and warning lines ar
     t.result(null, false, 'SIGABRT').error,
     'The pipeline was stopped by signal SIGABRT.\nF0000 00:00:1730000000.000000  1234 calculator_graph.cc:123] Check failed: !has_error_\n*** Check failure stack trace: ***',
   )
+})
+
+// ---- Python running out of memory (the 2026-11-03 error-message pass, DT-a) ------------------
+
+const SAME_WAY = 'Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. Every video failed the same way, so the cause is the setup (the pose model file or its Python packages), not the videos.'
+
+function failedDetection(error, extra = []) {
+  return run(
+    [
+      'Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)',
+      'Detecting joints in C:\\takes\\t1\\cam1.mp4 (mediapipe)',
+      `Detection failed for cam0.mp4: ${error}`,
+      `Detection failed for cam1.mp4: ${extra[0] ?? error}`,
+      SAME_WAY,
+    ],
+    2,
+  ).t
+}
+
+test('a plain Python MemoryError gets memory advice that does not say a process was stopped', () => {
+  const lines = failedDetection('MemoryError: ').result(1).error.split('\n')
+  assert.equal(lines.length, 4)
+  assert.equal(lines[2], SAME_WAY) // the pipeline's own text stays, the advice goes under it
+  assert.match(lines[3], /^Python ran out of memory/)
+  assert.doesNotMatch(lines[3], /stopped abruptly/)
+})
+
+test("NumPy's \"Unable to allocate\" counts as running out of memory", () => {
+  const numpy = '_ArrayMemoryError: Unable to allocate 1.21 GiB for an array with shape (3600, 33, 2) and data type float64'
+  const lines = failedDetection(numpy).result(1).error.split('\n')
+  assert.match(lines[lines.length - 1], /^Python ran out of memory/)
+})
+
+test('a memory error after a traceback (outside detection) gets the advice too', () => {
+  const { t } = run(
+    [
+      'Saved calibration to C:\\out\\calibration.json',
+      'Traceback (most recent call last):',
+      '  File "run_pipeline.py", line 600, in run',
+      'numpy._core._exceptions._ArrayMemoryError: Unable to allocate 2.00 GiB for an array',
+    ],
+    1,
+  )
+  const lines = t.result(1).error.split('\n')
+  assert.match(lines[0], /_ArrayMemoryError: Unable to allocate/)
+  assert.match(lines[1], /^Python ran out of memory/)
+})
+
+test('a killed worker and a MemoryError together give one memory line, the killed one', () => {
+  const abrupt = 'BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending.'
+  const error = failedDetection('MemoryError: ', [abrupt]).result(1).error
+  assert.equal((error.match(/ran out of memory/g) ?? []).length, 1)
+  assert.match(error, /stopped abruptly/)
+  // and a SIGKILL with a MemoryError printed before it: one line, the killed one
+  const killed = failedDetection('MemoryError: ').result(null, false, 'SIGKILL').error
+  assert.equal((killed.match(/ran out of memory/g) ?? []).length, 1)
+})
+
+test('an unrelated error gets no memory advice', () => {
+  const error = failedDetection('RuntimeError: could not open the pose model file').result(1).error
+  assert.doesNotMatch(error, /ran out of memory/)
 })

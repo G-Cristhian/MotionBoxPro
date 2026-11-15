@@ -13,6 +13,13 @@ import type { Progress, RunResult, Stage, VideoProgress, VideoState } from './ty
 const MEMORY_ADVICE =
   'A process was stopped abruptly, which usually means the computer ran out of memory (if other takes run on this computer, the setup is not the cause): close other programs, or set Videos detected at once to 1, and run again.'
 
+// Python itself (or a library under it) said it ran out of memory: "MemoryError", NumPy's
+// "_ArrayMemoryError: Unable to allocate 1.21 GiB ...", C++'s "std::bad_alloc". No process was stopped,
+// so the advice above would be wrong about how it happened.
+const PYTHON_MEMORY_ADVICE =
+  'Python ran out of memory (if other takes run on this computer, the setup is not the cause): close other programs, or set Videos detected at once to 1, and run again.'
+const PYTHON_OUT_OF_MEMORY = /MemoryError|Unable to allocate|bad_alloc|out of memory/i
+
 const WEIGHTS = { detect: 0.75, sync: 0.05, calibrate: 0.08, triangulate: 0.05, write: 0.07 }
 
 function baseName(path: string): string {
@@ -67,20 +74,25 @@ export class ProgressTracker {
 
   /** The result for a finished process. `signal` is set when the system stopped it (Node's 'close' event). */
   result(exitCode: number | null, cancelled = false, signal: string | null = null): RunResult {
-    if (cancelled) return { ok: false, exitCode, error: 'Cancelled' }
+    // a person's own Cancel is not a failure: the window shows it as cancelled (renderer/main.ts)
+    if (cancelled) return { ok: false, exitCode, error: 'Cancelled', cancelled: true }
     const ok = exitCode === 0 && this.stage !== 'failed'
     let error: string | undefined
     if (!ok) {
       const lines = [...this.message]
+      let advice: string | undefined
       if (exitCode === null && signal) {
         // keep what Python printed before it stopped: a native crash (SIGSEGV, SIGABRT) says why there
         lines.unshift(`The pipeline was stopped by signal ${signal}.`)
-        if (signal === 'SIGKILL') lines.push(MEMORY_ADVICE)
+        if (signal === 'SIGKILL') advice = MEMORY_ADVICE
       } else if (lines.some((l) => /BrokenProcessPool|terminated abruptly/.test(l))) {
         // a detection worker killed when memory runs out makes every video fail the same way, and the
         // pipeline then blames the setup (run_pipeline.py); the abrupt stop points at memory instead
-        lines.push(MEMORY_ADVICE)
+        advice = MEMORY_ADVICE
       }
+      // at most one memory line: a killed process says more about how it happened than the error text
+      if (!advice && lines.some((l) => PYTHON_OUT_OF_MEMORY.test(l))) advice = PYTHON_MEMORY_ADVICE
+      if (advice) lines.push(advice)
       error = lines.join('\n') || `The pipeline exited with code ${exitCode}`
     }
     return {
