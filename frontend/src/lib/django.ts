@@ -30,7 +30,7 @@ export async function csrfHeaderFor(method: string): Promise<Record<string, stri
 }
 
 /** Field errors look like { email: ["..."] }, other errors like { detail: "..." }. */
-function errorMessage(body: unknown, status: number): string {
+export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
     const data = body as Record<string, unknown>
     if (typeof data.detail === 'string') return data.detail
