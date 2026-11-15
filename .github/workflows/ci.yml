@@ -4,8 +4,9 @@
 # Three jobs, the same commands the docs give (docs/procedures/mac-setup.md,
 # desktop/README.md, frontend/README.md):
 #   backend   pytest in backend/, including the `desktop` tests that drive the
-#             desktop tester's compiled code with Node against the real pipeline
-#   desktop   the tester's own unit tests and typecheck
+#             desktop tester's compiled code with Node against the real pipeline,
+#             then the Django app tests (manage.py test) on a throwaway SQLite DB
+#   desktop  the tester's own unit tests and typecheck
 #   frontend  typecheck and production build
 name: CI
 
@@ -57,6 +58,24 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - run: python -m pytest tests -q -rs
+      # The Django apps' tests (motionboxpro/apps/*/tests.py) use Django's own
+      # runner, not pytest, so they need their own step. Only the Django
+      # packages and psutil (the render queue reads free memory with it) are
+      # taken from requirements.txt (at its pinned versions); the rest of that
+      # file is the pipeline, already installed above.
+      - run: python -m pip install $(grep -iE '^(django|psutil)' requirements.txt)
+      - name: Django tests
+        # settings.py reads these from the environment (or backend/.env, which
+        # CI doesn't have). SQLite keeps the job free of a database service.
+        env:
+          SECRET_KEY: ci-only-not-secret
+          DATABASE_ENGINE: django.db.backends.sqlite3
+          DATABASE_NAME: ci.sqlite3
+          DATABASE_USER: ""
+          DATABASE_PASSWORD: ""
+          DATABASE_HOST: ""
+          DATABASE_PORT: ""
+        run: python manage.py test motionboxpro -v 2
 
   desktop:
     name: Desktop tester (unit tests + typecheck)
