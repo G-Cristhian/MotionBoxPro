@@ -291,8 +291,9 @@ def rtmpose_damaged_model_advice(mode: str = config.RTMPOSE_MODE) -> str:
 
 
 # the file in rtmpose_cache_dir() that runs lock while they fetch models; it is left in place,
-# since deleting a lock file lets a third run lock a new file while a second still holds the old one
-RTMPOSE_LOCK_FILE = "rtmpose-download.lock"
+# since deleting a lock file lets a third run lock a new file while a second still holds the old one.
+# Not named rtmpose-*: the damaged-model advice's fallback says to delete rtmpose-* files.
+RTMPOSE_LOCK_FILE = "mocap-model-download.lock"
 
 if os.name == "nt":
     import msvcrt
@@ -369,6 +370,10 @@ def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
     left it: rtmlib takes the first end2end.onnx anywhere in its cache, so a
     leftover from one model would be saved under another model's name. Only
     under the lock, where no other locked run can be unpacking into it.
+
+    When both models are already in place it takes no lock: rtmlib then only
+    returns their names and writes nothing, so a read-only cache still works
+    and the run does not wait behind another mode's download.
     """
     if mode not in RTMPOSE_MODES:
         raise ValueError(f"RTMPose mode must be one of {RTMPOSE_MODES}, got {mode!r}")
@@ -376,6 +381,11 @@ def prefetch_rtmpose_models(mode: str = config.RTMPOSE_MODE) -> list[str]:
     from rtmlib.tools import file as rtmlib_file
 
     urls = BodyWithFeet.MODE[mode]
+    det_onnx, det_zip, pose_onnx, pose_zip = rtmpose_model_files(mode)
+    # rtmlib moves each .onnx into place (one rename) before deleting its zip, so a .onnx
+    # without its zip is complete; a .onnx with its zip still there is unpacked again by rtmlib
+    if all(map(os.path.isfile, (det_onnx, pose_onnx))) and not any(map(os.path.exists, (det_zip, pose_zip))):
+        return [rtmlib_file.download_checkpoint(urls["det"]), rtmlib_file.download_checkpoint(urls["pose"])]
     with rtmpose_cache_lock():
         leftover = os.path.join(rtmpose_cache_dir(), "tmp")
         if os.path.isdir(leftover):
