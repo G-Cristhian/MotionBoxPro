@@ -151,6 +151,9 @@ REST_FRAMEWORK = {
 CORS_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
 # The session cookie is only sent on cross-origin requests if this is on
 CORS_ALLOW_CREDENTIALS = True
+# The browser hides response headers from the React app unless they are listed here; the
+# Export tab reads the file name the server chose (apps/motions/views.py, MotionVersionExportView)
+CORS_EXPOSE_HEADERS = ['Content-Disposition']
 # Django checks the Origin of POST requests against this list, so the React app can send them
 CSRF_TRUSTED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
 

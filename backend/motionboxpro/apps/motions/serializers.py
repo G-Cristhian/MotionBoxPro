@@ -123,6 +123,9 @@ class MotionSerializer(serializers.ModelSerializer):
                 "pose_model": v.pose_model,
                 "status": v.status,
                 "error": v.error,
+                "fps": v.fps,
+                "frame_count": v.frame_count,
+                "duration_s": v.duration_s,
                 "created_at": v.created_at.isoformat(),
             }
             for v in obj.versions.order_by("number")

@@ -1,8 +1,13 @@
+import csv
+import io
+import json
+
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from rest_framework import generics
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ParseError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -98,3 +103,75 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
             raise NotFound("This version has no skeleton yet.")
 
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
+
+
+# format -> (file extension, content type)
+EXPORT_FORMATS = {
+    "bvh": ("bvh", "text/plain; charset=utf-8"),
+    "json": ("json", "application/json"),
+    "csv": ("csv", "text/csv; charset=utf-8"),
+}
+
+
+def out3d_as_csv(frames) -> str:
+    """
+    The pipeline's out3d.json frames as a table: one row per frame, the time in seconds
+    from the clap, then x, y and z in metres for each joint in the file's own order (the
+    33 MediaPipe joints), with empty cells where no camera saw a joint.
+    """
+    joints = []
+    for frame in frames:
+        for name in frame["landmarks"]:
+            if name not in joints:
+                joints.append(name)
+
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["t"] + [f"{name}_{axis}" for name in joints for axis in "xyz"])
+    for frame in frames:
+        row = [frame["t"]]
+        for name in joints:
+            point = frame["landmarks"].get(name)
+            row += ["", "", ""] if point is None else [point["x"], point["y"], point["z"]]
+        writer.writerow(row)
+
+    return out.getvalue()
+
+
+class MotionVersionExportView(OneMotionMixin, APIView):
+    """
+    GET: one finished version of the motion as a file to download, in the format named in
+    the URL: bvh (the skeleton animation the viewer plays), json (the 3D joints the
+    pipeline wrote) or csv (those joints as a table, out3d_as_csv). The file is named after
+    the motion and the version, e.g. walk-v2.bvh.
+
+    The format is a path segment, not ?format=: REST framework reads ?format= itself to
+    pick a renderer and answers 404 for any it doesn't have.
+    """
+
+    def get(self, request, motion_uuid, number, file_format):
+        if file_format not in EXPORT_FORMATS:
+            raise ParseError(f"Unknown format '{file_format}'. Choose bvh, json or csv.")
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        if version.status == MotionVersion.Status.FAILED:
+            raise NotFound("This version failed, so it has nothing to export.")
+        if version.status != MotionVersion.Status.DONE:
+            raise NotFound("This version is still processing; it can be exported once it is done.")
+
+        if file_format == "bvh":
+            body = version.bvh
+        elif version.out3d is None:
+            body = ""
+        elif file_format == "json":
+            body = json.dumps(version.out3d)
+        else:
+            body = out3d_as_csv(version.out3d)
+        if not body:
+            raise NotFound(f"This version has no {file_format.upper()} data.")
+
+        extension, content_type = EXPORT_FORMATS[file_format]
+        filename = f"{slugify(version.motion.name) or 'motion'}-v{version.number}.{extension}"
+        response = HttpResponse(body, content_type=content_type)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+
+        return response
