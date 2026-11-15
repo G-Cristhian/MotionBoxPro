@@ -75,6 +75,11 @@ test('a stray comma does not hide a decimal comma, and ",5" is one', () => {
   assert.deepEqual(parseClapTimes(',1.25 0.80', 2), [1.25, 0.8])
   assert.deepEqual(parseClapTimes('1,2,3,', 3), [1, 2, 3])
   assert.deepEqual(parseClapTimes('1,,5', 2), [1, 5])
+  // a stray comma in front, or a point after, does not hide it either
+  assert.equal(parseClapTimes(',1,5 ,2,5', 4), pairHint(1, 5))
+  assert.equal(parseClapTimes(',1,5', 2), pairHint(1, 5))
+  assert.equal(parseClapTimes('1,5. 2,5.', 4), pairHint(1, 5))
+  assert.deepEqual(parseClapTimes(',1.25 ,0.80', 2), [1.25, 0.8])
 })
 
 test('a number too long to be finite is refused', () => {

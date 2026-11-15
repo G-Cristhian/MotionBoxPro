@@ -18,11 +18,13 @@ export function parseClapTimes(text: string, videos: number): number[] | null | 
   // standing alone between spaces or semicolons ("1,2,3" and "1.25,0.80" are lists). A stray comma
   // after it ("1,5, 2,5,") does not hide it, and ",5" (half a second, written the decimal-comma
   // way) is one too: split, they would pass as wrong times whenever the count happened to match
-  const decimalComma = (g: string) => /^(\d+,|,+)\d+$/.test(g.replace(/,+$/, ''))
+  // stray commas around the group (",1,5" or "1,5,") and a trailing point ("1,5.") do not hide it either
+  const core = (g: string) => g.replace(/,+$/, '').replace(/^,+/, '').replace(/\.$/, '')
+  const decimalComma = (g: string) => /^,+\d+$/.test(g.replace(/,+$/, '')) || /^\d+,\d+$/.test(core(g))
   const group = trimmed.split(/[\s;]+/).find(decimalComma)
   if (group !== undefined) {
     // "10,20" may as well be two whole seconds: say how to write that too, with the user's own numbers
-    const pair = group.replace(/,+$/, '').match(/^(\d+),(\d+)$/)
+    const pair = core(group).match(/^(\d+),(\d+)$/)
     return pair ? `${DECIMAL_COMMA_HINT} If ${pair[0]} is two times, put a space after the comma (${pair[1]}, ${pair[2]}).` : DECIMAL_COMMA_HINT
   }
   const pieces = trimmed.split(/[\s,;]+/).filter(Boolean)

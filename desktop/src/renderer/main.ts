@@ -51,6 +51,10 @@ let checkSeq = 0 // the latest check; a check whose selection has changed since 
 let checking = false
 let choosing = false // a chosen folder is still being read: Run and Check wait for it
 let verifying = false // Run or Check is reading the take's folder again before it starts
+let verifyToken = 0 // the latest such read; a newer folder choice ends an older read's wait
+let endVerifyWait: (() => void) | null = null // puts the waiting button's label back
+let lastRunDir = '' // the folder of the last run, and the exact files it used: Rerun checks they are unchanged
+let lastRunFiles = new Map<string, { bytes: number; modifiedMs: number }>()
 let outDir = ''
 let viewer: BvhViewer | null = null
 let lastOptions: RunOptions | null = null
@@ -160,33 +164,62 @@ function refreshTake(videos: VideoFile[]): string {
  * after the folder was chosen (fixed after a failed run, say). If the chosen videos changed, the list
  * refreshes as choosing the folder again would (typed clap times clear with their note, the check
  * result hides) and the answer is false: nothing starts, so no time typed for the old file reaches the
- * new one. A change to unticked files only is noted and does not stop it.
+ * new one. A change to unticked files only is noted and does not stop it. The list, the clap times and
+ * the threshold are taken as they were when the button was pressed: if any of them is edited while the
+ * folder is read (two ticks that cancel out included), nothing starts either.
  */
-async function takeStillMatches(): Promise<boolean> {
+async function takeStillMatches(button: HTMLButtonElement): Promise<boolean> {
   if (!videoDir) return true
   const dir = videoDir
   const seq = chooseSeq
   const key = chosenKey
+  const clapText = $<HTMLInputElement>('clap-times').value
+  const thresholdText = $<HTMLInputElement>('clap-threshold').value
+  const token = ++verifyToken
+  const label = button.textContent
   verifying = true
+  button.textContent = 'Reading the folder…'
+  endVerifyWait = () => {
+    button.textContent = label
+  }
   updateButtons()
   let videos: VideoFile[]
   try {
     videos = await backend.listVideos(dir)
   } catch (e) {
-    folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
+    // a failure after another folder was chosen is about a folder no longer on screen
+    if (seq === chooseSeq && dir === videoDir) {
+      folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
+      setupError.textContent = "Could not read the take's folder (see the message at the top)."
+    }
     return false
   } finally {
-    verifying = false
+    // only the latest read ends the wait; a newer folder choice has already ended it (and put the
+    // label back), and a newer read on the same button must keep its "Reading" label
+    if (token === verifyToken) {
+      verifying = false
+      endVerifyWait?.()
+      endVerifyWait = null
+    }
     updateButtons()
   }
   // another folder was chosen meanwhile: that choice redraws the list
   if (seq !== chooseSeq || dir !== videoDir) return false
-  const note = refreshTake(videos)
-  if (note) folderError.textContent = note
+  const edited =
+    chosenKey !== key ||
+    $<HTMLInputElement>('clap-times').value !== clapText ||
+    $<HTMLInputElement>('clap-threshold').value !== thresholdText
+  const before = chosenKey
+  // a successful read replaces the note, so an old "Could not read" does not stay above a good list
+  folderError.textContent = refreshTake(videos)
   renderVideos()
-  if (chosenKey === key) return true
-  if (!setupError.textContent) {
-    setupError.textContent = 'The videos changed since the folder was read: check the list and the clap times, then press again.'
+  const folderChanged = chosenKey !== before
+  if (!folderChanged && !edited) return true
+  // with the list now empty the note at the top says why, and Run is off
+  if (picked.length && !setupError.textContent) {
+    setupError.textContent = folderChanged
+      ? 'The videos changed since the folder was read: check the list and the clap times, then press again.'
+      : 'The list, the clap times or the threshold changed while the folder was read: check them, then press again.'
   }
   return false
 }
@@ -217,6 +250,12 @@ $('choose').addEventListener('click', async () => {
   const seq = ++chooseSeq
   folderError.textContent = ''
   choosing = true
+  // a Run or Check still reading the old folder gives up: its answer is dropped (seq) and the buttons
+  // follow this choice instead of waiting for it
+  verifyToken++
+  verifying = false
+  endVerifyWait?.()
+  endVerifyWait = null
   updateButtons()
   // read the new folder before touching the page, so a folder that cannot be read, or another folder
   // with no videos (the folder above the take, say), leaves the last take as it was
@@ -364,17 +403,23 @@ checkButton.addEventListener('click', async () => {
     return
   }
   setupError.textContent = ''
-  if (!(await takeStillMatches())) return
+  if (!(await takeStillMatches(checkButton))) return
+  // read once, after the folder read: the number the check runs with and the text compared at its end
+  const thresholdText = $<HTMLInputElement>('clap-threshold').value
+  const checkedThreshold = readClapThreshold()
+  if (typeof checkedThreshold === 'string') {
+    setupError.textContent = checkedThreshold
+    return
+  }
   const seq = ++checkSeq
   const key = chosenKey
-  const thresholdText = $<HTMLInputElement>('clap-threshold').value
   checking = true
   checkButton.disabled = true
   checkButton.textContent = 'Checking…'
   const offLog = backend.onLog(appendLog)
   let result: CheckResult
   try {
-    result = await backend.checkVideos(chosenVideos(), threshold)
+    result = await backend.checkVideos(chosenVideos(), checkedThreshold)
   } catch (e) {
     result = { ok: false, videos: [], across: [], output: '', error: e instanceof Error ? e.message : String(e) }
   } finally {
@@ -466,12 +511,14 @@ backend.onProgress((p) => {
 
 runButton.addEventListener('click', async () => {
   // a video replaced since the folder was read must not get the clap times typed for the old one
-  if (!(await takeStillMatches())) return
+  if (!(await takeStillMatches(runButton))) return
   const options = readOptions()
   if (typeof options === 'string') {
     setupError.textContent = options
     return
   }
+  lastRunDir = videoDir ?? ''
+  lastRunFiles = new Map(picked.filter((p) => p.use).map((p) => [p.path, { bytes: p.bytes, modifiedMs: p.modifiedMs }]))
   void startRun(options)
 })
 
@@ -581,8 +628,35 @@ function renderRuns(): void {
   })
 }
 
-rerunButton.addEventListener('click', () => {
+rerunButton.addEventListener('click', async () => {
   if (!lastOptions) return
+  const videos = lastOptions.videos
+  // the rerun reuses the clap times and joints of the last run, so its videos must be the same files:
+  // one replaced since (re-exported, trimmed) would get times read off the old one
+  const label = rerunButton.textContent
+  rerunButton.disabled = true
+  rerunButton.textContent = 'Reading the folder…'
+  let changed: string[]
+  try {
+    const now = new Map((await backend.listVideos(lastRunDir)).map((v) => [v.path, v]))
+    changed = videos.filter((path) => {
+      const was = lastRunFiles.get(path)
+      const v = now.get(path)
+      return !was || !v || v.bytes !== was.bytes || v.modifiedMs !== was.modifiedMs
+    })
+  } catch (e) {
+    resultError.textContent = `Could not read ${lastRunDir}: ${e instanceof Error ? e.message : String(e)}`
+    return
+  } finally {
+    rerunButton.textContent = label
+    rerunButton.disabled = false
+  }
+  if (changed.length) {
+    const names = changed.map((p) => p.split(/[\\/]/).pop()).join(', ')
+    resultError.textContent = `${names} changed since this run, so its clap times and joints no longer fit: go back with "Run another take" and run the take again.`
+    return
+  }
+  resultError.textContent = ''
   const other: Smoother = lastOptions.smoother === 'savgol' ? 'butterworth' : 'savgol'
   // resume reuses the joints, clap times, calibration and 3D points; only smoothing and the rig rerun
   const options: RunOptions = { ...lastOptions, smoother: other, resume: true, recalibrate: false }
