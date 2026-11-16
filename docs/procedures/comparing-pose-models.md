@@ -53,7 +53,7 @@ Open both `out3d.bvh` files in the viewer, same take, and watch the fast moments
 
 ## 5. Record the decision
 
-Add a row to `docs/decisions/DECISIONS.md` with Lineage `from D-005`[^7] (MediaPipe as the default) and, if the choice is RTMPose, also `from D-007`. The rationale is the table from step 3 for the takes used, plus the step 4 notes. Cite the model's paper (BlazePose, arXiv:2006.10204; RTMPose, arXiv:2303.07399).[^8] Status is `cited, pending review` until a second person has looked at the numbers.
+Add a row to `docs/decisions/DECISIONS.md` with Feature `detectors`, Lineage `from D-005`[^7] (MediaPipe as the default) and, if the choice is RTMPose, also `from D-007`. The rationale is the table from step 3 for the takes used, plus the step 4 notes. Cite the model's paper (BlazePose, arXiv:2006.10204; RTMPose, arXiv:2303.07399).[^8] Status is `cited, pending review` until a second person has looked at the numbers.
 
 If the verdict is "it depends on the take", that is also a decision: record which detector is the default and when to switch, and open an issue for a per-joint fusion of the two: triangulate each detector's joints separately and keep, per frame and joint, the point with the lower reprojection error.
 

@@ -22,6 +22,7 @@ The sheet trains the detector in two separate ways. Whether a row stays on the s
 | Column | What goes in it |
 |---|---|
 | ID | `D-NNN`, sequential, never reused. Newest rows at the bottom. |
+| Feature | The one headline feature the decision serves, from the list in Features. |
 | Lineage | `from D-NNN` and `to D-NNN` links, one layer deep (see Lineage). Empty for a root decision. |
 | Decision | The choice in one sentence, with the value: "At most 4 cameras per take". |
 | Where | File and line at the time the row was written, for example `backend/mocap_pipeline/config.py:14`. Lines drift; the ID and the commit are the stable handles. |
@@ -30,6 +31,26 @@ The sheet trains the detector in two separate ways. Whether a row stays on the s
 | Citation | A published source for the choice (see Citations), or "none". |
 | Status | One of the six statuses below. |
 | Reviewer notes | The reviewer's verdict line, dated and signed, and any lead that is not a citation. |
+
+## Features
+
+The Feature column ties each decision to one of the project's headline features, so the sheet can be read and reviewed a feature at a time. Use exactly one of these values:
+
+| Feature | Decisions about |
+|---|---|
+| `smoothing` | Filling gaps in the 3D joints, smoothing them, and how smoothness is measured. |
+| `detectors` | MediaPipe and RTMPose: the 2D pose models, their options, the joint contract between stages, and how detection runs. |
+| `any video` | Which videos are accepted, and what is read from or checked in the files (lens metadata, frame rate, camera mode). |
+| `audio sync` | Putting every camera on one clock with a clap or a chirp. |
+| `calibration` | Finding the cameras, the real-world scale from the performer's height, and the floor. |
+| `output formats` | The skeleton, its rotations, and the files a user downloads. |
+| `website` | The web app: its servers, storage, accounts, screens, look and accessibility. |
+| `camera placement` | How many cameras, where they stand, and the placement tool. |
+| `camera error` | Measuring how well each camera and the whole take worked, and how much each camera counts. |
+| `live rendering` | Real-time capture and streaming. |
+| `none` | Tooling and procedures not tied to a feature: desktop tester internals, test routines, setup guides. |
+
+When a decision serves several features, pick the one a user would notice first and name the others in Reviewer notes. The Feature cell is a label, not a verdict: anyone, the detector included, may set or correct it on any row, reviewed or not. Adding a feature to the list is a change to this file.
 
 ## Statuses
 
@@ -42,7 +63,7 @@ The sheet trains the detector in two separate ways. Whether a row stays on the s
 | `rejected` | The choice is being reversed. Note the replacement decision in Reviewer notes. | human only |
 | `out of scope` | A human decided this is not a design decision. Kept as a training example. | human only |
 
-The detector never sets `approved`, `rejected`, `more research requested` or `out of scope`, and never edits a row a human has already moved to one of those. The one exception is the Lineage column, described next.
+The detector never sets `approved`, `rejected`, `more research requested` or `out of scope`, and never edits a row a human has already moved to one of those. The two exceptions are the Feature cell (see Features) and the `to` link in the Lineage column, described next.
 
 ## Lineage
 
@@ -58,7 +79,7 @@ Rules:
 
 - A root decision has an empty Lineage cell.
 - Whoever adds a new row writes its `from` links. The detector writes them when a change alters a decision already on the sheet, instead of editing that row.
-- The matching `to` link on the older row is a pointer, not a judgement, so adding it is allowed on any row, including reviewed ones. This is the only edit permitted on a reviewed row.
+- The matching `to` link on the older row is a pointer, not a judgement, so adding it is allowed on any row, including reviewed ones. This and setting the Feature cell are the only edits permitted on a reviewed row.
 - A row with a `to` link is superseded. It keeps its status as the record of the verdict it received; no separate "superseded" status exists.
 - Links point only at sheet IDs. Papers and external sources go in the Citation column.
 - IDs stay flat and sequential. Do not encode lineage in the ID.
@@ -87,8 +108,8 @@ Procedure the detector follows:
 3. List candidate decisions using the "What counts" rules. Skip anything already on the sheet unless the change alters it.
 4. For each candidate, look for the rationale in the commit message, the diff's comments and docstrings, and the READMEs. Quote it if found. Write "none recorded" if not.
 5. Search for a published source that supports the choice: a paper, a standard, or the documentation of the library or model chosen. Prefer a DOI. Mark a DOI `(unverified)` if it could not be opened. Never invent a source. If nothing is found, say so.
-6. Add a row with the next free ID, status `cited, pending review` when a source was found, otherwise `needs human research`. If the change alters a decision already on the sheet, the new row gets `from D-NNN` in Lineage and the old row gets the matching `to` link.
-7. Write a short report in the shape the agent file gives: the range and commit count, the new rows with their statuses and lineage, and what was considered and skipped, with the reason. The report becomes the pull request description.
+6. Add a row with the next free ID, the Feature value that fits best (see Features), and status `cited, pending review` when a source was found, otherwise `needs human research`. If the change alters a decision already on the sheet, the new row gets `from D-NNN` in Lineage and the old row gets the matching `to` link.
+7. Write a short report in the shape the agent file gives: the range and commit count, the new rows with their features, statuses and lineage, and what was considered and skipped, with the reason. The report becomes the pull request description.
 
 ## Citations
 
