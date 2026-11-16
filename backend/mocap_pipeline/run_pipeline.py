@@ -477,6 +477,18 @@ def _looks_like_broken_model(error: str) -> bool:
     return any(sign in error for sign in _BROKEN_MODEL_SIGNS)
 
 
+# A detection error that comes from the computer, not the setup or the videos: memory ran out (MemoryError,
+# numpy's "Unable to allocate", a worker killed for it, which leaves the pool broken), or the disk filled
+_OUT_OF_RESOURCES_SIGNS = ("MemoryError", "Unable to allocate", "Cannot allocate memory", "BrokenProcessPool",
+                           "terminated abruptly", "[Errno 28]", "No space left on device", "[Errno 122]",
+                           "Disk quota exceeded")
+
+
+def _looks_like_out_of_resources(error: str) -> bool:
+    """True if a detection error reads like the computer running out of memory or disk space."""
+    return any(sign in error for sign in _OUT_OF_RESOURCES_SIGNS)
+
+
 def _prefetch_advice(e: Exception, mode: str) -> str:
     """
     The last line of the message when RTMPose's models cannot be fetched, chosen by
@@ -610,6 +622,14 @@ def _run_stages(
                 advice = ("RTMPose's model file could not be loaded or is the wrong model, so a file in "
                           "its model cache is damaged: "
                           + rtmpose_damaged_model_advice(options.get("mode", config.RTMPOSE_MODE)))
+                if saved:
+                    advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
+            elif all(_looks_like_out_of_resources(e) for e in failures.values()):
+                # every video failing alike would otherwise be blamed on the setup below; memory or disk running
+                # out fails every video the same way too, and the setup is fine
+                advice = ("The computer ran out of memory or disk space while detecting, so neither the setup "
+                          "nor the videos are the cause: free some memory or disk space, or detect fewer videos "
+                          "at once (--jobs 1), and run again.")
                 if saved:
                     advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
             elif saved:

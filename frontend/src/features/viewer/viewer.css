@@ -64,7 +64,9 @@
 
 .motionview__message {
   position: absolute;
-  inset: 0 16px 60px;
+  /* below the page's legend chips (projects.css, .viewport__legend: 16px down, one row), so a long message
+     scrolled to its top is not read through them; above the viewer's own bottom row */
+  inset: 60px 16px 60px;
   display: grid;
   place-items: center;
   text-align: center;
@@ -81,6 +83,11 @@
   pointer-events: auto;
   user-select: text;
   cursor: text;
+  /* a long reason with its details open can be taller than the viewer: it scrolls instead of being cut
+     off, and stays centred while it fits */
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 /* a failed render's log lines */

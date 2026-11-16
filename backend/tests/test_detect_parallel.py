@@ -215,11 +215,45 @@ def test_a_damaged_cached_model_says_which_files_to_delete(tmp_path, monkeypatch
 
 
 def test_other_failures_alike_do_not_say_to_delete_models(tmp_path, monkeypatch):
-    # a crashed worker pool fails every video with one text too; deleting the models would not help
-    error = RuntimeError("A process in the process pool was terminated abruptly")
+    # one error for every video that is not a damaged model: the setup advice, not the delete advice
+    error = RuntimeError("onnxruntime could not find a provider")
     _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
     assert "Every video failed the same way" in message
     assert "DELETE-ADVICE" not in message
+
+
+@pytest.mark.parametrize("error", [
+    RuntimeError("A process in the process pool was terminated abruptly"),  # a worker killed when memory ran out
+    MemoryError(),
+    MemoryError("Unable to allocate 1.2 GiB for an array with shape (1800, 1080, 1920) and data type uint8"),
+    OSError(28, "No space left on device"),
+])
+def test_running_out_of_memory_or_disk_is_not_blamed_on_the_setup(tmp_path, monkeypatch, error):
+    # memory or disk running out fails every video the same way too, but the setup is fine
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
+    last = message.splitlines()[-1]
+    assert "Every video failed the same way" not in last
+    assert "the cause is the setup" not in last
+    assert "DELETE-ADVICE" not in last and "Check the files" not in last
+    assert "ran out of memory or disk space" in last and "--jobs 1" in last
+
+
+def test_one_video_out_of_memory_says_the_others_are_saved(tmp_path, monkeypatch):
+    def fake_detect(video_path, model_path, detector="mediapipe"):
+        if Path(video_path).name == "cam1.mp4":
+            raise MemoryError()
+        return make_keypoints(camera_id="cam0", video_path=video_path)
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1)
+    last = str(info.value).splitlines()[-1]
+    assert last.startswith("Detection failed for 1 of 2 video(s): cam1.mp4.")
+    assert "ran out of memory or disk space" in last and "--resume" in last
 
 
 def test_one_video_with_a_damaged_model_still_says_which_files_to_delete(tmp_path, monkeypatch):

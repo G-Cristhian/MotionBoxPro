@@ -326,3 +326,117 @@ def test_long_lines_are_cut_and_only_the_end_of_a_huge_log_is_read():
     assert tail[-1] == "last line"
     assert "the very first line" not in tail
     assert len(tail) <= LOG_TAIL_WINDOW // len("filler\n") + 1
+
+
+# ---- render fix commit 2 (the scan of 010a415) -----------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # folders with spaces, unquoted, as a native library prints them (the scan's examples)
+        (r"Cannot open C:\Users\John Smith\AppData\a.mp4", "Cannot open a.mp4"),
+        ("/home/john smith/video.mp4", "video.mp4"),
+        ("/Users/Jane Doe/Movies/a.mov", "a.mov"),
+        ("/mnt/c/Users/John Smith/out.json", "out.json"),
+        (r"Could not open C:\Program Files\Python312\lib\x.py", "Could not open x.py"),
+        (r"Error loading D:\video files\a take.mp4", "Error loading a take.mp4"),
+        ("~/my videos/take one/a.mp4: bad", "a.mp4: bad"),
+        # forward slashes in a Windows path, as ffmpeg prints one
+        ("ffmpeg: C:/Users/John Smith/AppData/Local/Temp/motion-version-ab/out3d.json: Invalid data",
+         "ffmpeg: out3d.json: Invalid data"),
+        # network paths, in each form
+        ("//fileserver/share/rec/a.mp4 and more", "a.mp4 and more"),
+        (r"\\server\share\dir\a.mp4 failed", "a.mp4 failed"),
+        (r"open '\\\\server\\share\\a.mp4' failed", "open 'a.mp4' failed"),
+        # a file name, then words, then a slash: the words are not a folder
+        ("/home/john smith/a.mp4 failed and/or x", "a.mp4 failed and/or x"),
+        (r"C:\Users\x\a.mp4 and then /foo", "a.mp4 and then /foo"),
+    ],
+)
+def test_paths_with_spaces_and_network_paths_are_cut(text, expected):
+    assert remove_paths(text, REPLACEMENTS) == expected
+
+
+@pytest.mark.parametrize("text", ["(3)/4/5/6", "10/20/30 frames", "a rate of 3 m/s/ms/x", "a // b/c", "2026/11/16/12"])
+def test_numbers_and_units_of_any_length_stay(text):
+    assert remove_paths(text, REPLACEMENTS) == text
+
+
+def test_a_known_path_in_forward_slash_form_is_found():
+    folder = r"C:\Users\John Smith\AppData\Local\Temp\motion-version-ab"
+    replacements = {folder + "\\": "", folder: "the render's working folder"}
+    assert remove_paths("ffmpeg: C:/Users/John Smith/AppData/Local/Temp/motion-version-ab/out3d.json: bad", replacements) == "ffmpeg: out3d.json: bad"
+    assert remove_paths("cd C:/Users/John Smith/AppData/Local/Temp/motion-version-ab failed", replacements) == "cd the render's working folder failed"
+
+
+def test_another_file_that_starts_with_a_known_files_name_is_not_renamed():
+    video = "/srv/media/recording/3f2a/a b.mp4"
+    out = remove_paths(f"kept {video}.bak", {video: '"Warm-up" (Cam 2)', "/srv/media": "media"})
+    assert "Warm-up" not in out and "/srv" not in out and out.endswith("b.mp4.bak")
+
+
+def test_long_runs_of_words_and_slashes_stay_fast():
+    import time
+
+    start = time.perf_counter()
+    for text in ("C:\\" + "a b c d\\" * 2000 + " x" * 5000, "/home/" + "a b/" * 3000 + "x y " * 3000,
+                 "\\\\" + "w " * 20000, "//" + "a b c/" * 5000):
+        remove_paths(text, REPLACEMENTS)
+    assert time.perf_counter() - start < 2
+
+
+def test_a_worker_processs_traceback_is_left_out_with_its_quote_lines():
+    log = (
+        "Detecting\n"
+        "concurrent.futures.process._RemoteTraceback:\n"
+        '"""\n'
+        "Traceback (most recent call last):\n"
+        '  File "/srv/app/x.py", line 1, in f\n'
+        "ValueError: bad frame 3\n"
+        '"""\n'
+        "\n"
+        "The above exception was the direct cause of the following exception:\n"
+        "\n"
+        "Traceback (most recent call last):\n"
+        '  File "/srv/app/y.py", line 2, in g\n'
+        "ValueError: bad frame 3\n"
+    )
+    assert log_tail(log, REPLACEMENTS) == ["Detecting", "ValueError: bad frame 3"]
+
+
+OOM_IN_DETECTION = SystemExit(
+    "Detection failed for cam0.mp4: MemoryError: \n"
+    "Detection failed for cam1.mp4: MemoryError: \n"
+    "Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. The computer ran out of memory or disk space ..."
+)
+
+
+@pytest.mark.parametrize(
+    "error, first",
+    [
+        (OOM_IN_DETECTION, "The server ran out of memory during the render."),
+        (SystemExit("Detection failed for cam0.mp4: MemoryError: Unable to allocate 1.2 GiB for an array"),
+         "The server ran out of memory during the render."),
+        (SystemExit("Detection failed for cam0.mp4: BrokenProcessPool: A process in the process pool was "
+                    "terminated abruptly while the future was running or pending."),
+         "A part of the render was stopped on the server, most often because the server ran out of memory."),
+        (SystemExit("Detection failed for cam0.mp4: OSError: [Errno 28] No space left on device"),
+         "The server ran out of disk space during the render."),
+    ],
+)
+def test_memory_or_disk_running_out_inside_the_pipelines_message_is_said_plainly_first(error, first):
+    lines = explain_error(error).split("\n")
+    assert lines[0] == first
+    assert lines[1].startswith("The pipeline stopped: Detection failed for cam0.mp4")
+
+
+def test_a_broken_worker_pool_raised_as_itself_is_said_plainly_first():
+    from concurrent.futures.process import BrokenProcessPool
+
+    error = BrokenProcessPool("A process in the process pool was terminated abruptly")
+    assert explain_error(error).split("\n")[0].startswith("A part of the render was stopped on the server")
+
+
+def test_the_pipelines_other_stops_get_no_server_line():
+    error = SystemExit("Could not find a clap in cam1.mp4.")
+    assert explain_error(error) == "The pipeline stopped: Could not find a clap in cam1.mp4."

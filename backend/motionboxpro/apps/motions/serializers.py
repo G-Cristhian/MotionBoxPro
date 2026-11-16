@@ -122,18 +122,19 @@ class MotionSerializer(serializers.ModelSerializer):
 
     def get_versions(self, obj):
         # this runs on every motion list and every 2-second poll: the large outputs are not read, and of a
-        # failed version's log only the end, which is all log_tail looks at (one character more says it was cut)
-        versions = list(
-            obj.versions.order_by("number")
-            .defer("out3d", "bvh", "calibration", "metrics", "log")
-            .annotate(
+        # failed version's log only the end, which is all log_tail looks at (one character more says it was cut).
+        # The motion list shows no log lines, so it reads no log at all (MotionListCreateView sets "list")
+        with_tail = not self.context.get("list")
+        versions = obj.versions.order_by("number").defer("out3d", "bvh", "calibration", "metrics", "log")
+        if with_tail:
+            versions = versions.annotate(
                 log_end=Case(
                     When(status=MotionVersion.Status.FAILED, then=Right("log", LOG_TAIL_WINDOW + 1)),
                     default=Value(""),
                     output_field=TextField(),
                 )
             )
-        )
+        versions = list(versions)
         # a version waiting for a render slot gets its place in the server-wide line, 1 = next to start.
         # The line is only read when this motion has a version in it
         line = []
@@ -154,7 +155,8 @@ class MotionSerializer(serializers.ModelSerializer):
                     replacements = path_replacements(v)
                 # renders saved before paths were removed (rendering.py) are cleaned here too
                 error = cap(remove_paths(v.error, replacements), ERROR_LIMIT)
-                tail = log_tail(v.log_end or "", replacements)
+                if with_tail:
+                    tail = log_tail(v.log_end or "", replacements)
             result.append(
                 {
                     "uuid": str(v.uuid),

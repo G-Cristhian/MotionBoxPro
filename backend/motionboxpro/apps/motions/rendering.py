@@ -69,7 +69,8 @@ LOG_TAIL_LINES = 30
 # Only the end of a log is read for those lines, so a huge log costs no more than a small one (serializers.py
 # asks the database for this many characters, plus one to tell that it was cut)
 LOG_TAIL_WINDOW = 256 * 1024
-# The longest error and log line the web is sent; the full text stays in the version's log on the server
+# Where an error and a log line the web is sent are cut; a cut one ends in a short marker that says so (cap), so
+# it can run that much longer. The full text stays in the version's log on the server
 ERROR_LIMIT = 2000
 LINE_LIMIT = 500
 
@@ -94,7 +95,17 @@ def start_next_renders() -> None:
     isn't passed over forever; with none running, the next starts whatever the memory, so the line
     never stalls. Called when a render is asked for, when a render process exits, and when a motion is
     opened or polled, which also restarts the line after a server restart or once memory frees up.
+
+    A render whose process could not start is saved failed, which frees its slot; the line is then run
+    again, so the next render does not wait for someone to open a motion. Each pass that fails a start
+    takes that render out of the line, so this ends.
     """
+    while _start_next_renders_once():
+        pass
+
+
+def _start_next_renders_once() -> bool:
+    """One pass of start_next_renders. True when a render's process could not start (its slot is free again)."""
     from django.db import transaction
     from django.db.models import Count
     from django.utils import timezone
@@ -107,7 +118,7 @@ def start_next_renders() -> None:
     # the usual case on every page view and poll: nobody waits, so there is nothing to hand out and
     # no lock is taken. A render that joins the line just after this check starts from its own call
     if not MotionVersion.objects.filter(status=MotionVersion.Status.QUEUED, waiting_for_slot=True).exists():
-        return
+        return False
 
     with transaction.atomic():
         # every queued or running version is locked, so two callers at once can't both hand out the
@@ -150,52 +161,83 @@ def start_next_renders() -> None:
             MotionVersion.objects.filter(pk__in=chosen).update(waiting_for_slot=False, heartbeat_at=timezone.now())
 
     # only once the slots are saved: a process started earlier could find its version still waiting
-    for pk in chosen:
-        start_render(pk)
+    started = [start_render(pk) for pk in chosen]
+    return not all(started)
 
 
-def start_render(version_pk: int) -> None:
+def start_render(version_pk: int) -> bool:
     """
-    Starts the render in a new process and returns at once. The version's status shows how it goes.
-    If the process cannot start (out of memory, too many processes), the version is saved as failed with
-    the reason, which also gives its slot back at once instead of after STALE_AFTER_SECONDS.
+    Starts the render in a new process and returns at once, True if the process started. The version's
+    status shows how it goes. If the process cannot start (out of memory, too many processes), the version
+    is saved as failed with the reason, which also gives its slot back at once instead of after
+    STALE_AFTER_SECONDS, and this returns False.
     """
+    reader = writer = None
     try:
         context = multiprocessing.get_context("spawn")
-        process = context.Process(target=render_version, args=(version_pk,), name=f"render-version-{version_pk}")
+        # one way only, render process to watcher: the reason, if the render process cannot set Django up
+        # (then it cannot save that reason itself)
+        reader, writer = context.Pipe(duplex=False)
+        process = context.Process(
+            target=render_version, args=(version_pk, writer), name=f"render-version-{version_pk}"
+        )
         process.start()
     except Exception as error:
+        for end in (reader, writer):
+            with contextlib.suppress(Exception):
+                end.close()
         # this runs in a web request or a watcher thread, whose database connection must stay as it is
         reason = _reason(error, {})
         _save_failure(version_pk, None, f"The server could not start the render.\n{reason}", fresh=False)
-        return
+        return False
 
+    # the render process has its own copy now; with this one closed, the reader sees the pipe end when it exits
+    writer.close()
     threading.Thread(
-        target=_watch_render, args=(process, version_pk), name=f"render-watcher-{version_pk}", daemon=True
+        target=_watch_render, args=(process, version_pk, reader), name=f"render-watcher-{version_pk}", daemon=True
     ).start()
+    return True
 
 
-def _watch_render(process, version_pk: int) -> None:
+def _watch_render(process, version_pk: int, reader=None) -> None:
     """The watcher thread, in the web server: waits for the render process to exit, then checks its version."""
     from django.db import connection
 
     try:
         process.join()
-        _after_render_exit(version_pk, process.exitcode)
+        _after_render_exit(version_pk, process.exitcode, _reported_reason(reader))
         # the slot this render held is free now
         start_next_renders()
     finally:
+        if reader is not None:
+            with contextlib.suppress(Exception):
+                reader.close()
         # the thread has its own database connection; close it rather than leave it open in the web server
         connection.close()
 
 
-def _after_render_exit(version_pk: int, exitcode: int) -> None:
+def _reported_reason(reader) -> str | None:
+    """The reason the render process sent before it exited (render_version's setup failed), if any. Never raises."""
+    try:
+        if reader is not None and reader.poll():
+            reason = reader.recv()
+            return reason if isinstance(reason, str) and reason else None
+    except Exception:  # nothing sent: the process exited, closing its end
+        pass
+    return None
+
+
+def _after_render_exit(version_pk: int, exitcode: int, reason: str | None = None) -> None:
     """
     Called once the render process has exited. A render that finished has saved done or failed
     by then, so a version still queued or running means the process died first. That holds for
-    any exit code, 0 included. mark_failed_if_active leaves a finished version alone.
+    any exit code, 0 included. mark_failed_if_active leaves a finished version alone. `reason` is
+    what the render process sent when it could not even set Django up: it goes first, the exit under it.
     """
-    mark_failed_if_active(version_pk, exit_message(exitcode))
+    message = exit_message(exitcode)
+    if reason:
+        message = f"{reason}\n{message}"
+    mark_failed_if_active(version_pk, message)
 
 
 def exit_message(exitcode: int) -> str:
@@ -220,15 +262,33 @@ def exit_message(exitcode: int) -> str:
     return original
 
 
-def render_version(version_pk: int) -> None:
-    """Entry point of the render process: runs the pipeline and saves the outputs on the version."""
-    import django
+def render_version(version_pk: int, report=None) -> None:
+    """
+    Entry point of the render process: runs the pipeline and saves the outputs on the version. `report` is
+    the pipe start_render listens on: when Django cannot be set up here (a settings or import problem only
+    this fresh process meets), the reason cannot be saved from here, so it is sent there for the watcher
+    to save, instead of the version showing only "exit code 1".
+    """
+    try:
+        import django
 
-    django.setup()
+        django.setup()
 
-    from django.utils import timezone
+        from django.utils import timezone
 
-    from motionboxpro.apps.motions.models import MotionVersion
+        from motionboxpro.apps.motions.models import MotionVersion
+    except BaseException as error:
+        reason = f"The render process could not load the server's settings or code.\n{_reason(error, {})}"
+        if report is not None:
+            with contextlib.suppress(Exception):
+                report.send(reason)
+        # the whole traceback for the server's console; the person gets the reason above
+        logger.exception("Render %s could not set Django up", version_pk)
+        raise
+    finally:
+        if report is not None:
+            with contextlib.suppress(Exception):
+                report.close()
 
     log = io.StringIO()
     # each server path a message may hold, and what the person sees instead; filled once the version is read
@@ -293,8 +353,11 @@ def _beat(version_pk: int, stop: threading.Event) -> None:
                 # update(), never save(): the beat must not write over anything the render saves
                 MotionVersion.objects.filter(pk=version_pk).update(heartbeat_at=timezone.now())
             except Exception:
-                # a missed beat (e.g. the database was briefly unreachable) is retried on the next one
-                pass
+                # a missed beat (e.g. the database was briefly unreachable) is retried on the next one, on a new
+                # connection: outside a web request Django does not replace a broken one by itself, so every
+                # later beat would fail too and the render would be taken for dead while it runs
+                with contextlib.suppress(Exception):
+                    connection.close()
     finally:
         # the thread has its own database connection; close it rather than leave it to the process exit
         connection.close()
@@ -421,6 +484,14 @@ _STOPPED = "The render was stopped on the server (for example by a restart) befo
 _KILLED = "The server stopped the render, most often because it ran out of memory."
 _LOST = "The server lost track of the render, for example because it restarted or the machine slept."
 _DISK_FULL = "The server ran out of disk space during the render."
+_WORKER_KILLED = "A part of the render was stopped on the server, most often because the server ran out of memory."
+
+# What the pipeline's own message (a SystemExit's text) or an error's text holds when the cause was the
+# server's memory or disk: the pipeline turns each video's detection error into text (run_pipeline.py), so
+# the error's class is gone by the time it reaches explain_error, and only its name and message are left
+_MEMORY_SIGNS = ("MemoryError", "Cannot allocate memory", "Unable to allocate", "out of memory")
+_WORKER_SIGNS = ("BrokenProcessPool", "terminated abruptly")
+_DISK_SIGNS = ("[Errno 28]", "No space left on device", "Disk quota exceeded", "[Errno 122]")
 
 
 def explain_error(error: BaseException) -> str:
@@ -435,6 +506,14 @@ def explain_error(error: BaseException) -> str:
         return f"{_DISK_FULL}\n{original}"
     if not isinstance(error, (Exception, SystemExit)):  # KeyboardInterrupt and the like
         return f"{_STOPPED}\n{original}"
+    # the pipeline's own message (SystemExit) or a worker pool's error: read the text for the cause
+    if isinstance(error, SystemExit) or type(error).__name__ == "BrokenProcessPool":
+        if any(sign in original for sign in _MEMORY_SIGNS):
+            return f"{_OUT_OF_MEMORY}\n{original}"
+        if any(sign in original for sign in _WORKER_SIGNS):
+            return f"{_WORKER_KILLED}\n{original}"
+        if any(sign in original for sign in _DISK_SIGNS):
+            return f"{_DISK_FULL}\n{original}"
     return original
 
 
@@ -455,6 +534,11 @@ def cap(text: str, limit: int, marker: str = " … (cut short; the full text is 
 # piece of a path stops at a space, a quote, ":" ";" or ",", so a list of paths keeps its separators.
 _SEP = r"(?:\\\\|\\|/)"
 _PIECE = r"[^\s'\"\\/:;,]+"
+# A folder in a path that may hold spaces ("John Smith", "Program Files"): only ever taken as one when a
+# separator follows it. At most four words, single spaces, and no word but the last may read like a file
+# name, so "a.mp4 failed and/or x" is a file and text, not a folder called "a.mp4 failed and"
+_NOT_A_FILE_WORD = r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7} )"
+_FOLDER = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
 
 # An absolute POSIX path, a home path (~/...), or a relative one that says so (./..., ../...). Not after a
 # letter, a digit, "." or a slash: "km/h" and "and/or" stay. A web address stays too: after "https:" comes
@@ -462,9 +546,20 @@ _PIECE = r"[^\s'\"\\/:;,]+"
 _POSIX_PATH = re.compile(
     rf"(?:(?P<scheme>file://)|(?<=\.\.\.)|(?<![\w./\\~]))(?P<prefix>~|\.\.?)?/(?P<path>(?:{_PIECE}/)+{_PIECE}/?)"
 )
-_WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:{_PIECE}{_SEP})+{_PIECE}(?:{_SEP})?)")
+# A drive-letter path; its folders may hold spaces (C:\Users\John Smith\AppData\a.mp4, C:/Program Files/x.py)
+_WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:{_FOLDER}{_SEP})+{_PIECE}(?:{_SEP})?)")
+# A network path: \\server\share\a.mp4, the same with Python's doubled backslashes, or //server/share/a.mp4
+# (that one needs a third piece, so "a // b/c" stays text; and never after ":", which keeps "https://...")
+_UNC_PATH = re.compile(
+    rf"(?<![\w\\/:])(?:(?:\\\\\\\\|\\\\)(?:{_FOLDER}{_SEP})+{_PIECE}|//{_PIECE}/(?:{_FOLDER}/)+{_PIECE})"
+)
+# A home folder's path, whose account name and folders may hold spaces ("/home/john smith/a.mp4", "/Users/Jane
+# Doe/Movies/a.mov", WSL's "/mnt/c/Users/John Smith/out.json", "~/my videos/a.mp4")
+_HOME_PATH = re.compile(
+    rf"(?<![\w./\\~])(?:~|(?:/mnt/[A-Za-z])?/(?:home|Users))/(?:{_FOLDER}/)+{_PIECE}/?"
+)
 # A whole quoted path, as Python prints file names in errors; it may hold spaces ('/home/john smith/a.mp4')
-_QUOTED_PATH = re.compile(r"""(?P<q>['"])(?P<path>(?:[A-Za-z]:(?:\\\\|\\|/)|~?/|\.\.?/|file://)[^'"\n;,]*)(?P=q)""")
+_QUOTED_PATH = re.compile(r"""(?P<q>['"])(?P<path>(?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|~?/|\.\.?/|file://)[^'"\n;,]*)(?P=q)""")
 
 # Top folders of a server's disk (Linux's Filesystem Hierarchy Standard, macOS, and the usual container
 # folders), and those this server's own paths start in (_server_roots). A short absolute path that starts
@@ -505,7 +600,14 @@ def _is_server_path(path: str, roots: set[str]) -> bool:
     disk, or it is long (three pieces or more), or it ends in a file name with an extension.
     """
     pieces = [p for p in path.split("/") if p]
-    return bool(pieces) and (pieces[0] in roots or len(pieces) >= 3 or bool(_EXTENSION.search(pieces[-1])))
+    if not pieces:
+        return False
+    if pieces[0] in roots or _EXTENSION.search(pieces[-1]):
+        return True
+    # numbers and short units, however many: "(3)/4/5/6", "10/20/30", "/s/ms/x" are text, not folders
+    if all(re.fullmatch(r"[\d.()]+|[A-Za-z]{1,2}", p) for p in pieces):
+        return False
+    return len(pieces) >= 3
 
 
 def _short(path: str) -> str:
@@ -530,16 +632,19 @@ def remove_paths(text: str, replacements: dict[str, str] | None = None) -> str:
         if not path:
             continue
         value = replacements[path]
-        for form in {path, path.replace("\\", "\\\\")}:
+        # as given, with Python's doubled backslashes, and with forward slashes (as ffmpeg and others print a
+        # Windows path)
+        for form in {path, path.replace("\\", "\\\\"), path.replace("\\", "/")}:
             if form.endswith(("/", "\\")):
                 text = text.replace(form, value)  # a folder followed by its file: the file stays
             else:
                 # a longer path inside it (media/other/b.mp4) is cut to its file name here, in one step, so a
                 # space in the known folder's own path ("C:\\Users\\John Smith\\...") does not matter
-                inside = re.escape(form) + rf"{_SEP}(?:{_PIECE}{_SEP})*({_PIECE})"
+                inside = re.escape(form) + rf"{_SEP}(?:{_FOLDER}{_SEP})*({_PIECE})"
                 text = re.sub(inside, lambda m: m[1], text)
                 # the path alone, by what the person knows it as
-                text = re.sub(re.escape(form) + r"(?![\w/\\])", lambda _m: value, text)
+                # ("a.mp4.bak" is another file: it is cut to its name below instead)
+                text = re.sub(re.escape(form) + r"(?![\w/\\]|\.\w)", lambda _m: value, text)
 
     roots = _server_roots()
 
@@ -555,7 +660,9 @@ def remove_paths(text: str, replacements: dict[str, str] | None = None) -> str:
         return _short(match["path"])
 
     text = _QUOTED_PATH.sub(quoted, text)
+    text = _UNC_PATH.sub(lambda m: _short(m[0]), text)
     text = _WINDOWS_PATH.sub(lambda m: _short(m[0]), text)
+    text = _HOME_PATH.sub(lambda m: _short(m[0]), text)
     return _POSIX_PATH.sub(posix, text)
 
 
@@ -563,7 +670,8 @@ def path_replacements(version, folder: Path | None = None) -> dict[str, str]:
     """
     The server paths that messages about this version can hold, and what to show instead: each camera's
     video as its recording and camera ("Warm-up" (Cam 2), named and numbered as the motion page shows them),
-    the temporary folder, and the media folder.
+    the render's temporary folder, the media folder, and the server's own temporary and home folders (the
+    API, which never knows the render's temporary folder, still cuts a path in them to its file name).
     """
     from django.conf import settings
 
@@ -578,6 +686,10 @@ def path_replacements(version, folder: Path | None = None) -> dict[str, str]:
         replacements[f"{folder}{os.sep}"] = ""
         replacements[str(folder)] = "the render's working folder"
     replacements[str(settings.MEDIA_ROOT)] = "media"
+    # a folder of one piece ("/", "C:\\") would match every path: those are left to the patterns
+    for place, name in ((tempfile.gettempdir(), "the server's temporary folder"), (str(Path.home()), "~")):
+        if len([p for p in re.split(r"[\\/]", place) if p]) >= 2:
+            replacements.setdefault(place, name)
 
     return replacements
 
@@ -611,8 +723,18 @@ def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = 
 
     kept: list[str] = []
     in_traceback = cut
+    # a worker process's traceback, as concurrent.futures passes it on: "..._RemoteTraceback:", then the whole
+    # traceback between two lines of three quotes. Its error line comes again at the end of the traceback after it
+    quotes_left = 0
     for line in log.split("\n"):
         line = line.rstrip("\r").rsplit("\r", 1)[-1]
+        if line.strip().endswith("_RemoteTraceback:"):
+            quotes_left = 2
+            continue
+        if quotes_left:
+            if line.strip() == '"""':
+                quotes_left -= 1
+            continue
         if _traceback_starts(line):
             in_traceback = True
             continue
