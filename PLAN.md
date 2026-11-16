@@ -57,3 +57,9 @@ The done checks on the test fakes, plus one real resume on the three-iPhone take
 About $14 to $20 in all: plan so far about $4; build $6 to $9; stage 5 about $1; scan about $4 to $6 (Sonnet xhigh scan, Opus and Fable checks).
 
 ## Changes during the build
+
+1. **A changed video means searching for the clap in every video, not only the changed one** (chirps: only the changed ones, as planned). Found while building slice 3: `sync.detect_claps` refines each camera's clap against camera 0's sound (`stage2_reconstruct/sync.py:200-207`), so searching one video alone would skip that cross-check, and if camera 0's saved time was typed by hand the new time would not line up with it. Chirps are found one by one against the known sweep, so they keep the plan. Done check 1's "the other cameras keep theirs" therefore holds for chirps only. Awaits Gianni's confirmation (2026-11-16).
+2. **Slices 3 and 4 built as one commit**, since both change how the sync file is saved.
+3. **The sync file is rewritten on every run**, rather than only when its contents would change: identical contents give an identical checksum, so the saved 3D joints stay reusable, and the code is simpler. Shown on the real take (stage 5, step E).
+4. **`test_new_calibration_retriangulates` now writes a different calibration** instead of touching the same file, which no longer counts as a change; a new test checks that a touched but unchanged calibration is not triangulated again (#134 named this test gap).
+5. **`load_rig` also raises `StageFileDamaged`** for an unreadable calibration file, for a clearer message; the pipeline does not redo calibration on it (out of scope).
