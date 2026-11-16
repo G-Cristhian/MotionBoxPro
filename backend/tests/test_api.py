@@ -392,3 +392,24 @@ def test_status_file_is_written_atomically(output_dir):
     assert api.read_status(folder)["status"] == "running"
     (folder / "status.json").write_text("{not json")
     assert api.read_status(folder) is None
+
+
+def test_a_take_ending_after_a_restart_leaves_the_next_servers_jobs_alone(output_dir):
+    # a take's done callback must only touch its own server's jobs: take ids repeat across servers in
+    # these tests, and an old take removing the new server's entry made that queued take impossible to
+    # cancel (DELETE answered 409) and left it out of the cancel at shutdown
+    state = api.app.state
+    saved = {name: getattr(state, name, None) for name in ("jobs", "queue")}
+    try:
+        state.jobs, state.queue = {}, queue.Queue()
+        api.submit("20261016-000001-abcd", ["cam0.mp4", "cam1.mp4"], 1.75)
+        old_future, _ = state.queue.get()
+
+        next_servers_future = Future()
+        state.jobs = {"20261016-000001-abcd": next_servers_future}   # the next server, same take id
+        old_future.set_running_or_notify_cancel()
+        old_future.set_result(None)                                   # the old server's take ends now
+        assert state.jobs == {"20261016-000001-abcd": next_servers_future}
+    finally:
+        for name, value in saved.items():
+            setattr(state, name, value)

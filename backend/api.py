@@ -308,10 +308,11 @@ app.add_middleware(
 def submit(take_id: str, video_paths: list[str], height_m: float) -> None:
     folder = take_dir(take_id)
     future = Future()
-    app.state.jobs[take_id] = future
+    jobs = app.state.jobs  # this server's: a take ending after a restart must not touch the next one's
+    jobs[take_id] = future
 
     def finished(f: Future) -> None:
-        app.state.jobs.pop(take_id, None)
+        jobs.pop(take_id, None)
         if f.cancelled():
             return
         error = f.exception()
