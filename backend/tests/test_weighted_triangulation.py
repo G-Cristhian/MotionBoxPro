@@ -414,10 +414,15 @@ def _flat(scene):
     return points.reshape(n, -1, 2), conf.reshape(n, -1)
 
 
-@pytest.mark.parametrize("angles,lo,hi", [((0, -60, 60), 0.9, 1.1), ((-20, -65, 20, 65), 0.9, 1.1)])
-def test_noise_scale_estimates_the_true_noise(angles, lo, hi):
-    """Finding 1: residuals are corrected for what the fit absorbs, so s is the pixel noise itself."""
-    scene = Scene(routine=SHORT, angles_deg=angles, noise=Noise(pixel_sigma=2.0), seed=0)
+@pytest.mark.parametrize("angles,distance", [((0, -60, 60), 4.0), ((-20, -65, 20, 65), 4.0),
+                                             ((0, -60, 60), (2.5, 4.0, 5.5))])
+def test_noise_scale_estimates_the_true_noise(angles, distance, lo=0.9, hi=1.1):
+    """
+    Finding 1 and rescan finding 1: each residual is corrected for what the fit
+    absorbed of it, so s is each phone's pixel noise itself, also with phones at
+    different distances (a single factor per joint read 1.42, 0.99 and 0.78 there).
+    """
+    scene = Scene(routine=SHORT, angles_deg=angles, distance_m=distance, noise=Noise(pixel_sigma=2.0), seed=0)
     p2, c2 = _flat(scene)
     out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
     assert not out.robust_skipped
@@ -661,3 +666,100 @@ def test_runner_reports_the_new_columns():
     assert "MPJPE by joint class" in report
     assert "95% range half-width" in report                  # printed whether or not it resolves the bar
     assert "Part II not run" in report
+
+
+# ---- slice 8: fixes from the rescan of 6481436 (2026-11-15) ---------------------------------
+# Finding numbers refer to _share/work/CS472_Mocap/2026-11-15-d004-rescan-results.md.
+
+@pytest.mark.parametrize("distance", [4.0, (2.5, 4.0, 5.5)])
+def test_leverages_of_a_joint_add_up_to_its_three_unknowns(distance):
+    """Rescan finding 1: the hat matrix of a pixel fit has trace 3, so each joint's row leverages sum to 3."""
+    scene = Scene(routine=SHORT, distance_m=distance, noise=Noise(pixel_sigma=1.5, dropout=0.05), seed=0)
+    p2, c2 = _flat(scene)
+    used = np.isfinite(p2[..., 0])
+    h = wt._leverage(scene.truth().reshape(-1, 3), used, scene.rig().cameras)
+    assert h.shape == p2.shape
+    two_plus = used.sum(axis=0) >= 2
+    np.testing.assert_allclose(h[:, two_plus].sum(axis=(0, 2)), 3.0, atol=1e-9)
+    fitted = used & two_plus[None, :]
+    assert (h[~fitted] == 0).all() and (h[fitted] > 0).all() and (h[fitted] < 1).all()
+
+
+def test_the_solve_uses_each_axis_weight_on_its_own_row(monkeypatch):
+    """Rescan finding 3: the rows given to the solve carry sqrt of each axis weight times the depth factor."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=0.5), seed=0)
+    p2, c2, hit = _with_x_errors(scene)
+    cams = scene.rig().cameras
+    calls, orig = [], wt._solve
+
+    def spy(norm, row_weight, M):
+        out = orig(norm, row_weight, M)
+        calls.append((np.array(row_weight, float), out.copy()))
+        return out
+
+    monkeypatch.setattr(wt, "_solve", spy)
+    out = wt.triangulate_points(p2, c2, cams, wt.ARMS["C"])
+    assert out.views_dropped == 0                      # so the last call is the last reweighting round
+    rows, prev = calls[-1][0], calls[-2][1]
+    assert rows.ndim == 3
+    pix, depth = wt.project(prev, cams)
+    k = np.asarray(out.threshold_px, float)[:, None, None]
+    focal = np.array([(c.K[0][0] + c.K[1][1]) / 2 for c in cams])[:, None]
+    expected = np.sqrt(_huber(np.abs(p2 - pix), k)) * (focal / np.abs(depth))[..., None]
+    used = out.used
+    np.testing.assert_allclose(rows[used], expected[used], rtol=1e-9)
+    assert np.median(rows[hit & used][:, 0]) < np.median(rows[hit & used][:, 1])   # x rows of hit views weigh less
+
+
+def test_c_and_d_are_marked_where_they_were_not_reweighted():
+    """Rescan finding 2: on two phones the report says C and D were not reweighted, in part I and part II."""
+    t1 = [{"quick": True, "model": "S0", "layout": "L2", "level": "realistic", "seed": 0, "side_checks": False}]
+    t2 = [{"quick": True, "model": "S0", "layout": "L2", "level": "realistic", "seed": 0}]
+    r1, r2 = [ev.run_part1(t) for t in t1], [ev.run_part2(t) for t in t2]
+    assert r2[0]["arms"]["C"]["robust_skipped"] and not r2[0]["arms"]["A"]["robust_skipped"]
+    summary = ev.summarise(r1, r2)
+    assert summary["part1"]["S0|L2|realistic"]["arms"]["C"]["robust_skipped_seeds"] == 1
+    assert summary["part2"]["S0|L2|realistic"]["arms"]["D"]["robust_skipped_seeds"] == 1
+    report = ev.markdown(summary, dict(META, part="both", seeds1=1, seeds2=1))
+    rows = [line for line in report.splitlines()
+            if line.startswith("| realistic | L2 |") and line.count("|") == 17]     # the main table (16 columns)
+    assert len(rows) == 4
+    for line in rows:
+        marked = "not reweighted" in line
+        assert marked == (line.split("|")[3].strip().startswith(("C", "D"))), line
+
+
+def test_part2_rows_say_why_scenes_are_missing():
+    """Item 3 and rescan finding 4: a row gives the failed calibrations and scale steps; both are counted apart."""
+    scale = _fake_part2(3)
+    scale["arms"]["B"] = {"failed": "ValueError: no floor"}
+    r2 = [_fake_part2(0), _fake_part2(1, failed=True), _fake_part2(2), scale]
+    summary = ev.summarise([], r2)
+    cell = summary["part2"]["S2|L3|realistic"]
+    assert (cell["seeds_used"], cell["calibrations_failed"], cell["scale_failed"]) == (2, 1, 1)
+    report = ev.markdown(summary, dict(META, part="2", seeds2=4))
+    assert "2 of 4 (1 calibration failed, 1 scale step failed)" in report
+    assert "Part II scenes used: 2 of 4 (1 calibration failed, 1 scale step failed" in report
+
+
+def test_dropped_share_counts_only_views_that_passed_the_gate():
+    """Rescan finding 4: of the outlier views that passed the gate, the share no longer used."""
+    z = np.zeros((2, 3), dtype=bool)
+    outlier = np.array([[True, True, True], [False, False, False]])
+    labels = {"visible": ~z, "dropout": z, "outlier": outlier, "swap": z}
+    gated = np.array([[True, False, False], [False, False, False]])      # outlier view 0 gated
+    used = np.array([[False, False, True], [True, True, True]])          # outlier view 1 dropped, view 2 used
+    one = np.where(used, 1.0, 0.0)
+    r = wt.Result(points3d=np.zeros((3, 3)), num_views=used.sum(0), used=used, gated=gated, base_weight=one,
+                  robust_weight=one, robust_weight_axes=np.repeat(one[..., None], 2, axis=-1),
+                  residual_px=np.where(used, 1.0, np.nan), mean_error_px=np.ones(3), failed=np.zeros(3, bool))
+    d = ev.diagnostics(r, labels)
+    assert d["outlier_dropped_pct"] == pytest.approx(50.0)
+    assert d["outlier_views_used"] == 1 and d["swap_dropped_pct"] is None
+
+
+def test_weight_columns_say_they_average_the_two_axes():
+    """Rescan note: a view's weight in the report is the mean of its x and y weights, and the table says so."""
+    t1 = [{"quick": True, "model": "S0", "layout": "L3", "level": "realistic", "seed": 0, "side_checks": False}]
+    report = ev.markdown(ev.summarise([ev.run_part1(t) for t in t1], []), dict(META, part="1", seeds1=1))
+    assert "mean of its x and y weights" in report

@@ -296,7 +296,7 @@ def run_part2(task: dict) -> dict:
         except Exception as exc:
             out["arms"][name] = {"failed": f"{type(exc).__name__}: {exc}"}
             continue
-        raw, _ = wt.triangulate_sequence_weighted(kps, rig, opts)
+        raw, raw_result = wt.triangulate_sequence_weighted(kps, rig, opts)
         smoothed = smooth.smooth(smooth.fill_gaps(raw))
         raw_points[name] = raw.points
         al_raw, _, _ = aligned_mpjpe(raw.points, truth)
@@ -315,6 +315,7 @@ def run_part2(task: dict) -> dict:
             "cam_err_cm": float(np.linalg.norm(est_c - true_c, axis=1).mean() * 100),
             "cam_err_aligned_cm": _aligned_centre_error_cm(est_c, true_c),
             "missing_pct": float(np.isnan(raw.points[..., 0]).mean() * 100),
+            "robust_skipped": bool(raw_result.robust_skipped),
         }
     # aligned error on the joints every version kept, each version aligned on that same set
     if len(raw_points) == len(MAIN_ARMS):
@@ -460,6 +461,7 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
                 if a in p1:
                     own = np.array([r["arms"][a]["aligned_raw_mm"] for r in ok])
                     arm["calibration_adds_mm"] = float(np.nanmean(own - p1[a]))
+                arm["robust_skipped_seeds"] = int(sum(r["arms"][a].get("robust_skipped", False) for r in ok))
                 if a != "A":
                     arm["change"] = paired_change(fair[a], fair["A"], rng)
                 cell["arms"][a] = arm
@@ -522,6 +524,21 @@ def _f(x, fmt="{:.2f}"):
     return "n/a" if x is None else fmt.format(x)
 
 
+def _failures(calib: int, scale: int) -> str:
+    return (f"{calib} calibration{'' if calib == 1 else 's'} failed, "
+            f"{scale} scale step{'' if scale == 1 else 's'} failed")
+
+
+def _used_cell(c2: dict) -> str:
+    """Part II scenes used of requested, with why the others are missing."""
+    if not c2:
+        return ""
+    text = f"{c2['seeds_used']} of {c2['seeds']}"
+    if c2["seeds_used"] < c2["seeds"]:
+        text += f" ({_failures(c2['calibrations_failed'], c2['scale_failed'])})"
+    return text
+
+
 def _seeds_line(summary: dict, meta: dict) -> str:
     part = meta.get("part", "both")
     p1 = f"Part I seeds {meta['seeds1']}." if part in ("1", "both") else "Part I not run."
@@ -533,8 +550,7 @@ def _seeds_line(summary: dict, meta: dict) -> str:
     calib = sum(c["calibrations_failed"] for c in cells)
     scale = sum(c["scale_failed"] for c in cells)
     return (f"{p1} Part II seeds {meta['seeds2']} per cell; Part II scenes used: {used} of {asked} "
-            f"({calib} calibration{'' if calib == 1 else 's'} failed, {scale} scale step{'' if scale == 1 else 's'} failed; "
-            f"a scene that fails for one version is left out for all).")
+            f"({_failures(calib, scale)}; a scene that fails for one version is left out for all).")
 
 
 def markdown(summary: dict, meta: dict) -> str:
@@ -562,16 +578,21 @@ def markdown(summary: dict, meta: dict) -> str:
                 for a in MAIN_ARMS:
                     a1 = c1.get("arms", {}).get(a, {})
                     a2 = c2.get("arms", {}).get(a, {})
-                    used = f"{c2['seeds_used']} of {c2['seeds']}" if c2 else ""
+                    used = _used_cell(c2)
+                    skipped = [f"{x['robust_skipped_seeds']} of {n} seeds in {part}"
+                               for x, n, part in ((a1, c1.get("seeds"), "I"), (a2, c2.get("seeds_used"), "II"))
+                               if x.get("robust_skipped_seeds")]
+                    name = a + (f" (not reweighted: {', '.join(skipped)})" if skipped else "")
                     out.append(
-                        f"| {level} | {layout} | {a} | {_f(a1.get('mpjpe_mm'))} | "
+                        f"| {level} | {layout} | {name} | {_f(a1.get('mpjpe_mm'))} | "
                         f"{_ch(a1.get('change')) if a != 'A' and a1 else ''} | "
                         f"{_f(a1.get('p95_mm'), '{:.1f}')} | {_f(a1.get('p99_mm'), '{:.1f}')} | {_f(a1.get('missing_pct'))} | "
                         f"{used} | {_f(a2.get('aligned_raw_fair_mm'))} | "
                         f"{_ch(a2.get('change')) if a != 'A' and a2 else ''} | {_f(a2.get('aligned_smoothed_mm'))} | "
                         f"{_f(a2.get('calibration_adds_mm'))} | {_f(c2.get('calib_px'))} | {_f(a2.get('cam_err_aligned_cm'), '{:.1f}')} | "
                         f"{_f(a2.get('height_err_cm'), '{:+.1f}')} |")
-        out.append("")
+        out += ["", "\"Not reweighted\": no joint was seen by 3 phones, so there is no noise estimate and the "
+                "robust step was skipped; C there is the depth correction alone and D is B with it.", ""]
         v = summary["verdicts"].get(model)
         if v:
             out += [f"Decision rule for {model} (L3, realistic, true cameras):", ""]
@@ -625,7 +646,8 @@ def markdown(summary: dict, meta: dict) -> str:
     diag = [(k, c) for k, c in summary["part1"].items() if k.split("|")[1] == "L3" and not k.startswith("S3")]
     if diag:
         out += ["", "## Diagnostics (part I, L3)", "",
-                "Weights are medians over views still used (robust weight times confidence weight); the dropped "
+                "Weights are medians over views still used (robust weight times confidence weight; a view's robust "
+                "weight is the mean of its x and y weights, so one down-weighted axis shows as half its loss); the dropped "
                 "shares are of the outlier or swap views that passed the gate. \"Robust skipped\" counts seeds with "
                 "no noise estimate (no joint seen by 3 phones).", "",
                 "| model | level | version | gated % | views dropped | outlier view weight (views still used) | "

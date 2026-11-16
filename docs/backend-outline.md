@@ -787,9 +787,11 @@ above until that is decided. numpy only, no aniposelib.
   each camera's x and y equation; threshold 1.345 times each camera's noise
   estimate or a fixed number of pixels), and the depth correction that
   compares cameras in pixels (Hartley and Sturm). The noise estimate uses
-  only joints seen by 3 or more cameras, corrected for what the fit absorbs;
-  with none (two phones) robust reweighting is skipped and the `Result`
-  says so. Every option keeps the 0.5 confidence gate (a view with no score
+  only joints seen by 3 or more cameras, and divides each residual of a
+  first fit in pixels by sqrt(1 - its leverage), which corrects for what the
+  fit absorbed of it, phone by phone; with no such joints (two phones)
+  robust reweighting is skipped, the `Result` says so and the report marks
+  C and D "not reweighted". Every option keeps the 0.5 confidence gate (a view with no score
   is kept, as in step 3), the two-camera rule and the final 15-pixel
   check.
 - **`ARMS`**: the four versions compared. A is today's method, B weights by
