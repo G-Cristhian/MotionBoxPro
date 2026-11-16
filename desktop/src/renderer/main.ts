@@ -17,6 +17,7 @@ const checkButton = $<HTMLButtonElement>('check')
 const checkBox = $('check-result')
 const runButton = $<HTMLButtonElement>('run')
 const setupError = $('setup-error')
+const checkError = $('check-error') // under the Check button: why a Check did not run or its result was dropped
 const folderError = $('folder-error')
 const orderNote = $('order-note') // under the list: files placed last in a hand-ordered list, while they are listed there and the order is not touched
 const clapNote = $('clap-note')
@@ -57,7 +58,8 @@ let choosing = false // a chosen folder is still being read: Run and Check wait 
 let verifying = false // Run or Check is reading the take's folder again before it starts
 let verifyToken = 0 // the latest such read; a newer folder choice ends an older read's wait
 let endVerifyWait: (() => void) | null = null // puts the waiting button's label back
-let droppedPress = false // a folder was chosen while Run or Check read the folder: that press is dropped, and said so
+let droppedPress: HTMLButtonElement | null = null // a folder was chosen while Run or Check read the folder: that press is dropped, and said so beside its button
+let verifyingButton: HTMLButtonElement | null = null
 let runSeq = 0 // bumped by every run and by "Run another take": a Rerun whose folder read ends after either is dropped
 let runActive = false // a run is going: another start is refused before it touches the live run's Cancel or numbers
 let lastRunDir = '' // the folder of the last run, and the exact files it used: Rerun checks they are unchanged
@@ -120,6 +122,7 @@ function renderVideos(): void {
   updateButtons()
   updateClapExample(chosen)
   setupError.textContent = picked.length && chosen < 2 ? 'Pick at least two videos.' : ''
+  checkError.textContent = '' // the list changed: a reason given for an earlier Check no longer applies
   selectionChanged()
 }
 
@@ -135,6 +138,11 @@ function updateClapExample(chosen: number): void {
   const n = chosen >= 1 ? chosen : 3
   const times = Array.from({ length: n }, (_, i) => EXAMPLE_TIMES[i % EXAMPLE_TIMES.length])
   $<HTMLInputElement>('clap-times').placeholder = `blank = from the audio, or e.g. ${times.join(' ')}`
+}
+
+/** Where a button's own messages go: under Check for Check, beside Run for Run. */
+function messageFor(button: HTMLButtonElement): HTMLElement {
+  return button === checkButton ? checkError : setupError
 }
 
 function updateButtons(): void {
@@ -211,6 +219,7 @@ async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolea
   const token = ++verifyToken
   const label = button.textContent
   verifying = true
+  verifyingButton = button
   button.textContent = 'Reading the folder…'
   endVerifyWait = () => {
     button.textContent = label
@@ -223,7 +232,7 @@ async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolea
     // a failure after another folder was chosen is about a folder no longer on screen
     if (seq === chooseSeq && dir === videoDir) {
       folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
-      setupError.textContent = READ_FAILED
+      messageFor(button).textContent = READ_FAILED
     }
     return false
   } finally {
@@ -253,8 +262,11 @@ async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolea
   const folderChanged = chosenKey !== before
   if (!folderChanged && !edited) return true
   // with the list now empty the note at the top says why, and Run is off
-  if (picked.length && !setupError.textContent) {
-    setupError.textContent = folderChanged
+  // Run's reason goes beside Run, unless "Pick at least two videos." already explains why Run is off;
+  // Check's goes under Check, where the user is looking (Check runs with one video ticked too)
+  const line = messageFor(button)
+  if (picked.length && (button === checkButton || !line.textContent)) {
+    line.textContent = folderChanged
       ? 'The videos changed since the folder was read: check the list and the clap times, then press again.'
       : usesClapTimes
         ? 'The list, the clap times or the threshold changed while the folder was read: check them, then press again.'
@@ -290,10 +302,11 @@ $('choose').addEventListener('click', async () => {
   folderError.textContent = ''
   // the pointer to the top message goes with it: whatever shows there next is about this choice
   if (setupError.textContent === READ_FAILED) setupError.textContent = ''
+  if (checkError.textContent === READ_FAILED) checkError.textContent = ''
   choosing = true
   // a Run or Check still reading the old folder gives up: its answer is dropped (seq) and the buttons
   // follow this choice instead of waiting for it; the latest choice says so once it has redrawn the page
-  if (verifying) droppedPress = true
+  if (verifying) droppedPress = verifyingButton
   verifyToken++
   verifying = false
   endVerifyWait?.()
@@ -349,15 +362,18 @@ $('choose').addEventListener('click', async () => {
 
 /**
  * Says that a Run or Check press was dropped because a folder was chosen while it read the folder.
- * Called by the latest choice once it has drawn its result (redrawing clears the message beside Run),
- * so the message is not wiped by the very redraw it explains. With fewer than two ticked it is not
- * shown: "Pick at least two videos." stays, since it says why Run is off, and an empty list has the
- * note at the top.
+ * Called by the latest choice once it has drawn its result (redrawing clears the messages beside Run and
+ * under Check), so the message is not wiped by the very redraw it explains. It goes beside the button
+ * that was pressed. For Run with fewer than two ticked it is not shown: "Pick at least two videos." stays,
+ * since it says why Run is off; an empty list has the note at the top.
  */
 function reportDroppedPress(): void {
   if (!droppedPress) return
-  droppedPress = false
-  if (chosenVideos().length >= 2) setupError.textContent = 'A folder was chosen while the folder was read: press again.'
+  const button = droppedPress
+  droppedPress = null
+  if (chosenVideos().length >= (button === checkButton ? 1 : 2)) {
+    messageFor(button).textContent = 'A folder was chosen while the folder was read: press again.'
+  }
 }
 
 $('clap-times').addEventListener('input', () => {
@@ -467,16 +483,16 @@ function renderCheck(result: CheckResult): void {
 checkButton.addEventListener('click', async () => {
   const threshold = readClapThreshold()
   if (typeof threshold === 'string') {
-    setupError.textContent = threshold
+    checkError.textContent = threshold
     return
   }
-  setupError.textContent = ''
+  checkError.textContent = ''
   if (!(await takeStillMatches(checkButton, false))) return
   // read once, after the folder read: the number the check runs with and the text compared at its end
   const thresholdText = $<HTMLInputElement>('clap-threshold').value
   const checkedThreshold = readClapThreshold()
   if (typeof checkedThreshold === 'string') {
-    setupError.textContent = checkedThreshold
+    checkError.textContent = checkedThreshold
     return
   }
   const seq = ++checkSeq
@@ -498,8 +514,8 @@ checkButton.addEventListener('click', async () => {
   }
   // a result for other videos, or another threshold, would vouch for a check nobody ran
   if (seq === checkSeq && key === chosenKey && thresholdText === $<HTMLInputElement>('clap-threshold').value) renderCheck(result)
-  // with fewer than two ticked, "Pick at least two videos." stays: it is what keeps Run off
-  else if (chosenVideos().length >= 2) setupError.textContent = 'The videos or the clap threshold changed during the check: check again.'
+  // under Check, so "Pick at least two videos." beside Run stays (it is what keeps Run off)
+  else if (chosenVideos().length >= 1) checkError.textContent = 'The videos or the clap threshold changed during the check: check again.'
 })
 
 // ---- 2. progress -------------------------------------------------------------------------
@@ -544,6 +560,7 @@ async function startRun(options: RunOptions): Promise<void> {
   try {
     runSeq++
     setupError.textContent = ''
+    checkError.textContent = ''
     clapNote.textContent = ''
     // a note from the reads before this run ("Replaced cam1.mov …") is about them, not about what comes after
     folderError.textContent = ''
