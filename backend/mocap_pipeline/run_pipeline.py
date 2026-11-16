@@ -167,17 +167,20 @@ def camera_ids_for(video_paths: list[str]) -> list[str]:
     return stems
 
 
-def _mtime(path) -> float:
-    return Path(path).stat().st_mtime
+def _input_checksums(calib_path, sync_path, keypoint_paths: dict) -> dict:
+    """The checksum of every file the 3D joints are made from, by name, as stored in the joints file."""
+    sums = {"calibration": io.file_checksum(calib_path), "sync": io.file_checksum(sync_path)}
+    sums.update({f"keypoints.{cid}": io.file_checksum(p) for cid, p in keypoint_paths.items()})
+    return sums
 
 
-def _up_to_date(path, *inputs) -> bool:
-    """True if `path` exists and is at least as new as every existing file in `inputs`."""
-    p = Path(path)
-    if not p.exists():
-        return False
-    t = _mtime(p)
-    return all(t >= _mtime(i) for i in inputs if Path(i).exists())
+def _describe_inputs(names) -> str:
+    """'the calibration, cam1's joints' for the names _input_checksums uses."""
+    words = {"calibration": "the calibration", "sync": "the clap times or timeline"}
+    return ", ".join(
+        words.get(n) or (f"{n[len('keypoints.'):]}'s joints" if n.startswith("keypoints.") else n)
+        for n in names
+    )
 
 
 def _stop(stage: str, stop_after: str | None) -> bool:
@@ -743,20 +746,30 @@ def _run_stages(
         return "calibrate"
 
     # Stage 2c: final 3D joints. Saved before smoothing, since smoothing is the
-    # cheap step most likely to be tuned. Stale if any input file is newer.
+    # cheap step most likely to be tuned. The file keeps a checksum of every
+    # input file; a resumed run reuses it only while all of them are unchanged
+    # (file times tie within milliseconds and an older file can replace a newer one).
     pose_path = paths["pose"]
-    inputs = [calib_path, sync_path, *paths["keypoints"].values()]
+    inputs = _input_checksums(calib_path, sync_path, paths["keypoints"])
     pose = None
-    if resume and _up_to_date(pose_path, *inputs):
+    if resume and pose_path.exists():
         try:
-            pose = io.load_pose3d(str(pose_path))
-            print(f"Using saved 3D joints from {pose_path.name}")
+            saved_pose, saved_inputs = io.load_pose3d(str(pose_path), with_inputs=True)
         except io.StageFileDamaged as e:
             print(f"{e}, triangulating again")
+        else:
+            changed = sorted(n for n in set(saved_inputs) | set(inputs) if saved_inputs.get(n) != inputs.get(n))
+            if not saved_inputs:
+                print(f"{pose_path.name} was saved before it recorded its inputs, triangulating again")
+            elif changed:
+                print(f"{_describe_inputs(changed)} changed since {pose_path.name} was saved, triangulating again")
+            else:
+                pose = saved_pose
+                print(f"Using saved 3D joints from {pose_path.name}")
     if pose is None:
         with metrics.time("triangulate"):
             pose = triangulate.triangulate_sequence(keypoints, rig)
-        io.save_pose3d(pose, str(pose_path))
+        io.save_pose3d(pose, str(pose_path), inputs)
     metrics.record("pose_raw", metrics.pose_summary(pose, joints_provided(detector)))
 
     if _stop("triangulate", stop_after):

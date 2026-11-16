@@ -172,3 +172,21 @@ def test_saves_keep_the_usual_file_permissions(tmp_path):
     umask = os.umask(0)
     os.umask(umask)
     assert (path.stat().st_mode & 0o777) == (0o666 & ~umask)
+
+
+def test_pose3d_keeps_the_checksums_of_its_inputs(tmp_path):
+    path = tmp_path / "pose.npz"
+    io.save_pose3d(make_pose(), str(path), inputs={"calibration": "ab12", "keypoints.cam0": "cd34"})
+    pose, inputs = io.load_pose3d(str(path), with_inputs=True)
+    assert inputs == {"calibration": "ab12", "keypoints.cam0": "cd34"}
+    assert len(pose.points) == len(make_pose().points)
+
+
+def test_file_checksum_follows_the_contents_not_the_time(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_bytes(b"same")
+    b.write_bytes(b"same")
+    os.utime(b, ns=(1, 1))
+    assert io.file_checksum(a) == io.file_checksum(b)
+    b.write_bytes(b"different")
+    assert io.file_checksum(a) != io.file_checksum(b)

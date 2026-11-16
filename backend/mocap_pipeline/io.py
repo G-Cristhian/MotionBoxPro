@@ -21,6 +21,7 @@ that stage instead of crashing.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import uuid
@@ -118,6 +119,15 @@ def video_fingerprint(video_path: str) -> dict:
     """Size and modification time of the video; enough to notice a changed or swapped file."""
     st = os.stat(video_path)
     return {"size": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+
+
+def file_checksum(path) -> str:
+    """SHA-256 of the file's bytes: the same for the same contents, whatever the file's time."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fp:
+        for chunk in iter(lambda: fp.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def fingerprint_matches(saved: dict, video_path: str) -> bool:
@@ -222,24 +232,35 @@ def load_rig(path: str) -> CameraRig:
 
 # ---- Pose3D ------------------------------------------------------------------
 
-def save_pose3d(pose: Pose3D, path: str) -> None:
-    """Compressed .npz with the 3D joints, the per-joint camera count and fps."""
+def save_pose3d(pose: Pose3D, path: str, inputs: dict | None = None) -> None:
+    """
+    Compressed .npz with the 3D joints, the per-joint camera count and fps.
+    `inputs` (name -> file_checksum of each file the joints were made from) is
+    stored alongside so --resume reuses the joints only while those files are unchanged.
+    """
     _atomic_write(path, lambda fp: np.savez_compressed(
         fp,
         fps=np.array(float(pose.fps)),
         points=np.asarray(pose.points, dtype=np.float32),
         num_views=np.asarray(pose.num_views, dtype=np.int16),
+        inputs=np.array(json.dumps(inputs or {})),
     ))
 
 
-def load_pose3d(path: str) -> Pose3D:
-    """Pose3D back from save_pose3d. StageFileDamaged if the file cannot be read."""
+def load_pose3d(path: str, with_inputs: bool = False):
+    """
+    Pose3D back from save_pose3d; with_inputs=True also returns the stored
+    input checksums ({} for a file saved before they were recorded).
+    StageFileDamaged if the file cannot be read.
+    """
     with _reading(path), np.load(path, allow_pickle=False) as data:
-        return Pose3D(
+        pose = Pose3D(
             fps=float(data["fps"].item()),
             points=data["points"].astype(np.float64),
             num_views=data["num_views"].astype(np.int64),
         )
+        inputs = json.loads(str(data["inputs"].item())) if "inputs" in data else {}
+    return (pose, inputs) if with_inputs else pose
 
 
 def save_pose3d_json(pose: Pose3D, path: str, timestamps=None) -> None:

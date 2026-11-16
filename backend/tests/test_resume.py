@@ -6,6 +6,7 @@ Calibration is skipped by pre-writing a calibration.json, as a second run would.
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from mocap_pipeline import io, run_pipeline
@@ -105,12 +106,19 @@ def test_changed_video_is_detected_again(fakes, fake_videos, tmp_path):
     assert fakes.triangulate == 2                    # a new keypoints file makes the pose stale
 
 
-def test_new_calibration_retriangulates(fakes, fake_videos, tmp_path):
+def a_different_rig():
+    rig = make_rig(["cam0", "cam1"])
+    rig.cameras[1].t = rig.cameras[1].t + 1.0
+    return rig
+
+
+def test_new_calibration_retriangulates(fakes, fake_videos, tmp_path, capsys):
     run(fake_videos, tmp_path)
-    bump_mtime(tmp_path / "output" / "calibration.json")
+    io.save_rig(a_different_rig(), str(tmp_path / "output" / "calibration.json"))
     run(fake_videos, tmp_path, resume=True)
     assert len(fakes.detect) == 2
     assert fakes.triangulate == 2
+    assert "the calibration changed since out3d.pose.npz was saved, triangulating again" in capsys.readouterr().out
 
 
 def test_explicit_sync_overrides_saved(fakes, fake_videos, tmp_path):
@@ -305,3 +313,54 @@ def test_cut_short_3d_joints_are_triangulated_again(fakes, fake_videos, tmp_path
     run(fake_videos, tmp_path, resume=True)
     assert fakes.triangulate == 2
     assert "out3d.pose.npz is damaged" in capsys.readouterr().out
+
+
+# ---- the saved 3D joints are reused only if every input is the same file content (#86 part 1, #134) ----
+
+def test_touched_but_unchanged_calibration_does_not_retriangulate(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path)
+    bump_mtime(tmp_path / "output" / "calibration.json")
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.triangulate == 1
+
+
+def test_older_calibration_file_retriangulates(fakes, fake_videos, tmp_path, capsys):
+    # #134: a different calibration file that is older than the saved joints
+    out = run(fake_videos, tmp_path)
+    other = tmp_path / "older.json"
+    io.save_rig(a_different_rig(), str(other))
+    older = os.stat(out.parent / "out3d.pose.npz").st_mtime_ns - 3600 * 10**9
+    os.utime(other, ns=(older, older))
+    run_pipeline.run(fake_videos, str(out), model_path="unused.task", calibration_path=str(other),
+                     smoothing=False, bvh=False, jobs=1, resume=True)
+    assert fakes.triangulate == 2
+    assert "the calibration changed" in capsys.readouterr().out
+
+
+def test_changed_joints_with_the_same_file_time_retriangulate(fakes, fake_videos, tmp_path, capsys):
+    # #86 part 1, without luck: the new joints file has exactly the saved 3D joints' time
+    out = run(fake_videos, tmp_path)
+    kp_path = out.parent / "out3d.keypoints.cam1.npz"
+    pose_path = out.parent / "out3d.pose.npz"
+    _, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+    io.save_keypoints(make_keypoints(camera_id="cam1", video_path=fake_videos[1], seed=7), str(kp_path), fingerprint)
+    same = os.stat(pose_path).st_mtime_ns
+    os.utime(kp_path, ns=(same, same))
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4"]           # the joints file itself is reused
+    assert fakes.triangulate == 2
+    assert "cam1's joints changed since out3d.pose.npz was saved" in capsys.readouterr().out
+
+
+def test_3d_joints_saved_before_inputs_were_recorded_are_rebuilt_once(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    pose_path = out.parent / "out3d.pose.npz"
+    pose = io.load_pose3d(str(pose_path))
+    np.savez_compressed(pose_path, fps=np.array(float(pose.fps)),          # the format main wrote
+                        points=np.asarray(pose.points, dtype=np.float32),
+                        num_views=np.asarray(pose.num_views, dtype=np.int16))
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.triangulate == 2
+    assert "out3d.pose.npz was saved before it recorded its inputs, triangulating again" in capsys.readouterr().out
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.triangulate == 2
