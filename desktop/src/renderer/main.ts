@@ -18,6 +18,7 @@ const checkBox = $('check-result')
 const runButton = $<HTMLButtonElement>('run')
 const setupError = $('setup-error')
 const folderError = $('folder-error')
+const orderNote = $('order-note') // under the list: a file placed last in a hand-ordered list, until the order is touched
 const clapNote = $('clap-note')
 const heightNote = $('height-note')
 const bar = $<HTMLProgressElement>('bar')
@@ -33,6 +34,8 @@ const metricsBox = $('metrics')
 const runsBox = $('runs-box')
 const runsTable = $<HTMLTableElement>('runs')
 const rerunButton = $<HTMLButtonElement>('rerun-smoother')
+const RERUN_LABEL = rerunButton.textContent ?? ''
+const READ_FAILED = "Could not read the take's folder (see the message at the top)."
 
 if (!inElectron) $('python-note').textContent = 'browser preview with a mocked pipeline'
 
@@ -96,6 +99,7 @@ function renderVideos(): void {
     up.disabled = i === 0
     up.addEventListener('click', () => {
       ;[picked[i - 1], picked[i]] = [picked[i], picked[i - 1]]
+      orderNote.textContent = '' // the user is setting the order now
       renderVideos()
     })
     const down = document.createElement('button')
@@ -105,6 +109,7 @@ function renderVideos(): void {
     down.disabled = i === picked.length - 1
     down.addEventListener('click', () => {
       ;[picked[i + 1], picked[i]] = [picked[i], picked[i + 1]]
+      orderNote.textContent = '' // the user is setting the order now
       renderVideos()
     })
     li.append(check, order, name, size, up, down)
@@ -128,12 +133,15 @@ function updateButtons(): void {
  * Applies a fresh listing of the take's own folder (videoDir) to the list: files still there keep their
  * tick and place, files gone from the folder leave it, new ones go in name order (or last, if the list
  * was ordered by hand), and the output folder stays. Returns the note naming every file that came, went
- * or was replaced. With no videos left the list empties: listing them still would let Run start on
+ * or was replaced. A file put last in a hand-ordered list is named in its own note under the list
+ * instead (orderNote), which no other message replaces: it stays until an arrow is pressed or another
+ * folder is chosen. With no videos left the list empties: listing them still would let Run start on
  * files that are gone. The caller re-renders, which clears typed clap times if the chosen videos changed.
  */
 function refreshTake(videos: VideoFile[]): string {
   if (!videos.length) {
     picked = []
+    orderNote.textContent = ''
     return `No .mov or .mp4 files left in ${videoDir}: they were moved or deleted.`
   }
   const byPath = new Map(videos.map((v) => [v.path, v]))
@@ -156,8 +164,11 @@ function refreshTake(videos: VideoFile[]): string {
   const changes: string[] = []
   if (removed.length) changes.push(`Removed ${removed.map((v) => v.name).join(', ')} (no longer in the folder).`)
   if (replaced.length) changes.push(`Replaced ${replaced.map((v) => v.name).join(', ')} (changed since the folder was read).`)
-  if (added.length) {
-    changes.push(`Added ${added.map((v) => v.name).join(', ')}${reordered ? ' at the end of the list: check the camera order.' : ' in name order.'}`)
+  if (added.length && reordered) {
+    const warning = `Added ${added.map((v) => v.name).join(', ')} at the end of the list: check the camera order.`
+    orderNote.textContent = orderNote.textContent ? `${orderNote.textContent} ${warning}` : warning
+  } else if (added.length) {
+    changes.push(`Added ${added.map((v) => v.name).join(', ')} in name order.`)
   }
   return changes.join(' ')
 }
@@ -194,7 +205,7 @@ async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolea
     // a failure after another folder was chosen is about a folder no longer on screen
     if (seq === chooseSeq && dir === videoDir) {
       folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
-      setupError.textContent = "Could not read the take's folder (see the message at the top)."
+      setupError.textContent = READ_FAILED
     }
     return false
   } finally {
@@ -258,6 +269,8 @@ $('choose').addEventListener('click', async () => {
   if (!dir) return
   const seq = ++chooseSeq
   folderError.textContent = ''
+  // the pointer to the top message goes with it: whatever shows there next is about this choice
+  if (setupError.textContent === READ_FAILED) setupError.textContent = ''
   choosing = true
   // a Run or Check still reading the old folder gives up: its answer is dropped (seq) and the buttons
   // follow this choice instead of waiting for it; the latest choice says so once it has redrawn the page
@@ -296,9 +309,17 @@ $('choose').addEventListener('click', async () => {
     reportDroppedPress()
     return
   } else {
+    const firstTake = videoDir === null
     videoDir = dir
     folderLabel.textContent = dir
     clapNote.textContent = ''
+    orderNote.textContent = ''
+    const box = $<HTMLInputElement>('clap-times')
+    if (firstTake && box.value.trim()) {
+      // times typed before any folder was chosen: no videos changed, but they cannot be matched to these yet
+      box.value = ''
+      clapNote.textContent = 'Clap times cleared: type them after choosing the folder, camera 0 first.'
+    }
     picked = videos.map((v) => ({ ...v, use: true }))
     outDir = newOutDir
     $<HTMLInputElement>('outdir').value = outDir
@@ -497,21 +518,25 @@ async function startRun(options: RunOptions): Promise<void> {
   // overwritten here, and its numbers filed under the wrong take
   if (runActive) return
   runActive = true
-  runSeq++
-  setupError.textContent = ''
-  clapNote.textContent = ''
-  setup.hidden = true
-  preview.hidden = true
-  progressPanel.hidden = false
-  log.textContent = ''
-  showProgress({ stage: 'starting', fraction: 0, detail: 'Starting the pipeline', videos: [] })
-  $<HTMLButtonElement>('cancel').disabled = false
-  lastOptions = options
-
-  const offLog = backend.onLog(appendLog)
-  const offProgress = backend.onProgress(showProgress)
+  let offLog = () => {}
+  let offProgress = () => {}
   let result
+  // everything after runActive is set sits in the try, so nothing can leave it set and refuse every later run
   try {
+    runSeq++
+    setupError.textContent = ''
+    clapNote.textContent = ''
+    setup.hidden = true
+    preview.hidden = true
+    progressPanel.hidden = false
+    log.textContent = ''
+    // a Rerun dropped while its read was stalled may have left its label: this run's result owns the button
+    rerunButton.textContent = RERUN_LABEL
+    showProgress({ stage: 'starting', fraction: 0, detail: 'Starting the pipeline', videos: [] })
+    $<HTMLButtonElement>('cancel').disabled = false
+    lastOptions = options
+    offLog = backend.onLog(appendLog)
+    offProgress = backend.onProgress(showProgress)
     result = await backend.run(options)
   } catch (e) {
     result = { ok: false, exitCode: null, error: e instanceof Error ? e.message : String(e) }
@@ -668,7 +693,6 @@ rerunButton.addEventListener('click', async () => {
   const videos = lastOptions.videos
   // the rerun reuses the clap times and joints of the last run, so its videos must be the same files:
   // one replaced since (re-exported, trimmed) would get times read off the old one
-  const label = rerunButton.textContent
   const seq = runSeq
   const dir = lastRunDir
   const files = lastRunFiles
@@ -686,9 +710,11 @@ rerunButton.addEventListener('click', async () => {
     if (seq === runSeq) resultError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
     return
   } finally {
-    rerunButton.textContent = label
-    // after "Run another take" or a new run the button belongs to that run's result: a failed one keeps it off
-    if (seq === runSeq) rerunButton.disabled = false
+    // after "Run another take" or a new run the button belongs to that run's result (label and state)
+    if (seq === runSeq) {
+      rerunButton.textContent = RERUN_LABEL
+      rerunButton.disabled = false
+    }
   }
   // "Run another take" was pressed while the folder was read: the user left this result, so the Rerun is
   // dropped, as is one that would start beside (or after) a newer run and file its numbers under this take

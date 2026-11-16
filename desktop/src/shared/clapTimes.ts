@@ -33,7 +33,10 @@ export function parseClapTimes(text: string, videos: number): number[] | null | 
     return 'Clap times must be numbers of seconds, e.g. 1.25 0.80 1.10'
   }
   if (times.length !== videos) {
-    const hint = /\d,\d/.test(trimmed) ? ` ${DECIMAL_COMMA_HINT}` : ''
+    // the decimal hint only where a comma sits between two whole numbers ("1,25,0,80"): with "1.25,0.80"
+    // the points are already there, and the hint would send the user looking for a mistake they did not make
+    const wholeNumbers = (g: string) => g.split(',').some((t, i, all) => i > 0 && /^\d+$/.test(all[i - 1]) && /^\d+$/.test(t))
+    const hint = trimmed.split(/[\s;]+/).some(wholeNumbers) ? ` ${DECIMAL_COMMA_HINT}` : ''
     return `Give ${videos} clap times, one per video in camera order (got ${times.length}).${hint}`
   }
   return times

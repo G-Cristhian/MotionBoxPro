@@ -20,7 +20,15 @@ export async function listVideos(dir: string): Promise<VideoFile[]> {
   for (const e of entries) {
     if (!e.isFile() || !VIDEO_EXTENSIONS.has(path.extname(e.name).toLowerCase())) continue
     const full = path.join(dir, e.name)
-    const st = await fs.stat(full)
+    let st
+    try {
+      st = await fs.stat(full)
+    } catch (err) {
+      // moved or deleted between the listing and here (a copy finishing, a file renamed): it is not in
+      // the folder any more, so it is left out rather than failing the whole read
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw err
+    }
     videos.push({
       path: full,
       name: e.name,

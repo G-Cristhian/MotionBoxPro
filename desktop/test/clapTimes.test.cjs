@@ -85,3 +85,12 @@ test('a stray comma does not hide a decimal comma, and ",5" is one', () => {
 test('a number too long to be finite is refused', () => {
   assert.equal(parseClapTimes(`${'9'.repeat(400)} 1.5`, 2), 'Clap times must be numbers of seconds, e.g. 1.25 0.80 1.10')
 })
+
+test('the decimal hint on a wrong count only where a comma sits between whole numbers', () => {
+  // points already used: the count is the only problem
+  assert.equal(parseClapTimes('1.25,0.80', 3), 'Give 3 clap times, one per video in camera order (got 2).')
+  assert.equal(parseClapTimes('1.25,0.80,1.10', 2), 'Give 2 clap times, one per video in camera order (got 3).')
+  // whole numbers around a comma may be decimal commas: the hint stays
+  assert.equal(parseClapTimes('1,25,0,80', 3), `Give 3 clap times, one per video in camera order (got 4). ${HINT}`)
+  assert.equal(parseClapTimes('1.25,0,80', 2), `Give 2 clap times, one per video in camera order (got 3). ${HINT}`)
+})
