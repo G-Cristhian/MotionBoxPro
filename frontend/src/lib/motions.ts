@@ -31,8 +31,10 @@ export interface ApiMotionVersion {
   label: string
   pose_model: string
   status: string
-  /** why the render failed, when it did */
+  /** why the render failed, when it did, with server paths taken out */
   error: string
+  /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
+  log_tail: string[]
   created_at: string
   /**
    * while the version waits for one of the server's render slots: its place in the server-wide line,

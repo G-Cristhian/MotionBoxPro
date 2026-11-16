@@ -24,15 +24,22 @@ once there is memory for it. Waiting renders have no heartbeat to miss, so the s
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
+import logging
 import multiprocessing
 import os
+import re
+import signal
+import sys
 import tempfile
 import threading
 import traceback
 from datetime import timedelta
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # how often a running render writes its heartbeat
 HEARTBEAT_SECONDS = 10
@@ -56,6 +63,15 @@ RENDER_LOAD_SECONDS = 60
 # one detection worker per camera (up to 4) and RTMPose keeps them busy for minutes, so one render
 # per 4 cores keeps renders from starving each other (3 on a 12-core machine). A heuristic, not measured
 MAX_RENDERS_RUNNING = max(1, (os.cpu_count() or 4) // 4)
+
+# How many of the pipeline's last printed lines a failed version shows on the web (serializers.py)
+LOG_TAIL_LINES = 30
+# Only the end of a log is read for those lines, so a huge log costs no more than a small one (serializers.py
+# asks the database for this many characters, plus one to tell that it was cut)
+LOG_TAIL_WINDOW = 256 * 1024
+# The longest error and log line the web is sent; the full text stays in the version's log on the server
+ERROR_LIMIT = 2000
+LINE_LIMIT = 500
 
 
 def render_memory(pose_model: str, cameras: int) -> float:
@@ -139,10 +155,20 @@ def start_next_renders() -> None:
 
 
 def start_render(version_pk: int) -> None:
-    """Starts the render in a new process and returns at once. The version's status shows how it goes."""
-    context = multiprocessing.get_context("spawn")
-    process = context.Process(target=render_version, args=(version_pk,), name=f"render-version-{version_pk}")
-    process.start()
+    """
+    Starts the render in a new process and returns at once. The version's status shows how it goes.
+    If the process cannot start (out of memory, too many processes), the version is saved as failed with
+    the reason, which also gives its slot back at once instead of after STALE_AFTER_SECONDS.
+    """
+    try:
+        context = multiprocessing.get_context("spawn")
+        process = context.Process(target=render_version, args=(version_pk,), name=f"render-version-{version_pk}")
+        process.start()
+    except Exception as error:
+        # this runs in a web request or a watcher thread, whose database connection must stay as it is
+        reason = _reason(error, {})
+        _save_failure(version_pk, None, f"The server could not start the render.\n{reason}", fresh=False)
+        return
 
     threading.Thread(
         target=_watch_render, args=(process, version_pk), name=f"render-watcher-{version_pk}", daemon=True
@@ -169,13 +195,29 @@ def _after_render_exit(version_pk: int, exitcode: int) -> None:
     by then, so a version still queued or running means the process died first. That holds for
     any exit code, 0 included. mark_failed_if_active leaves a finished version alone.
     """
-    if exitcode < 0:
-        # multiprocessing reports a process killed by a signal as minus the signal number
-        message = f"The render process stopped unexpectedly (killed by signal {-exitcode})."
-    else:
-        message = f"The render process stopped unexpectedly (exit code {exitcode})."
+    mark_failed_if_active(version_pk, exit_message(exitcode))
 
-    mark_failed_if_active(version_pk, message)
+
+def exit_message(exitcode: int) -> str:
+    """
+    Why a render process that ended without saving a result stopped. The server's own reasons (the system
+    stopped it, most often for memory, or it was stopped by a restart) are said in plain words first, so the
+    person knows it was not their recordings; the original line, with the signal's name, stays under it.
+    """
+    if exitcode >= 0:
+        return f"The render process stopped unexpectedly (exit code {exitcode})."
+    # multiprocessing reports a process killed by a signal as minus the signal number
+    number = -exitcode
+    try:
+        name = f", {signal.Signals(number).name}"
+    except ValueError:
+        name = ""
+    original = f"The render process stopped unexpectedly (killed by signal {number}{name})."
+    if number == getattr(signal, "SIGKILL", 9):
+        return f"{_KILLED}\n{original}"
+    if number == signal.SIGTERM:
+        return f"{_STOPPED}\n{original}"
+    return original
 
 
 def render_version(version_pk: int) -> None:
@@ -188,35 +230,54 @@ def render_version(version_pk: int) -> None:
 
     from motionboxpro.apps.motions.models import MotionVersion
 
-    version = MotionVersion.objects.get(pk=version_pk)
-    version.status = MotionVersion.Status.RUNNING
-    version.error = ""
-    version.started_at = version.heartbeat_at = timezone.now()
-    version.save(update_fields=["status", "error", "started_at", "heartbeat_at", "updated_at"])
-
-    stop = threading.Event()
-    heartbeat = threading.Thread(
-        target=_beat, args=(version_pk, stop), name=f"render-heartbeat-{version_pk}", daemon=True
-    )
-    heartbeat.start()
-
     log = io.StringIO()
+    # each server path a message may hold, and what the person sees instead; filled once the version is read
+    replacements: dict[str, str] = {}
+    version = None
+    stop = threading.Event()
+    heartbeat = None
     try:
-        with tempfile.TemporaryDirectory(prefix="motion-version-") as folder:
-            _run_pipeline(version, Path(folder), log)
-            _keep_outputs(version, Path(folder))
+        # inside the protection too: a database failure here is saved as the reason, not shown later as
+        # "stopped unexpectedly (exit code 1)"
+        version = MotionVersion.objects.get(pk=version_pk)
+        version.status = MotionVersion.Status.RUNNING
+        version.error = ""
+        version.started_at = version.heartbeat_at = timezone.now()
+        version.save(update_fields=["status", "error", "started_at", "heartbeat_at", "updated_at"])
+
+        # only once the version is saved running: the beat keeps alive a render that has really started
+        heartbeat = threading.Thread(
+            target=_beat, args=(version_pk, stop), name=f"render-heartbeat-{version_pk}", daemon=True
+        )
+        heartbeat.start()
+
+        with tempfile.TemporaryDirectory(prefix="motion-version-") as name:
+            folder = Path(name)
+            replacements = path_replacements(version, folder)
+            try:
+                _run_pipeline(version, folder, log)
+                _keep_outputs(version, folder)
+            finally:
+                # the pipeline writes its metrics also when it fails, and they help explain why (#99)
+                _keep_metrics(version, folder, log)
         version.log = log.getvalue()
         _finish(version, MotionVersion.Status.DONE)
     except SystemExit as error:
-        version.log = log.getvalue()
-        _finish(version, MotionVersion.Status.FAILED, f"The pipeline stopped: {error.code}")
-    except Exception as error:
-        log.write(traceback.format_exc())
-        version.log = log.getvalue()
-        _finish(version, MotionVersion.Status.FAILED, str(error))
+        # the pipeline stops this way when it knows what is wrong; its message is the reason, and goes in the
+        # log too, so the web's "Details" ends with it
+        log.write(f"\n{describe_error(error)}\n")
+        _save_failure(version_pk, version, _reason(error, replacements), log.getvalue())
+    except BaseException as error:
+        # anything else, a bug or an interrupt included: keep the traceback in the log, which stays on the
+        # server; on its own line, so the web's "Details" can leave it out
+        log.write("\n" + traceback.format_exc())
+        _save_failure(version_pk, version, _reason(error, replacements), log.getvalue())
+        if not isinstance(error, Exception):
+            raise  # an interrupt still ends the process, now with the reason saved
     finally:
         stop.set()
-        heartbeat.join()
+        if heartbeat is not None:
+            heartbeat.join()
 
 
 def _beat(version_pk: int, stop: threading.Event) -> None:
@@ -276,7 +337,7 @@ def fail_stale_renders(queryset) -> None:
         waiting_for_slot=False,
     ).update(
         status=MotionVersion.Status.FAILED,
-        error="The render stopped unexpectedly (no sign of life for over a minute).",
+        error=f"{_LOST}\nThe render stopped unexpectedly (no sign of life for over a minute).",
         finished_at=now,
     )
 
@@ -308,9 +369,6 @@ def _keep_outputs(version, folder: Path) -> None:
     version.bvh = (folder / "out3d.bvh").read_text()
     version.calibration = json.loads((folder / "calibration.json").read_text())
 
-    metrics = folder / "out3d.metrics.json"
-    version.metrics = json.loads(metrics.read_text()) if metrics.exists() else None
-
     version.frame_count = len(frames)
     if len(frames) > 1:
         duration = frames[-1]["t"] - frames[0]["t"]
@@ -318,13 +376,316 @@ def _keep_outputs(version, folder: Path) -> None:
         version.fps = (len(frames) - 1) / duration if duration > 0 else None
 
 
+def _keep_metrics(version, folder: Path, log: io.StringIO) -> None:
+    """
+    Keeps the metrics the pipeline wrote, done or failed. Never raises: on a failed render it runs while
+    the real error is on its way out, and must not replace it. A file that cannot be read is noted in the log.
+    """
+    metrics = folder / "out3d.metrics.json"
+    if not metrics.exists():
+        version.metrics = None
+        return
+    try:
+        version.metrics = json.loads(metrics.read_text())
+    except (OSError, ValueError) as error:
+        version.metrics = None
+        log.write(f"\nout3d.metrics.json could not be read: {describe_error(error)}\n")
+
+
+def describe_error(error: BaseException) -> str:
+    """
+    A failure in one line for the person: the pipeline's own message when it stopped itself, otherwise the
+    error's name and its text. Never blank: some errors (MemoryError) have no text, and their name is the reason.
+    Never raises either: an error whose text cannot be read is still named.
+    """
+    name = type(error).__name__
+    try:
+        if isinstance(error, SystemExit):
+            code = error.code
+            if code is None or code == 0:
+                return "The pipeline stopped before writing its outputs, without giving a reason."
+            if isinstance(code, int):
+                return f"The pipeline stopped with exit code {code}."
+            text = str(code).strip()
+            return f"The pipeline stopped: {text}" if text else "The pipeline stopped without giving a reason."
+
+        text = str(error).strip()
+    except Exception:
+        return f"{name} (its message could not be read)"
+    return f"{name}: {text}" if text else name
+
+
+# Failures of the server itself, said in plain words first; the error follows on the next line (explain_error)
+_OUT_OF_MEMORY = "The server ran out of memory during the render."
+_STOPPED = "The render was stopped on the server (for example by a restart) before it finished."
+_KILLED = "The server stopped the render, most often because it ran out of memory."
+_LOST = "The server lost track of the render, for example because it restarted or the machine slept."
+_DISK_FULL = "The server ran out of disk space during the render."
+
+
+def explain_error(error: BaseException) -> str:
+    """
+    describe_error, with a plain sentence first when the failure is the server's own (out of memory, stopped,
+    disk full), so the person knows it was not their recordings. The original stays on the line under it.
+    """
+    original = describe_error(error)
+    if isinstance(error, MemoryError):  # numpy's "Unable to allocate" is a MemoryError too
+        return f"{_OUT_OF_MEMORY}\n{original}"
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return f"{_DISK_FULL}\n{original}"
+    if not isinstance(error, (Exception, SystemExit)):  # KeyboardInterrupt and the like
+        return f"{_STOPPED}\n{original}"
+    return original
+
+
+def _reason(error: BaseException, replacements: dict[str, str]) -> str:
+    """The reason a web user sees, without server paths. Never raises: it is built while a failure is on its way out."""
+    try:
+        return remove_paths(explain_error(error), replacements)
+    except Exception:
+        return type(error).__name__
+
+
+def cap(text: str, limit: int, marker: str = " … (cut short; the full text is in the server's log)") -> str:
+    """Text no longer than limit characters, plus a marker that says it was cut."""
+    return text if len(text) <= limit else text[:limit].rstrip() + marker
+
+
+# Path pieces. A separator is "/" or "\\", or "\\\\" as Python prints a Windows path inside quotes (repr). A
+# piece of a path stops at a space, a quote, ":" ";" or ",", so a list of paths keeps its separators.
+_SEP = r"(?:\\\\|\\|/)"
+_PIECE = r"[^\s'\"\\/:;,]+"
+
+# An absolute POSIX path, a home path (~/...), or a relative one that says so (./..., ../...). Not after a
+# letter, a digit, "." or a slash: "km/h" and "and/or" stay. A web address stays too: after "https:" comes
+# "//", an empty piece. An ellipsis may come before one ("Loading.../srv/..."), and "file://" goes with it.
+_POSIX_PATH = re.compile(
+    rf"(?:(?P<scheme>file://)|(?<=\.\.\.)|(?<![\w./\\~]))(?P<prefix>~|\.\.?)?/(?P<path>(?:{_PIECE}/)+{_PIECE}/?)"
+)
+_WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:{_PIECE}{_SEP})+{_PIECE}(?:{_SEP})?)")
+# A whole quoted path, as Python prints file names in errors; it may hold spaces ('/home/john smith/a.mp4')
+_QUOTED_PATH = re.compile(r"""(?P<q>['"])(?P<path>(?:[A-Za-z]:(?:\\\\|\\|/)|~?/|\.\.?/|file://)[^'"\n;,]*)(?P=q)""")
+
+# Top folders of a server's disk (Linux's Filesystem Hierarchy Standard, macOS, and the usual container
+# folders), and those this server's own paths start in (_server_roots). A short absolute path that starts
+# anywhere else and names no file is ordinary text ("120 /ms/frame", "(3)/4/5"); see _is_server_path.
+_ROOTS = {
+    "bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "media", "mnt", "nix", "opt", "proc", "root",
+    "run", "sbin", "snap", "srv", "sys", "tmp", "usr", "var",
+    "Applications", "Library", "System", "Users", "Volumes", "private",
+    "app", "code", "data", "workspace", "workspaces",
+}
+# A folder directly in one of these is a person's home folder, and its name their account name
+_HOMES = {"home", "Users"}
+
+
+def _server_roots() -> set[str]:
+    roots = set(_ROOTS)
+    places = [tempfile.gettempdir(), str(Path.home()), sys.prefix]
+    try:
+        from django.conf import settings
+
+        places += [str(settings.BASE_DIR), str(settings.MEDIA_ROOT)]
+    except Exception:  # without Django (the helpers' own tests) the fixed list is enough
+        pass
+    for place in places:
+        parts = [p for p in re.split(r"[\\/]", place) if p]
+        if parts and not re.fullmatch(r"[A-Za-z]:", parts[0]):
+            roots.add(parts[0])
+    return roots
+
+
+# A file name's extension, such as ".mp4" or ".onnx"
+_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+
+
+def _is_server_path(path: str, roots: set[str]) -> bool:
+    """
+    Whether an absolute POSIX path is a path on the server, not ordinary text: it starts in a top folder of a
+    disk, or it is long (three pieces or more), or it ends in a file name with an extension.
+    """
+    pieces = [p for p in path.split("/") if p]
+    return bool(pieces) and (pieces[0] in roots or len(pieces) >= 3 or bool(_EXTENSION.search(pieces[-1])))
+
+
+def _short(path: str) -> str:
+    """A path cut to its last piece; a home folder itself becomes "~" (its name is an account name)."""
+    folder = bool(re.search(rf"{_SEP}$", path))
+    pieces = [p for p in re.split(_SEP, path) if p]
+    if not pieces:
+        return path
+    if len(pieces) == 2 and pieces[0] in _HOMES or len(pieces) == 3 and pieces[1] in _HOMES and pieces[0].endswith(":"):
+        return "~/" if folder else "~"
+    return pieces[-1] + ("/" if folder else "")
+
+
+def remove_paths(text: str, replacements: dict[str, str] | None = None) -> str:
+    """
+    Takes the server's folders out of a message a web user sees: they show how the server is laid out and
+    often its account name. Known paths become what the person knows them by (the video's recording and
+    camera), also in the escaped form Python prints for a Windows path; any other path on the server's disk
+    is cut to its file name. The full text stays in the version's log.
+    """
+    for path in sorted(replacements or {}, key=len, reverse=True):
+        if not path:
+            continue
+        value = replacements[path]
+        for form in {path, path.replace("\\", "\\\\")}:
+            if form.endswith(("/", "\\")):
+                text = text.replace(form, value)  # a folder followed by its file: the file stays
+            else:
+                # a longer path inside it (media/other/b.mp4) is cut to its file name here, in one step, so a
+                # space in the known folder's own path ("C:\\Users\\John Smith\\...") does not matter
+                inside = re.escape(form) + rf"{_SEP}(?:{_PIECE}{_SEP})*({_PIECE})"
+                text = re.sub(inside, lambda m: m[1], text)
+                # the path alone, by what the person knows it as
+                text = re.sub(re.escape(form) + r"(?![\w/\\])", lambda _m: value, text)
+
+    roots = _server_roots()
+
+    def quoted(match: re.Match) -> str:
+        path = match["path"]
+        if path.startswith("/") and not path.startswith("//") and not _is_server_path(path, roots):
+            return match[0]
+        return match["q"] + _short(path.removeprefix("file://")) + match["q"]
+
+    def posix(match: re.Match) -> str:
+        if match["prefix"] is None and not _is_server_path(match["path"], roots):
+            return match[0]  # ordinary text
+        return _short(match["path"])
+
+    text = _QUOTED_PATH.sub(quoted, text)
+    text = _WINDOWS_PATH.sub(lambda m: _short(m[0]), text)
+    return _POSIX_PATH.sub(posix, text)
+
+
+def path_replacements(version, folder: Path | None = None) -> dict[str, str]:
+    """
+    The server paths that messages about this version can hold, and what to show instead: each camera's
+    video as its recording and camera ("Warm-up" (Cam 2), named and numbered as the motion page shows them),
+    the temporary folder, and the media folder.
+    """
+    from django.conf import settings
+
+    replacements: dict[str, str] = {}
+    for link in version.motion.motion_recordings.select_related("recording").order_by("camera_slot"):
+        video = link.recording.video
+        if video:
+            name = link.recording.name or "Untitled recording"
+            replacements[video.path] = f'"{name}" (Cam {link.camera_slot + 1})'
+    if folder is not None:
+        # a file in it is named alone ("out3d.json"); the folder itself by what it is
+        replacements[f"{folder}{os.sep}"] = ""
+        replacements[str(folder)] = "the render's working folder"
+    replacements[str(settings.MEDIA_ROOT)] = "media"
+
+    return replacements
+
+
+_TRACEBACK_START = "Traceback (most recent call last):"
+_TRACEBACK_JOINS = (
+    "During handling of the above exception, another exception occurred:",
+    "The above exception was the direct cause of the following exception:",
+)
+
+
+def _traceback_starts(line: str) -> bool:
+    # "Traceback (most recent call last):", and the indented "  + Exception Group Traceback ..." of Python 3.11+
+    bare = line.lstrip(" |+")
+    return bare.startswith(_TRACEBACK_START) or bare.startswith("Exception Group Traceback") or line.strip() in _TRACEBACK_JOINS
+
+
+def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = LOG_TAIL_LINES) -> list[str]:
+    """
+    The last lines the pipeline printed, for a failed version's details on the web. Python tracebacks are
+    left out (they show the server's code and folders, and stay in the full log on the server); the error
+    line that ends each one is kept, since it names the failure. A line rewritten with "\\r" (a progress
+    counter) counts once, as a terminal shows it. Paths are removed as in remove_paths, and each line is cut
+    at LINE_LIMIT characters. Only the last LOG_TAIL_WINDOW characters are read.
+    """
+    # a window that starts mid-way may start inside a traceback: its indented lines are skipped as if it had
+    cut = len(log) > LOG_TAIL_WINDOW
+    if cut:
+        log = log[-LOG_TAIL_WINDOW:]
+        log = log[log.find("\n") + 1:] if "\n" in log else ""
+
+    kept: list[str] = []
+    in_traceback = cut
+    for line in log.split("\n"):
+        line = line.rstrip("\r").rsplit("\r", 1)[-1]
+        if _traceback_starts(line):
+            in_traceback = True
+            continue
+        if in_traceback:
+            if not line.strip() or line[0].isspace():
+                continue  # the traceback's "File ..." lines and the code under them
+            in_traceback = False  # the error line that ends it
+        if line.strip():
+            kept.append(line.rstrip())
+
+    kept = kept[-limit:] if limit > 0 else []
+    return [cap(remove_paths(line, replacements), LINE_LIMIT, " … (line cut short)") for line in kept]
+
+
+def _fresh_connection() -> None:
+    """
+    Closes the render's database connection, so the next save opens a new one. A render can run for many
+    minutes; a connection idle that long may have been dropped by the database or a firewall, and outside a
+    web request Django does not notice that on its own.
+    """
+    from django.db import connections
+
+    try:
+        connections.close_all()
+    except Exception:
+        pass  # a connection that cannot even close is replaced by the next query anyway
+
+
 def _finish(version, status: str, error: str = "") -> None:
     from django.utils import timezone
 
+    _fresh_connection()
     version.status = status
-    version.error = error
+    # Postgres refuses the NUL character in text, and one printed by a library would lose the whole save
+    version.error = error.replace("\x00", "")
+    version.log = (version.log or "").replace("\x00", "")
     version.finished_at = timezone.now()
     # Unconditional on purpose: the render's own result is final, even over a "failed" that
     # fail_stale_renders wrote while it seemed dead. A render that resumes after the machine
     # slept can still end as done.
     version.save()
+
+
+def _save_failure(version_pk: int, version, error: str, log: str | None = None, fresh: bool = True) -> None:
+    """
+    Saves the version as failed with its reason, whatever else has gone wrong. First the whole row (outputs
+    and log included); if that save fails too, or the version was never read, a small save of the status,
+    the reason and the finish time only, so the page stops showing "Rendering…" and other renders can start.
+    fresh=False keeps the current database connection (a web request's), and is for a version not yet read.
+    """
+    from django.utils import timezone
+
+    from motionboxpro.apps.motions.models import MotionVersion
+
+    if version is not None:
+        try:
+            if log is not None:
+                version.log = log
+            _finish(version, MotionVersion.Status.FAILED, error)
+            return
+        except Exception:
+            # the reason for this second failure goes to the server's console; the saved error stays the first
+            logger.exception("Saving failed render %s in full did not work; saving its status alone", version_pk)
+
+    if fresh:
+        _fresh_connection()
+    now = timezone.now()
+    try:
+        MotionVersion.objects.filter(pk=version_pk).update(
+            status=MotionVersion.Status.FAILED,
+            error=error.replace("\x00", ""),
+            finished_at=now,
+            updated_at=now,
+        )
+    except Exception:
+        logger.exception("Render %s failed and its failure could not be saved either: %s", version_pk, error)

@@ -1,9 +1,18 @@
+import errno
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.db import connection
-from django.test import TestCase
+from django.db import OperationalError, connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -13,7 +22,10 @@ from motionboxpro.apps.recordings.models import Recording
 from .models import Motion, MotionRecording, MotionVersion
 from . import rendering
 from .rendering import (
+    ERROR_LIMIT,
     GB,
+    LINE_LIMIT,
+    LOG_TAIL_WINDOW,
     MAX_RENDERS_RUNNING,
     MEMORY_HEADROOM,
     STALE_AFTER_SECONDS,
@@ -23,13 +35,17 @@ from .rendering import (
     fail_stale_renders,
     mark_failed_if_active,
     render_memory,
+    render_version,
     start_next_renders,
 )
 from .serializers import MAX_RENDERS_PER_USER
 
 BUSY_MESSAGE = "A render of this motion is still running. Wait until it has finished."
 CAP_MESSAGE = f"You already have {MAX_RENDERS_PER_USER} renders running or waiting. Wait until one has finished."
-STALE_MESSAGE = "The render stopped unexpectedly (no sign of life for over a minute)."
+STALE_MESSAGE = (
+    "The server lost track of the render, for example because it restarted or the machine slept.\n"
+    "The render stopped unexpectedly (no sign of life for over a minute)."
+)
 
 
 def make_motion(owner, name="Motion", cameras=2):
@@ -307,10 +323,44 @@ class RenderExitWatcherTests(OneMotionTestCase):
     def test_negative_exit_code_names_the_signal(self):
         version = make_version(self.motion, MotionVersion.Status.RUNNING)
 
+        _after_render_exit(version.pk, -6)
+
+        self.assert_status(
+            version, MotionVersion.Status.FAILED, "The render process stopped unexpectedly (killed by signal 6, SIGABRT)."
+        )
+
+    def test_a_kill_by_the_system_says_memory_first(self):
+        # SIGKILL is how the system stops a process that runs out of memory
+        version = make_version(self.motion, MotionVersion.Status.RUNNING)
+
         _after_render_exit(version.pk, -9)
 
         self.assert_status(
-            version, MotionVersion.Status.FAILED, "The render process stopped unexpectedly (killed by signal 9)."
+            version,
+            MotionVersion.Status.FAILED,
+            "The server stopped the render, most often because it ran out of memory.\n"
+            "The render process stopped unexpectedly (killed by signal 9, SIGKILL).",
+        )
+
+    def test_a_stop_by_the_server_says_so_first(self):
+        version = make_version(self.motion, MotionVersion.Status.RUNNING)
+
+        _after_render_exit(version.pk, -15)
+
+        self.assert_status(
+            version,
+            MotionVersion.Status.FAILED,
+            "The render was stopped on the server (for example by a restart) before it finished.\n"
+            "The render process stopped unexpectedly (killed by signal 15, SIGTERM).",
+        )
+
+    def test_an_unknown_signal_number_is_still_named_by_number(self):
+        version = make_version(self.motion, MotionVersion.Status.RUNNING)
+
+        _after_render_exit(version.pk, -200)
+
+        self.assert_status(
+            version, MotionVersion.Status.FAILED, "The render process stopped unexpectedly (killed by signal 200)."
         )
 
     def test_exit_code_0_while_still_running_is_marked_failed(self):
@@ -610,3 +660,313 @@ class MemoryAdmissionTests(TestCase):
             start_next_renders()
 
         start_render.assert_not_called()
+
+
+# ---- what a web user sees when a render fails -------------------------------------------------------------
+
+
+def write_outputs(out_path, metrics=None):
+    folder = os.path.dirname(out_path)
+    frames = [{"t": 0.0, "joints": {}}, {"t": 0.5, "joints": {}}]
+    with open(out_path, "w") as f:
+        json.dump(frames, f)
+    with open(os.path.join(folder, "out3d.bvh"), "w") as f:
+        f.write("HIERARCHY\n")
+    with open(os.path.join(folder, "calibration.json"), "w") as f:
+        json.dump({"cameras": []}, f)
+    if metrics is not None:
+        with open(os.path.join(folder, "out3d.metrics.json"), "w") as f:
+            json.dump(metrics, f)
+
+
+class RenderFailureTestCase(TestCase):
+    """
+    The real render_version, run in the test's own process with the pipeline's run() replaced by stand-ins
+    that succeed or fail in each way; each test reads the saved row and the motion API back, which is what a
+    web user sees. Two parts of the render process are switched off here: the heartbeat thread (it opens its
+    own database connection, which would not see the test's transaction) and the fresh connection before the
+    last save (closing the connection inside a test's transaction would break it).
+    """
+
+    def setUp(self):
+        # a space in the server's folder, as on a Mac or Windows server
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.media = root / "server folder" / "media"
+        self.media.mkdir(parents=True)
+        for patcher in (
+            override_settings(MEDIA_ROOT=str(self.media)),
+            mock.patch.object(rendering, "_fresh_connection", lambda: None),
+        ):
+            patcher.enable() if hasattr(patcher, "enable") else patcher.start()
+            self.addCleanup(patcher.disable if hasattr(patcher, "disable") else patcher.stop)
+        self.beats = []
+        beat = mock.patch.object(rendering, "_beat", lambda pk, stop: self.beats.append((pk, stop)))
+        beat.start()
+        self.addCleanup(beat.stop)
+        # plenty of memory, so a render waiting in line is handed a slot by memory alone (RenderQueueTests)
+        memory = mock.patch.object(rendering, "available_memory", return_value=1000 * GB)
+        memory.start()
+        self.addCleanup(memory.stop)
+        self.user = get_user_model().objects.create_user(email="owner@example.com", password="unused")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def make_take(self, names=("Front", "Side wall")):
+        motion = Motion.objects.create(owner=self.user, name="Warm-up")
+        for slot, name in enumerate(names):
+            recording = Recording.objects.create(owner=self.user, name=name, performer_height=1.75)
+            recording.video.name = f"recording/{recording.uuid}/cam{slot}.mp4"
+            recording.save()
+            MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=slot)
+        return motion
+
+    def use_pipeline(self, run):
+        module = types.ModuleType("mocap_pipeline.run_pipeline")
+        module.run = run
+        patcher = mock.patch.dict(sys.modules, {"mocap_pipeline.run_pipeline": module})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def render(self, run, names=("Front", "Side wall")):
+        """Renders a new version of a new motion with `run` as the pipeline; returns the motion and saved version."""
+        self.use_pipeline(run)
+        motion = self.make_take(names)
+        version = MotionVersion.objects.create(motion=motion, number=1, height_m=1.75)
+        render_version(version.pk)
+        version.refresh_from_db()
+        return motion, version
+
+    def api_versions(self, motion):
+        response = self.client.get(reverse("motion_detail", kwargs={"uuid": motion.uuid}))
+        self.assertEqual(response.status_code, 200)
+        return response.json()["versions"], json.dumps(response.json())
+
+
+class RenderFailureTests(RenderFailureTestCase):
+    def test_a_render_that_works_keeps_its_outputs_and_metrics(self):
+        def run(video_paths, out_path, **kw):
+            print("Detecting joints")
+            write_outputs(out_path, metrics={"run": {"status": "ok"}})
+
+        motion, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.DONE)
+        self.assertEqual((version.frame_count, version.bvh), (2, "HIERARCHY\n"))
+        self.assertEqual(version.metrics, {"run": {"status": "ok"}})
+        seen = self.api_versions(motion)[0][-1]
+        self.assertEqual((seen["error"], seen["log_tail"]), ("", []))
+        # the heartbeat ran for the render, and was told to stop when it ended
+        self.assertEqual(len(self.beats), 1)
+        self.assertTrue(self.beats[0][1].is_set())
+
+    def test_out_of_memory_says_so_first_and_keeps_the_name(self):
+        def run(video_paths, out_path, **kw):
+            print(f"Detecting joints in {video_paths[0]}")
+            write_outputs(out_path, metrics={"run": {"status": "failed"}})
+            raise MemoryError()
+
+        motion, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertEqual(version.error, "The server ran out of memory during the render.\nMemoryError")
+        self.assertEqual(version.metrics, {"run": {"status": "failed"}})  # kept on a failure too (#99)
+        self.assertIn("Traceback (most recent call last):", version.log)  # the full story stays on the server
+        versions, whole = self.api_versions(motion)
+        self.assertEqual(versions[-1]["error"], version.error)
+        self.assertEqual(versions[-1]["log_tail"], ['Detecting joints in "Front" (Cam 1)', "MemoryError"])
+        self.assertNotIn(str(self.media), whole)
+        self.assertNotIn("Traceback", whole)
+
+    def test_a_pipeline_stop_names_the_camera_and_ends_the_details(self):
+        def run(video_paths, out_path, **kw):
+            raise SystemExit(f"Could not find a clap in {video_paths[1]}.")
+
+        motion, version = self.render(run)
+        expected = 'The pipeline stopped: Could not find a clap in "Side wall" (Cam 2).'
+        self.assertEqual(version.error, expected)
+        versions, whole = self.api_versions(motion)
+        self.assertEqual(versions[-1]["error"], expected)
+        self.assertEqual(versions[-1]["log_tail"][-1], expected)  # the reason is in "Details" too
+        self.assertNotIn(str(self.media), whole)
+
+    def test_an_unnamed_recording_is_called_as_the_page_calls_it(self):
+        def run(video_paths, out_path, **kw):
+            raise SystemExit(f"{video_paths[0]} has no audio track.")
+
+        _, version = self.render(run, names=("", "Side wall"))
+        self.assertEqual(version.error, 'The pipeline stopped: "Untitled recording" (Cam 1) has no audio track.')
+
+    def test_a_traceback_after_an_unfinished_line_stays_on_the_server(self):
+        def run(video_paths, out_path, **kw):
+            print("Detecting", end="")  # no newline before the traceback
+            raise KeyError("Head")
+
+        motion, version = self.render(run)
+        self.assertEqual(version.error, "KeyError: 'Head'")
+        self.assertEqual(self.api_versions(motion)[0][-1]["log_tail"], ["Detecting", "KeyError: 'Head'"])
+
+    def test_an_interrupt_is_saved_then_still_ends_the_process(self):
+        def run(video_paths, out_path, **kw):
+            raise KeyboardInterrupt()
+
+        self.use_pipeline(run)
+        version = MotionVersion.objects.create(motion=self.make_take(), number=1, height_m=1.75)
+        with self.assertRaises(KeyboardInterrupt):
+            render_version(version.pk)
+        version.refresh_from_db()
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertEqual(
+            version.error,
+            "The render was stopped on the server (for example by a restart) before it finished.\nKeyboardInterrupt",
+        )
+        self.assertTrue(self.beats[0][1].is_set())  # the heartbeat is stopped on the way out too
+
+    def test_a_full_disk_says_so_and_names_the_file_alone(self):
+        def run(video_paths, out_path, **kw):
+            raise OSError(errno.ENOSPC, "No space left on device", out_path)
+
+        _, version = self.render(run)
+        self.assertEqual(
+            version.error,
+            "The server ran out of disk space during the render.\n"
+            "OSError: [Errno 28] No space left on device: 'out3d.json'",
+        )
+
+    def test_an_error_whose_text_cannot_be_read_is_still_saved(self):
+        class Broken(Exception):
+            def __str__(self):
+                raise RuntimeError("no text")
+
+        def run(video_paths, out_path, **kw):
+            raise Broken()
+
+        _, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertEqual(version.error, "Broken (its message could not be read)")
+
+    def test_nul_characters_do_not_reach_the_database(self):
+        # Postgres refuses them, which would lose the whole save
+        def run(video_paths, out_path, **kw):
+            print("odd\x00output")
+            raise SystemExit("bad\x00 input")
+
+        _, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertNotIn("\x00", version.error + version.log)
+        self.assertEqual(version.error, "The pipeline stopped: bad input")
+
+    def test_when_the_full_save_fails_the_status_and_reason_are_still_saved(self):
+        # a long render's idle database connection dropped, for example: the row must not stay "Rendering…"
+        real_save = MotionVersion.save
+
+        def save(self, *args, **kwargs):
+            if "update_fields" not in kwargs and not kwargs.get("force_insert"):  # the row's own saves, not its creation
+                raise OperationalError("server closed the connection unexpectedly")
+            return real_save(self, *args, **kwargs)
+
+        def run(video_paths, out_path, **kw):
+            write_outputs(out_path)
+
+        with mock.patch.object(MotionVersion, "save", save), self.assertLogs(rendering.logger, "ERROR"):
+            _, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertEqual(version.error, "OperationalError: server closed the connection unexpectedly")
+        self.assertIsNotNone(version.finished_at)
+
+    def test_a_failure_before_the_pipeline_starts_is_saved_and_no_heartbeat_starts(self):
+        # the RUNNING save is inside the protection: a failure there is the reason, not "exit code 1" later
+        real_save = MotionVersion.save
+
+        def save(self, *args, **kwargs):
+            if kwargs.get("update_fields"):
+                raise OperationalError("database is locked")
+            return real_save(self, *args, **kwargs)
+
+        def run(video_paths, out_path, **kw):  # pragma: no cover - never reached
+            raise AssertionError("the pipeline must not run")
+
+        with mock.patch.object(MotionVersion, "save", save):
+            _, version = self.render(run)
+        self.assertEqual(version.status, MotionVersion.Status.FAILED)
+        self.assertEqual(version.error, "OperationalError: database is locked")
+        self.assertEqual(self.beats, [])
+
+
+class RenderStartFailureTests(RenderFailureTestCase):
+    """A render process that cannot start is saved failed at once, which gives its slot back."""
+
+    def start(self, motion):
+        url = reverse("motion_version_start", kwargs={"motion_uuid": motion.uuid})
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(url, {"pose_model": "mediapipe"}, format="json")
+
+    def test_a_render_that_cannot_start_fails_with_the_reason_and_frees_its_slot(self):
+        class NoProcess:
+            def Process(self, *args, **kwargs):
+                return self
+
+            def start(self):
+                raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+
+        motion = self.make_take()
+        with mock.patch.object(rendering.multiprocessing, "get_context", lambda method: NoProcess()):
+            self.assertEqual(self.start(motion).status_code, 202)
+            first = self.api_versions(motion)[0][-1]
+            self.assertEqual(first["status"], "failed")
+            self.assertEqual(
+                first["error"],
+                "The server could not start the render.\n"
+                f"BlockingIOError: [Errno {errno.EAGAIN}] Resource temporarily unavailable",
+            )
+            self.assertIsNone(first["queue_position"])
+            # nothing is left queued or holding a slot, so the next render is not refused as still running
+            self.assertEqual(self.start(motion).status_code, 202)
+        self.assertEqual(motion.versions.count(), 2)
+        self.assertFalse(motion.versions.filter(status__in=[MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING]).exists())
+
+
+class RenderApiTests(RenderFailureTestCase):
+    def test_the_api_cleans_old_rows_and_caps_long_text(self):
+        motion = self.make_take()
+        video = motion.motion_recordings.get(camera_slot=0).recording.video.path
+        traceback_body = '  File "/srv/app/backend/x.py", line 1, in run\n' * (LOG_TAIL_WINDOW // 40)
+        MotionVersion.objects.create(
+            motion=motion,
+            number=1,
+            status=MotionVersion.Status.FAILED,
+            # saved before paths were removed, and very long
+            error=f"Could not open {video}. " + "x" * (ERROR_LIMIT * 2),
+            # a traceback that starts before the end of the log the API reads, then one very long line
+            log="Traceback (most recent call last):\n" + traceback_body + "KeyError: 'x'\n" + "y" * (LINE_LIMIT * 3),
+        )
+        versions, whole = self.api_versions(motion)
+        seen = versions[-1]
+        self.assertTrue(seen["error"].startswith('Could not open "Front" (Cam 1). xxx'))
+        self.assertTrue(seen["error"].endswith("(cut short; the full text is in the server's log)"))
+        self.assertLess(len(seen["error"]), ERROR_LIMIT + 80)
+        self.assertEqual(seen["log_tail"][0], "KeyError: 'x'")  # no "File ..." line from the cut-off traceback
+        self.assertEqual(seen["log_tail"][1], "y" * LINE_LIMIT + " … (line cut short)")
+        self.assertNotIn(str(self.media), whole)
+
+    def test_the_api_does_not_read_the_large_outputs(self):
+        motion = self.make_take()
+        MotionVersion.objects.create(motion=motion, number=1, status=MotionVersion.Status.DONE, out3d=[{"t": 0}], bvh="B")
+        with CaptureQueriesContext(connection) as queries:
+            self.api_versions(motion)
+        versions_query = [q["sql"] for q in queries if '"log_end"' in q["sql"]]
+        self.assertEqual(len(versions_query), 1)
+        self.assertNotIn('"out3d"', versions_query[0])
+        self.assertNotIn('"bvh"', versions_query[0])
+
+    def test_a_failed_version_and_one_waiting_in_line_each_get_their_own_fields(self):
+        motion = self.make_take()
+        MotionVersion.objects.create(
+            motion=motion, number=1, status=MotionVersion.Status.FAILED, error="KeyError: 'x'", log="Detecting\nKeyError: 'x'\n"
+        )
+        MotionVersion.objects.create(
+            motion=motion, number=2, status=MotionVersion.Status.QUEUED, waiting_for_slot=True, log="not shown"
+        )
+        # every slot taken, so the waiting version stays in line when the detail view runs the line
+        with mock.patch.object(rendering, "MAX_RENDERS_RUNNING", 0):
+            failed, waiting = self.api_versions(motion)[0]
+        self.assertEqual((failed["log_tail"], failed["queue_position"]), (["Detecting", "KeyError: 'x'"], None))
+        self.assertEqual((waiting["log_tail"], waiting["queue_position"]), ([], 1))

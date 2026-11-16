@@ -190,6 +190,8 @@ export function MotionPage() {
   const currentNumber = current?.number
   const currentStatus = current?.status
   const currentError = current?.error
+  // joined, so a reload that brings the same lines does not count as a change (and reload the skeleton)
+  const currentLog = current?.log_tail?.join('\n') ?? ''
   const currentQueuePosition = current?.queue_position ?? null
   useEffect(() => {
     if (!motionId) return
@@ -198,7 +200,14 @@ export function MotionPage() {
       return
     }
     if (currentStatus === 'failed') {
-      setViewer({ message: `The render failed: ${currentError || 'unknown error'}` })
+      const details = currentLog ? currentLog.split('\n') : undefined
+      let message = `The render failed.\n${currentError}`
+      if (!currentError) {
+        message = details
+          ? 'The render failed without giving a reason. The details below show how far it got.'
+          : 'The render failed without giving a reason, and printed nothing before it stopped.'
+      }
+      setViewer({ message, details })
       return
     }
     if (currentStatus !== 'done') {
@@ -230,12 +239,12 @@ export function MotionPage() {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [motionId, currentNumber, currentStatus, currentError, currentQueuePosition, motionName, lost])
+  }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, motionName, lost])
 
   // while a render runs, the motion is asked for again until it has finished. The lost-connection
   // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
   // retried on the next tick. A render that comes back failed needs no banner; the viewer already
-  // says "The render failed: …"
+  // says "The render failed." and why
   useEffect(() => {
     if (!runningUuid || lost) return
     // a fresh window each time polling starts or resumes
@@ -568,6 +577,7 @@ export function MotionPage() {
                 }}
                 src={viewer.src}
                 message={viewer.message}
+                details={viewer.details}
               />
             </Suspense>
 

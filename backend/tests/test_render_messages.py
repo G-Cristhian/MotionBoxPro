@@ -1,0 +1,328 @@
+"""
+What a web user sees when a render fails (motionboxpro/apps/motions/rendering.py): the error keeps its name
+and is never blank, server paths are taken out, and the log lines shown on the web leave tracebacks on the
+server. These helpers import nothing from Django, so no database is needed.
+"""
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from motionboxpro.apps.motions.rendering import (
+    LINE_LIMIT,
+    LOG_TAIL_LINES,
+    LOG_TAIL_WINDOW,
+    _keep_metrics,
+    cap,
+    describe_error,
+    explain_error,
+    log_tail,
+    remove_paths,
+)
+
+VIDEO = "/home/someone/CS472_Mocap/backend/media/recording/3f2a/cam1.mp4"
+REPLACEMENTS = {
+    VIDEO: '"Warm-up" (Cam 2)',
+    "/tmp/motion-version-abc123/": "",
+    "/tmp/motion-version-abc123": "the render's working folder",
+    "/home/someone/CS472_Mocap/backend/media": "media",
+}
+
+
+# ---- describe_error -----------------------------------------------------------------------
+
+def test_error_without_text_is_named_not_blank():
+    # out of memory has no text; before, the web showed "The render failed: unknown error"
+    assert describe_error(MemoryError()) == "MemoryError"
+
+
+def test_error_keeps_its_name_with_its_text():
+    # str(KeyError('Head')) alone is "'Head'", which says nothing about what went wrong
+    assert describe_error(KeyError("Head")) == "KeyError: 'Head'"
+    assert describe_error(OSError(28, "No space left on device")) == "OSError: [Errno 28] No space left on device"
+
+
+def test_pipeline_stop_keeps_its_message():
+    error = SystemExit("Could not find a clap in cam1.mp4.")
+    assert describe_error(error) == "The pipeline stopped: Could not find a clap in cam1.mp4."
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        (3, "The pipeline stopped with exit code 3."),
+        (None, "The pipeline stopped before writing its outputs, without giving a reason."),
+        (0, "The pipeline stopped before writing its outputs, without giving a reason."),
+        ("   ", "The pipeline stopped without giving a reason."),
+    ],
+)
+def test_pipeline_stop_without_a_message_still_says_something(code, expected):
+    assert describe_error(SystemExit(code)) == expected
+
+
+def test_interrupt_is_named():
+    assert describe_error(KeyboardInterrupt()) == "KeyboardInterrupt"
+
+
+# ---- remove_paths -------------------------------------------------------------------------
+
+def test_video_path_becomes_its_recording_and_camera():
+    text = f"{VIDEO} has no audio track, so the clap cannot be found."
+    assert remove_paths(text, REPLACEMENTS) == '"Warm-up" (Cam 2) has no audio track, so the clap cannot be found.'
+
+
+def test_temporary_folder_is_cut_to_the_file_name():
+    text = "[Errno 28] No space left on device: '/tmp/motion-version-abc123/out3d.json'"
+    assert remove_paths(text, REPLACEMENTS) == "[Errno 28] No space left on device: 'out3d.json'"
+    assert remove_paths("cannot clean /tmp/motion-version-abc123", REPLACEMENTS) == (
+        "cannot clean the render's working folder"
+    )
+    # a temporary folder the render did not name (an older render's) is cut by the general rule
+    assert remove_paths("missing: '/tmp/motion-version-zzz/out3d.bvh'") == "missing: 'out3d.bvh'"
+
+
+def test_longest_known_path_wins():
+    # the video lies inside the media folder; the video's own label must win over "media/..."
+    assert "Warm-up" in remove_paths(VIDEO, REPLACEMENTS)
+
+
+def test_unknown_absolute_paths_are_cut_to_their_file_name():
+    assert remove_paths("cannot open /srv/app/backend/models/pose.task") == "cannot open pose.task"
+    assert remove_paths(r"cannot open C:\Users\jo\mocap\backend\media\cam0.mp4") == "cannot open cam0.mp4"
+    assert remove_paths("cannot open C:/Users/jo/cam0.mp4") == "cannot open cam0.mp4"
+
+
+def test_web_addresses_and_plain_words_are_left_alone():
+    text = "See https://docs.example.com/guide/clap.html and use 1/2 speed, km/h or and/or."
+    assert remove_paths(text) == text
+
+
+def test_no_replacements_is_fine():
+    assert remove_paths("") == ""
+    assert remove_paths("nothing to change", None) == "nothing to change"
+
+
+# ---- log_tail -----------------------------------------------------------------------------
+
+def test_log_tail_drops_tracebacks_but_keeps_the_error_line():
+    log = "\n".join(
+        [
+            "Detecting cam0.mp4: 100%",
+            "Traceback (most recent call last):",
+            '  File "/home/someone/CS472_Mocap/backend/motionboxpro/apps/motions/rendering.py", line 46, in render_version',
+            "    _run_pipeline(version, folder, log)",
+            "KeyError: 'Head'",
+            "",
+            "During handling of the above exception, another exception occurred:",
+            "",
+            "Traceback (most recent call last):",
+            '  File "/usr/lib/python3.12/json/decoder.py", line 1, in decode',
+            "ValueError: bad",
+        ]
+    )
+    assert log_tail(log) == ["Detecting cam0.mp4: 100%", "KeyError: 'Head'", "ValueError: bad"]
+
+
+def test_log_tail_removes_paths():
+    log = f"Reading {VIDEO}\nSaved /tmp/motion-version-abc123/keypoints_cam1.npz\n"
+    assert log_tail(log, REPLACEMENTS) == [
+        'Reading "Warm-up" (Cam 2)',
+        "Saved keypoints_cam1.npz",
+    ]
+
+
+def test_log_tail_keeps_only_the_last_lines():
+    log = "\n".join(f"line {i}" for i in range(100))
+    tail = log_tail(log)
+    assert len(tail) == LOG_TAIL_LINES
+    assert tail[-1] == "line 99"
+    assert log_tail(log, limit=0) == []
+
+
+def test_log_tail_of_an_empty_log_is_empty():
+    assert log_tail("") == []
+    assert log_tail("\n\n   \n") == []
+
+
+# ---- _keep_metrics ------------------------------------------------------------------------
+
+def test_metrics_are_kept_when_present(tmp_path):
+    (tmp_path / "out3d.metrics.json").write_text(json.dumps({"run": {"status": "failed", "error": "x"}}))
+    version, log = SimpleNamespace(metrics="old"), io.StringIO()
+    _keep_metrics(version, tmp_path, log)
+    assert version.metrics == {"run": {"status": "failed", "error": "x"}}
+    assert log.getvalue() == ""
+
+
+def test_missing_metrics_clear_the_field(tmp_path):
+    version = SimpleNamespace(metrics="old")
+    _keep_metrics(version, tmp_path, io.StringIO())
+    assert version.metrics is None
+
+
+def test_unreadable_metrics_never_raise(tmp_path):
+    # on a failed render this runs while the real error is on its way out, and must not replace it
+    (tmp_path / "out3d.metrics.json").write_text("{not json")
+    version, log = SimpleNamespace(metrics="old"), io.StringIO()
+    _keep_metrics(version, tmp_path, log)
+    assert version.metrics is None
+    assert "out3d.metrics.json could not be read: JSONDecodeError" in log.getvalue()
+
+
+# ---- remove_paths: forms a path can take (the 2026-11-14 scan's examples) ------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # a quoted path, as Python prints a file name in an error, may hold spaces
+        ("No such file: '/home/john smith/clips/a.mp4'", "No such file: 'a.mp4'"),
+        ("No such file: 'C:\\\\Users\\\\bob smith\\\\clips\\\\x.mp4'", "No such file: 'x.mp4'"),
+        # a home folder itself: its name is the account name
+        ("dir /home/gianni/", "dir ~/"),
+        ("dir C:\\Users\\bob\\", "dir ~/"),
+        # after ':', 'file:' and an ellipsis
+        ("Could not open file:///srv/secret/dir/x.mp4", "Could not open x.mp4"),
+        ("Unable to open path:/srv/secret/dir/x.mp4", "Unable to open path:x.mp4"),
+        ("Loading.../srv/secret/dir/x.mp4", "Loading...x.mp4"),
+        # a Windows path as Python prints it inside quotes (repr), with doubled backslashes
+        ("'C:\\\\Users\\\\bob\\\\clips\\\\x.mp4'", "'x.mp4'"),
+        ("open C:\\\\Users\\\\bob\\\\clips\\\\x.mp4 failed", "open x.mp4 failed"),
+        # relative paths that say so
+        ("./uploads/secret/x.mp4", "x.mp4"),
+        ("../a/b/c.mp4", "c.mp4"),
+        ("~/secret/x.mp4", "x.mp4"),
+        # a list of paths keeps its separators
+        ("path=/srv/a/b.mp4;/srv/c/d.mp4", "path=b.mp4;d.mp4"),
+        ("/srv/a/b.mp4, /srv/c/d.mp4", "b.mp4, d.mp4"),
+        # a top folder not on the list: cut when the path is long or names a file (the fix commit's check)
+        ("No such file: '/scratch/bob/models/x.onnx'", "No such file: 'x.onnx'"),
+        ("loading /models/pose/x.onnx", "loading x.onnx"),
+        ("loading /models/x.onnx", "loading x.onnx"),
+    ],
+)
+def test_paths_in_every_form_are_cut(text, expected):
+    assert remove_paths(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ratio (3)/4/5",
+        "took 120 /ms/frame",
+        "use 1/2 speed, km/h or and/or",
+        "See https://docs.example.com/guide/clap.html",
+        # a relative path that does not say so cannot be told from ordinary words; it stays (it holds no
+        # account name, and the server's own paths are absolute)
+        "backend/media/secret/y.mp4",
+    ],
+)
+def test_ordinary_text_is_not_cut(text):
+    assert remove_paths(text) == text
+
+
+def test_known_paths_are_found_in_their_escaped_windows_form_too():
+    video = "C:\\Users\\jo\\media\\recording\\cam1.mp4"
+    replacements = {video: '"Front" (Cam 1)'}
+    assert remove_paths(f"cannot open '{video}'", replacements) == "cannot open '\"Front\" (Cam 1)'"
+    escaped = video.replace("\\", "\\\\")
+    assert remove_paths(f"cannot open '{escaped}'", replacements) == "cannot open '\"Front\" (Cam 1)'"
+
+
+def test_a_space_in_the_media_folders_own_path_does_not_leak():
+    # the fix commit's check: "C:\Users\John Smith\..." became "~ Smith\..."
+    media = "C:\\Users\\John Smith\\CS472_Mocap\\backend\\media"
+    line = f"{media}\\recording\\ab12\\cam0.mp4: 40%"
+    assert remove_paths(line, {media: "media"}) == "cam0.mp4: 40%"
+    media = "/Users/John Smith/CS472_Mocap/backend/media"
+    assert remove_paths(f"{media}/recording/ab12/cam0.mp4: 40%", {media: "media"}) == "cam0.mp4: 40%"
+    assert remove_paths(f"{media} is full", {media: "media"}) == "media is full"
+
+
+def test_another_file_in_the_media_folder_is_cut_to_its_name():
+    # the media folder's label is for the folder alone; a file inside it is cut like any other path
+    other = "/home/someone/CS472_Mocap/backend/media/recording/9b1c/other.mp4"
+    assert remove_paths(f"missing {other}", REPLACEMENTS) == "missing other.mp4"
+    assert remove_paths("/home/someone/CS472_Mocap/backend/media is full", REPLACEMENTS) == "media is full"
+
+
+# ---- explain_error and cap ----------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (MemoryError(), "The server ran out of memory during the render.\nMemoryError"),
+        (
+            OSError(28, "No space left on device"),
+            "The server ran out of disk space during the render.\nOSError: [Errno 28] No space left on device",
+        ),
+        (
+            KeyboardInterrupt(),
+            "The render was stopped on the server (for example by a restart) before it finished.\nKeyboardInterrupt",
+        ),
+        (KeyError("Head"), "KeyError: 'Head'"),
+        (SystemExit("No clap found."), "The pipeline stopped: No clap found."),
+    ],
+)
+def test_server_failures_are_said_plainly_first(error, expected):
+    assert explain_error(error) == expected
+
+
+def test_numpy_out_of_memory_counts_as_out_of_memory():
+    np = pytest.importorskip("numpy")
+    try:
+        np.empty(2**47, dtype=np.float64)  # 1 PiB, refused at once; no memory is touched
+    except MemoryError as error:
+        assert explain_error(error).startswith("The server ran out of memory during the render.\n")
+        assert "Unable to allocate" in explain_error(error)
+    else:  # pragma: no cover
+        pytest.skip("the allocation did not fail")
+
+
+def test_an_error_whose_text_cannot_be_read_is_named():
+    class Broken(Exception):
+        def __str__(self):
+            raise RuntimeError("no text")
+
+    assert describe_error(Broken()) == "Broken (its message could not be read)"
+
+
+def test_cap_marks_what_it_cuts():
+    assert cap("short", 10) == "short"
+    assert cap("a" * 20, 10, " [cut]") == "a" * 10 + " [cut]"
+
+
+# ---- log_tail: progress lines and odd endings ---------------------------------------------
+
+def test_a_progress_counter_counts_once():
+    log = "Detecting\n" + "".join(f"\rframe {i}/200" for i in range(200)) + "\nDone detecting\n"
+    assert log_tail(log) == ["Detecting", "frame 199/200", "Done detecting"]
+
+
+def test_windows_line_endings_keep_their_lines():
+    assert log_tail("one\r\ntwo\r\n") == ["one", "two"]
+
+
+def test_an_exception_group_traceback_is_left_out():
+    log = "\n".join(
+        [
+            "Detecting",
+            "  + Exception Group Traceback (most recent call last):",
+            '  |   File "/srv/app/x.py", line 1, in run',
+            "  | ExceptionGroup: two failed (2 sub-exceptions)",
+            "  +-+---------------- 1 ----------------",
+            "    | KeyError: 'a'",
+            "    +------------------------------------",
+        ]
+    )
+    assert log_tail(log) == ["Detecting"]
+
+
+def test_long_lines_are_cut_and_only_the_end_of_a_huge_log_is_read():
+    tail = log_tail("x" * (LINE_LIMIT + 10))
+    assert tail == ["x" * LINE_LIMIT + " … (line cut short)"]
+    huge = "the very first line\n" + "filler\n" * (LOG_TAIL_WINDOW // 5) + "last line\n"
+    tail = log_tail(huge, limit=10**9)  # no line limit: only the window bounds what is read
+    assert tail[-1] == "last line"
+    assert "the very first line" not in tail
+    assert len(tail) <= LOG_TAIL_WINDOW // len("filler\n") + 1
