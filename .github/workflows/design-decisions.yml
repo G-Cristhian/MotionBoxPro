@@ -136,7 +136,8 @@ jobs:
             Add any new design decisions to docs/decisions/DECISIONS.md. Do not commit.
             Write your final report (the shape given in the agent file) to
             ${{ runner.temp }}/design-report.md. If nothing counted as a decision, still write the
-            report, with "New rows: none", and leave DECISIONS.md untouched.
+            report, with "New rows: none", and leave DECISIONS.md untouched except for any
+            Feature corrections the agent file allows (list them in the report).
           show_full_output: true
           claude_args: >-
             --allowedTools "Read,Grep,Glob,Edit,Write,WebSearch,WebFetch,Bash(git log *),Bash(git diff *),Bash(git show *),Bash(git rev-parse *)"
