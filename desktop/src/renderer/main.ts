@@ -18,7 +18,7 @@ const checkBox = $('check-result')
 const runButton = $<HTMLButtonElement>('run')
 const setupError = $('setup-error')
 const folderError = $('folder-error')
-const orderNote = $('order-note') // under the list: a file placed last in a hand-ordered list, until the order is touched
+const orderNote = $('order-note') // under the list: files placed last in a hand-ordered list, while they are listed there and the order is not touched
 const clapNote = $('clap-note')
 const heightNote = $('height-note')
 const bar = $<HTMLProgressElement>('bar')
@@ -48,6 +48,7 @@ interface PastRun {
 }
 let videoDir: string | null = null
 let picked: Picked[] = []
+let placedLast: string[] = [] // paths refreshTake put last in a hand-ordered list: the order note names them
 let chosenKey = '[]' // the chosen videos in camera order (path, size, last change), as the clap times and the check result were made for
 let chooseSeq = 0 // the latest folder choice; an older one that finishes late is dropped
 let checkSeq = 0 // the latest check; a check whose selection has changed since is dropped
@@ -99,7 +100,7 @@ function renderVideos(): void {
     up.disabled = i === 0
     up.addEventListener('click', () => {
       ;[picked[i - 1], picked[i]] = [picked[i], picked[i - 1]]
-      orderNote.textContent = '' // the user is setting the order now
+      clearOrderNote() // the user is setting the order now
       renderVideos()
     })
     const down = document.createElement('button')
@@ -109,7 +110,7 @@ function renderVideos(): void {
     down.disabled = i === picked.length - 1
     down.addEventListener('click', () => {
       ;[picked[i + 1], picked[i]] = [picked[i], picked[i + 1]]
-      orderNote.textContent = '' // the user is setting the order now
+      clearOrderNote() // the user is setting the order now
       renderVideos()
     })
     li.append(check, order, name, size, up, down)
@@ -119,6 +120,11 @@ function renderVideos(): void {
   updateButtons()
   setupError.textContent = picked.length && chosen < 2 ? 'Pick at least two videos.' : ''
   selectionChanged()
+}
+
+function clearOrderNote(): void {
+  placedLast = []
+  orderNote.textContent = ''
 }
 
 function updateButtons(): void {
@@ -133,16 +139,19 @@ function updateButtons(): void {
  * Applies a fresh listing of the take's own folder (videoDir) to the list: files still there keep their
  * tick and place, files gone from the folder leave it, new ones go in name order (or last, if the list
  * was ordered by hand), and the output folder stays. Returns the note naming every file that came, went
- * or was replaced. A file put last in a hand-ordered list is named in its own note under the list
- * instead (orderNote), which no other message replaces: it stays until an arrow is pressed or another
+ * or was replaced, and whether anything did (a file put last can change the list with no note here).
+ * A file put last in a hand-ordered list is named in its own note under the list instead (orderNote),
+ * which no other message replaces. That note is rebuilt on every refresh from the files still listed
+ * and last (placedLast), and goes when the list is back in name order, an arrow is pressed or another
  * folder is chosen. With no videos left the list empties: listing them still would let Run start on
  * files that are gone. The caller re-renders, which clears typed clap times if the chosen videos changed.
  */
-function refreshTake(videos: VideoFile[]): string {
+function refreshTake(videos: VideoFile[]): { note: string; changed: boolean } {
   if (!videos.length) {
+    const changed = picked.length > 0
     picked = []
-    orderNote.textContent = ''
-    return `No .mov or .mp4 files left in ${videoDir}: they were moved or deleted.`
+    clearOrderNote()
+    return { note: `No .mov or .mp4 files left in ${videoDir}: they were moved or deleted.`, changed }
   }
   const byPath = new Map(videos.map((v) => [v.path, v]))
   const removed = picked.filter((p) => !byPath.has(p.path))
@@ -161,16 +170,15 @@ function refreshTake(videos: VideoFile[]): string {
     // the user set the order by hand, so a new file cannot be placed for them: it goes last, said loudly
     picked = [...kept, ...added]
   }
+  // the order note names only files still listed and still out of place: none once name order is back
+  placedLast = reordered ? [...placedLast.filter((p) => byPath.has(p)), ...added.map((v) => v.path)] : []
+  const lastNames = placedLast.map((p) => byPath.get(p)!.name)
+  orderNote.textContent = lastNames.length ? `Added ${lastNames.join(', ')} at the end of the list: check the camera order.` : ''
   const changes: string[] = []
   if (removed.length) changes.push(`Removed ${removed.map((v) => v.name).join(', ')} (no longer in the folder).`)
   if (replaced.length) changes.push(`Replaced ${replaced.map((v) => v.name).join(', ')} (changed since the folder was read).`)
-  if (added.length && reordered) {
-    const warning = `Added ${added.map((v) => v.name).join(', ')} at the end of the list: check the camera order.`
-    orderNote.textContent = orderNote.textContent ? `${orderNote.textContent} ${warning}` : warning
-  } else if (added.length) {
-    changes.push(`Added ${added.map((v) => v.name).join(', ')} in name order.`)
-  }
-  return changes.join(' ')
+  if (added.length && !reordered) changes.push(`Added ${added.map((v) => v.name).join(', ')} in name order.`)
+  return { note: changes.join(' '), changed: removed.length + replaced.length + added.length > 0 }
 }
 
 /**
@@ -225,11 +233,12 @@ async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolea
     (usesClapTimes && $<HTMLInputElement>('clap-times').value !== clapText) ||
     $<HTMLInputElement>('clap-threshold').value !== thresholdText
   const before = chosenKey
-  // a read that found changes names them; one that found none leaves the note alone (it may say what the
-  // last folder choice added, or that another folder had no videos), except an old "Could not read" for
-  // this folder, which a good read proves out of date
-  const note = refreshTake(videos)
-  if (note || folderError.textContent.startsWith(`Could not read ${dir}:`)) folderError.textContent = note
+  // a read that found changes replaces the note with them (an empty one when the only change is a file
+  // put last, which the order note names), so a note about an earlier state does not stay; one that found
+  // none leaves the note alone (it may say that another folder had no videos), except an old "Could not
+  // read" for this folder, which a good read proves out of date
+  const { note, changed } = refreshTake(videos)
+  if (changed || folderError.textContent.startsWith(`Could not read ${dir}:`)) folderError.textContent = note
   renderVideos()
   const folderChanged = chosenKey !== before
   if (!folderChanged && !edited) return true
@@ -303,7 +312,7 @@ $('choose').addEventListener('click', async () => {
   if (seq !== chooseSeq) return
   if (dir === videoDir) {
     // choosing the same folder again refreshes the list (refreshTake), the note naming what changed
-    folderError.textContent = refreshTake(videos)
+    folderError.textContent = refreshTake(videos).note
   } else if (!videos.length) {
     folderError.textContent = `No .mov or .mp4 files in ${dir}.${picked.length ? ' The take below is unchanged.' : ''}`
     reportDroppedPress()
@@ -313,7 +322,7 @@ $('choose').addEventListener('click', async () => {
     videoDir = dir
     folderLabel.textContent = dir
     clapNote.textContent = ''
-    orderNote.textContent = ''
+    clearOrderNote()
     const box = $<HTMLInputElement>('clap-times')
     if (firstTake && box.value.trim()) {
       // times typed before any folder was chosen: no videos changed, but they cannot be matched to these yet
