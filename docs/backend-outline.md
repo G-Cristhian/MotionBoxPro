@@ -791,7 +791,12 @@ above until that is decided. numpy only, no aniposelib.
   first fit in pixels by sqrt(1 - its leverage), which corrects for what the
   fit absorbed of it, phone by phone; with no such joints (two phones)
   robust reweighting is skipped, the `Result` says so and the report marks
-  C and D "not reweighted". Every option keeps the 0.5 confidence gate (a view with no score
+  C and D "not reweighted". Joints whose sight lines are under 5 degrees
+  apart (phones almost in one place) are left out of the estimate. When a
+  joint's views have uneven noise, the estimate reads high (it follows the
+  average noise across the joint's views), so the report prints it next to
+  each phone's true noise and reruns C and D with the true noise
+  (`noise_px`, a given noise per camera). Every option keeps the 0.5 confidence gate (a view with no score
   is kept, as in step 3), the two-camera rule and the final 15-pixel
   check.
 - **`ARMS`**: the four versions compared. A is today's method, B weights by

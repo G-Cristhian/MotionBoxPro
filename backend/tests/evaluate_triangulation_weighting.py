@@ -55,6 +55,12 @@ realistic level, true cameras:
   confirmed  part II shows a gain in the same direction
 If the 95% range is wider than +-3%, the seeds cannot resolve the bar and
 the report says so before any verdict is read.
+
+C and D set their robust cut-off from an estimate of each phone's noise,
+which reads high when a joint's views have uneven noise (S1, S2; see
+weighted_triangulation.py). The report prints each phone's estimate next
+to its true noise from the scene, and on the L3 cells reruns C and D with
+the true noise to show whether the estimate changes the "helps" test.
 """
 from __future__ import annotations
 
@@ -66,7 +72,7 @@ import subprocess
 import time
 import warnings
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -102,6 +108,8 @@ JOINT_GROUPS = {
 }
 JOINT_GROUPS["head"] = [n for n in MEDIAPIPE_JOINTS if not any(n in g for g in JOINT_GROUPS.values())]
 JOINT_CLASSES = ("clean", "outlier", "swap")
+# settings checks that need the scene's truth, so the runner builds them per scene (L3 cells only)
+TRUE_CUTOFF = {"C": "C, true-noise cut-off", "D": "D, true-noise cut-off"}
 
 # the decision rule, fixed before the run (plan section 6, revised 2026-11-14)
 HELPS_PCT = -3.0
@@ -142,6 +150,26 @@ def observe_scene(scene: Scene):
         labels.append({k: np.asarray(v).reshape(-1) for k, v in lab.items()})
     stacked = {k: np.stack([lab[k] for lab in labels]) for k in labels[0]}
     return np.stack(pts), np.stack(conf), stacked
+
+
+def true_noise_px(points: np.ndarray, confidence: np.ndarray, scene: Scene) -> list:
+    """
+    Each phone's true pixel noise per axis: MAD / 0.6745 of (observed pixel
+    minus the exact projection of the true joint), x and y pooled, on the
+    views the noise estimate reads (a point, not below the shared gate, on a
+    joint seen by 3 or more phones). None where a phone has fewer than
+    wt.MIN_NOISE_SAMPLES such values.
+    """
+    cams = scene.rig().cameras
+    exact, _ = wt.project(scene.truth().reshape(-1, 3), cams)
+    used = np.isfinite(points[..., 0]) & ~(confidence < config.TRIANGULATION_MIN_CONFIDENCE)
+    three = used.sum(axis=0) >= 3
+    out = []
+    for i in range(len(cams)):
+        e = (points[i] - exact[i])[used[i] & three].ravel()
+        e = e[np.isfinite(e)]
+        out.append(float(np.median(np.abs(e - np.median(e))) / wt.MAD_TO_SIGMA) if e.size >= wt.MIN_NOISE_SAMPLES else None)
+    return out
 
 
 # ---- measuring ---------------------------------------------------------------------
@@ -226,8 +254,11 @@ def run_part1(task: dict) -> dict:
     truth = scene.truth()
     shape = truth.shape[:2]
     arms = dict((a, wt.ARMS[a]) for a in MAIN_ARMS)
+    true_noise = true_noise_px(pts, conf, scene)
     if task["side_checks"]:
         arms.update(wt.SIDE_CHECKS)
+        if all(s is not None for s in true_noise):
+            arms.update({TRUE_CUTOFF[a]: replace(wt.ARMS[a], noise_px=tuple(true_noise)) for a in TRUE_CUTOFF})
     errors, results = {}, {}
     for name, opts in arms.items():
         r = wt.triangulate_points(pts, conf, scene.rig().cameras, opts)
@@ -235,7 +266,7 @@ def run_part1(task: dict) -> dict:
         errors[name] = joint_errors(r.points3d.reshape(*shape, 3), truth)
     fair = fair_set({a: errors[a] for a in MAIN_ARMS})
     classes = {k: v.reshape(shape) for k, v in joint_classes(pts, conf, labels).items()}
-    out = {"task": task, "fair_pct": float(fair.mean() * 100),
+    out = {"task": task, "fair_pct": float(fair.mean() * 100), "true_noise_px": true_noise,
            "class_pct": {k: float((v & fair).sum() / max(1, fair.sum()) * 100) for k, v in classes.items()},
            "arms": {}}
     for name in arms:
@@ -250,6 +281,10 @@ def run_part1(task: dict) -> dict:
         else:
             pair = np.isfinite(e) & np.isfinite(errors["A"])
             rec["pair_vs_A"] = {"mpjpe_mm": float(e[pair].mean() * 1000), "A_mpjpe_mm": float(errors["A"][pair].mean() * 1000)}
+            if name in TRUE_CUTOFF.values():
+                # on the joints every main version kept, as the main versions' changes are
+                f = fair & np.isfinite(e)
+                rec["fair_vs_A"] = {"mpjpe_mm": float(e[f].mean() * 1000), "A_mpjpe_mm": float(errors["A"][f].mean() * 1000)}
         out["arms"][name] = rec
     return out
 
@@ -385,7 +420,7 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
         t = rec["task"]
         cells2.setdefault((t["model"], t["layout"], t["level"]), []).append(rec)
 
-    summary = {"part1": {}, "part2": {}, "side": {}, "verdicts": {}, "s3": {}}
+    summary = {"part1": {}, "part2": {}, "side": {}, "verdicts": {}, "s3": {}, "noise": {}, "true_cutoff": {}}
     for key, recs in sorted(cells1.items()):
         recs = sorted(recs, key=lambda r: r["task"]["seed"])
         cell = {"seeds": len(recs), "fair_pct": float(np.mean([r["fair_pct"] for r in recs])),
@@ -423,7 +458,20 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
             cell["arms"][a] = arm
         cell["interaction"] = interaction(mp["A"], mp["B"], mp["C"], mp["D"], rng)
         summary["part1"]["|".join(key)] = cell
-        side_names = [n for n in recs[0]["arms"] if n not in MAIN_ARMS]
+        # the estimate is read from C (D's is the same: same first fit); the true value from the scene
+        est = [r["arms"]["C"]["diag"]["noise_scale_px"] for r in recs]
+        true = [r.get("true_noise_px") for r in recs]
+        n_cams = len(est[0])
+        noise = {"estimate_px": [], "true_px": [], "ratio": []}
+        for i in range(n_cams):
+            e = [x[i] for x in est if x[i] is not None]
+            t = [x[i] for x in true if x is not None and x[i] is not None]
+            q = [a[i] / b[i] for a, b in zip(est, true) if b is not None and a[i] is not None and b[i] is not None]
+            noise["estimate_px"].append(float(np.mean(e)) if e else None)
+            noise["true_px"].append(float(np.mean(t)) if t else None)
+            noise["ratio"].append(float(np.mean(q)) if q else None)
+        summary["noise"]["|".join(key)] = noise
+        side_names = [n for n in recs[0]["arms"] if n not in MAIN_ARMS and all(n in r["arms"] for r in recs)]
         if side_names:
             side = {}
             for n in side_names:
@@ -433,6 +481,19 @@ def summarise(part1: list[dict], part2: list[dict]) -> dict:
                            "missing_pct": float(np.mean([r["arms"][n]["missing_pct"] for r in recs])),
                            "change": paired_change(v, ref, rng)}
             summary["side"]["|".join(key)] = side
+            if all(TRUE_CUTOFF[a] in side for a in TRUE_CUTOFF):
+                tc = {}
+                a_missing = float(np.mean([r["arms"]["A"]["missing_pct"] for r in recs]))
+                for a, n in TRUE_CUTOFF.items():
+                    v = np.array([r["arms"][n]["fair_vs_A"]["mpjpe_mm"] for r in recs])
+                    ref = np.array([r["arms"][n]["fair_vs_A"]["A_mpjpe_mm"] for r in recs])
+                    ch = paired_change(v, ref, rng)
+                    miss_pp = side[n]["missing_pct"] - a_missing
+                    main = cell["arms"][a]
+                    tc[a] = {"estimate": {"change": main["change"],
+                                          "helps": verdict(main["change"], [], main["missing_change_pp"], None)["helps"]},
+                             "true": {"change": ch, "helps": verdict(ch, [], miss_pp, None)["helps"]}}
+                summary["true_cutoff"]["|".join(key)] = tc
 
     for key, recs in sorted(cells2.items()):
         ok = [r for r in recs if "calibration_failed" not in r and all("failed" not in r["arms"].get(a, {"failed": 1})
@@ -553,6 +614,11 @@ def _seeds_line(summary: dict, meta: dict) -> str:
             f"({_failures(calib, scale)}; a scene that fails for one version is left out for all).")
 
 
+NOT_REWEIGHTED = ("\"Not reweighted\": no phone had a noise estimate (fewer than 20 usable residuals from joints "
+                  "seen by 3 or more phones; with 2 phones there are none), so the robust step was skipped; C there "
+                  "is the depth correction alone and D is B with it.")
+
+
 def markdown(summary: dict, meta: dict) -> str:
     out = [f"# D-004 triangulation weighting: {meta['run']}", "",
            f"Commit {meta['commit']}, {meta['started']}, {meta['seconds']:.0f} s on {meta['jobs']} workers. "
@@ -564,6 +630,7 @@ def markdown(summary: dict, meta: dict) -> str:
     keys = list(summary["part1"]) + list(summary["part2"])
     models = sorted({k.split("|")[0] for k in keys if not k.startswith("S3")})
     for model in models:
+        any_marked = False
         out += [f"## {model}", "",
                 "| level | layout | version | I: MPJPE mm | I: change vs A | I: p95 mm | I: p99 mm | I: missing % | "
                 "II: scenes used | II: aligned mm | II: change vs A | II: smoothed mm (own joints) | "
@@ -583,6 +650,7 @@ def markdown(summary: dict, meta: dict) -> str:
                                for x, n, part in ((a1, c1.get("seeds"), "I"), (a2, c2.get("seeds_used"), "II"))
                                if x.get("robust_skipped_seeds")]
                     name = a + (f" (not reweighted: {', '.join(skipped)})" if skipped else "")
+                    any_marked = any_marked or bool(skipped)
                     out.append(
                         f"| {level} | {layout} | {name} | {_f(a1.get('mpjpe_mm'))} | "
                         f"{_ch(a1.get('change')) if a != 'A' and a1 else ''} | "
@@ -591,8 +659,9 @@ def markdown(summary: dict, meta: dict) -> str:
                         f"{_ch(a2.get('change')) if a != 'A' and a2 else ''} | {_f(a2.get('aligned_smoothed_mm'))} | "
                         f"{_f(a2.get('calibration_adds_mm'))} | {_f(c2.get('calib_px'))} | {_f(a2.get('cam_err_aligned_cm'), '{:.1f}')} | "
                         f"{_f(a2.get('height_err_cm'), '{:+.1f}')} |")
-        out += ["", "\"Not reweighted\": no joint was seen by 3 phones, so there is no noise estimate and the "
-                "robust step was skipped; C there is the depth correction alone and D is B with it.", ""]
+        out += [""]
+        if any_marked:
+            out += [NOT_REWEIGHTED, ""]
         v = summary["verdicts"].get(model)
         if v:
             out += [f"Decision rule for {model} (L3, realistic, true cameras):", ""]
@@ -636,6 +705,33 @@ def markdown(summary: dict, meta: dict) -> str:
         for level, s in summary["s3"].items():
             out.append(f"\nLowest link from which B helps at that link and every stronger one ({level}): "
                        f"{_f(s['lowest_link_B_helps_from'], '{}')}")
+    if summary["noise"]:
+        out += ["", "## Noise estimate per phone (part I)", "",
+                "Each phone's pixel noise per axis as C and D estimate it (the same for both) and as the scene's "
+                "truth gives it (the typical error of the views the estimate reads), mean over seeds; the ratio is "
+                "the mean over seeds of estimate / true. When a joint's views have uneven noise (S1, S2), the "
+                "estimate follows roughly the average noise across the views of each phone's joints, not the "
+                "phone's own typical view, so it reads high and C and D cut off later than 1.345 times the typical "
+                "noise. \"Estimate against the true cut-off\" below shows what that changes.", "",
+                "| model | layout | level | per phone: estimate / true px (ratio) |", "|---|---|---|---|"]
+        for k, nz in summary["noise"].items():
+            model, layout, level = k.split("|")
+            cells = [f"{_f(e)} / {_f(t)} ({_f(q)})" for e, t, q in zip(nz["estimate_px"], nz["true_px"], nz["ratio"])]
+            out.append(f"| {model} | {layout} | {level} | {'; '.join(cells)} |")
+    if summary["true_cutoff"]:
+        out += ["", "## Estimate against the true cut-off (L3, true cameras)", "",
+                "C and D with the estimated noise (as in the main tables) and with each phone's true noise "
+                "(Options.noise_px), both against A on the joints every main version kept. \"Helps\" is the "
+                "decision rule's first test (change at most -3%, range below 0, missing within 0.5 points); "
+                "\"safe\" and \"confirmed\" are not re-run, as they need the other cells and part II.", "",
+                "| model | level | version | change vs A, estimate | helps | change vs A, true cut-off | helps |",
+                "|---|---|---|---|---|---|---|"]
+        for k, tc in summary["true_cutoff"].items():
+            model, _, level = k.split("|")
+            for a, r in tc.items():
+                out.append(f"| {model} | {level} | {a} | {_ch(r['estimate']['change'])} | "
+                           f"{'yes' if r['estimate']['helps'] else 'no'} | {_ch(r['true']['change'])} | "
+                           f"{'yes' if r['true']['helps'] else 'no'} |")
     if summary["side"]:
         out += ["", "## Settings checks (L3, true cameras; each against A on the joints both kept)", "",
                 "| model | level | check | MPJPE mm | change vs A | missing % |", "|---|---|---|---|---|---|"]
@@ -648,8 +744,9 @@ def markdown(summary: dict, meta: dict) -> str:
         out += ["", "## Diagnostics (part I, L3)", "",
                 "Weights are medians over views still used (robust weight times confidence weight; a view's robust "
                 "weight is the mean of its x and y weights, so one down-weighted axis shows as half its loss); the dropped "
-                "shares are of the outlier or swap views that passed the gate. \"Robust skipped\" counts seeds with "
-                "no noise estimate (no joint seen by 3 phones).", "",
+                "shares are of the outlier or swap views that passed the gate. \"Robust skipped\" counts seeds in "
+                "which no phone had a noise estimate (fewer than 20 usable residuals from joints seen by 3 or more "
+                "phones on every phone).", "",
                 "| model | level | version | gated % | views dropped | outlier view weight (views still used) | "
                 "outlier views dropped % | swap view weight (views still used) | swap views dropped % | "
                 "clean view weight (views still used) | robust skipped | torso | arms | legs | head |",
@@ -763,6 +860,8 @@ def main() -> None:
             "jobs": args.jobs, "quick": args.quick, "seeds1": seeds1, "seeds2": seeds2, "part": args.part,
             "equivalence": equivalence, "python": platform.python_version(), "numpy": np.__version__,
             "options": {k: asdict(v) for k, v in {**wt.ARMS, **wt.SIDE_CHECKS}.items()},
+            "true_cutoff_checks": {n: f"{a} with noise_px = each phone's true noise in that scene (L3 cells)"
+                                   for a, n in TRUE_CUTOFF.items()},
             "rule": {"helps_pct": HELPS_PCT, "safe_pct": SAFE_PCT, "missing_pp": MISSING_PP, "bootstrap": BOOTSTRAP}}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

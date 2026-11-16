@@ -60,6 +60,30 @@ single factor sqrt(2n / (2n - 3)) per joint, tried first, is right only
 when every phone is at the same distance. One s per camera rather than per point (three or four views
 are too few for a median) is our choice, not the sources'.
 
+The correction assumes every view of a joint has the same noise. When they
+do not (the uneven score models S1 and S2), the equal-weight first fit
+spreads a noisy view's error onto the other views' residuals, so each
+phone's estimate follows roughly the average noise across the views of its
+joints, not its own typical view: 1.15 to 1.5 times each phone's typical
+noise under S1 and S2 in our checks (2026-11-16), so C and D then cut off at
+about 1.55 to 2.0 times the typical noise rather than 1.345. The experiment
+report prints each phone's estimate next to its true noise and reruns C and
+D with the true noise (Options.noise_px) to show how much this moves them.
+
+A joint whose phones are almost in the same place has its depth set mostly
+by noise, and its residuals then overstate the noise; the first fit can
+even land behind the cameras (phones at 0 and plus or minus 0.5 degrees,
+4 m, 3 px: estimate about 100 px). Such joints are left out of the
+estimate: the widest angle between two of the joint's sight lines (the
+rays through its observed pixels) must be at least MIN_RAY_ANGLE_DEG. The
+angle comes from the observations, not from the fit, so a fit that went
+wrong cannot pass it. The floor comes from a sweep of three phones at 0 and
+plus or minus a degrees, 4 m, 2026-11-16: the estimate stays within 5% of
+its wide-spread value down to a = 0.4 (widest angle about 0.8 degrees) at
+1.5 px and down to a = 1.5 (about 3 degrees) at 3 px; 5 degrees leaves a
+margin over both, and every joint seen by 3 phones on the experiment's
+layouts is far wider (cameras 40 degrees or more apart).
+
 numpy only: no jax, no aniposelib, no OpenCV.
 """
 from __future__ import annotations
@@ -76,6 +100,7 @@ CAUCHY_TUNE = 2.385       # robustfit default for Cauchy
 MAD_TO_SIGMA = 0.6745     # median absolute deviation of a unit Gaussian
 MIN_NOISE_SAMPLES = 20    # residuals (x and y counted apart) a camera needs for its noise estimate
 NOISE_FIT_ROUNDS = 5      # depth-correction rounds of the first pass that the noise is read from
+MIN_RAY_ANGLE_DEG = 5.0   # widest angle between a joint's sight lines for it to enter the noise estimate
 
 
 @dataclass(frozen=True)
@@ -91,6 +116,9 @@ class Options:
     robust_rounds     rounds of reweighting (robust and/or depth correction)
     tune              robust threshold = tune * each camera's noise estimate
     threshold_px      a fixed robust threshold in pixels instead
+    noise_px          a given pixel noise per camera instead of the estimate
+                      (threshold = tune * noise_px[i]); the experiment uses
+                      it for the true-noise settings check
     depth_correction  rescale each view by focal length / depth (Hartley and
                       Sturm), so views are compared in pixels
     """
@@ -100,6 +128,7 @@ class Options:
     robust_rounds: int = 5
     tune: float = HUBER_TUNE
     threshold_px: float | None = None
+    noise_px: tuple[float, ...] | None = None
     depth_correction: bool = False
     min_confidence: float = config.TRIANGULATION_MIN_CONFIDENCE
     max_error_px: float = config.MAX_REPROJECTION_ERROR_PX
@@ -111,6 +140,13 @@ class Options:
             raise ValueError(f"unknown robust loss {self.robust!r}")
         if self.robust != "none" and self.drop_worst:
             raise ValueError("robust reweighting replaces the drop-worst loop; switch drop_worst off")
+        if self.noise_px is not None:
+            if self.robust == "none":
+                raise ValueError("noise_px sets a robust threshold; choose a robust loss")
+            if self.threshold_px is not None:
+                raise ValueError("give noise_px or threshold_px, not both")
+            if not all(np.isfinite(v) and v > 0 for v in self.noise_px):
+                raise ValueError(f"noise_px must be finite and positive, got {self.noise_px!r}")
 
 
 _C = Options(drop_worst=False, robust="huber", depth_correction=True)
@@ -237,15 +273,10 @@ def _residuals(points3d, points, used, cameras):
     return r, np.linalg.norm(r, axis=-1), depth
 
 
-def _leverage(points3d: np.ndarray, used: np.ndarray, cameras: list[Camera]) -> np.ndarray:
-    """
-    Leverage of each view's x and y row (n_cams, N, 2) in an equal-weight
-    pixel fit of each point: the diagonal of J (J'J)^-1 J', with J the 2 x 3
-    pixel Jacobians of the views in used, at points3d. 0 where not used or
-    where the point cannot be fitted (fewer than 2 views, or J'J singular).
-    """
-    n_cams, n = used.shape
-    J = np.zeros((n_cams, n, 2, 3))
+def _pixel_jacobian(points3d: np.ndarray, cameras: list[Camera]) -> np.ndarray:
+    """(n_cams, N, 2, 3): d(pixel x, pixel y) / d(X, Y, Z) of each camera at each point."""
+    n = len(points3d)
+    J = np.zeros((len(cameras), n, 2, 3))
     with np.errstate(invalid="ignore", divide="ignore"):
         for i, c in enumerate(cameras):
             R, K = np.asarray(c.R, float), np.asarray(c.K, float)
@@ -255,6 +286,17 @@ def _leverage(points3d: np.ndarray, used: np.ndarray, cameras: list[Camera]) -> 
             dy = (R[1][None, :] - Xc[:, 1:2] / z * R[2][None, :]) / z      # d(y/z)/dX
             J[i, :, 0, :] = K[0, 0] * dx + K[0, 1] * dy
             J[i, :, 1, :] = K[1, 1] * dy
+    return J
+
+
+def _leverage(points3d: np.ndarray, used: np.ndarray, cameras: list[Camera]) -> np.ndarray:
+    """
+    Leverage of each view's x and y row (n_cams, N, 2) in an equal-weight
+    pixel fit of each point: the diagonal of J (J'J)^-1 J', with J the 2 x 3
+    pixel Jacobians of the views in used, at points3d. 0 where not used or
+    where the point cannot be fitted (fewer than 2 views, or J'J singular).
+    """
+    J = _pixel_jacobian(points3d, cameras)
     J = np.where(used[..., None, None] & np.isfinite(J), J, 0.0)
     JtJ = np.einsum("cnka,cnkb->nab", J, J)
     ok = (used.sum(axis=0) >= 2) & (np.abs(np.linalg.det(JtJ)) > 1e-12 * np.einsum("naa->n", JtJ) ** 3)
@@ -262,6 +304,27 @@ def _leverage(points3d: np.ndarray, used: np.ndarray, cameras: list[Camera]) -> 
     inv[ok] = np.linalg.inv(JtJ[ok])
     h = np.einsum("cnka,nab,cnkb->cnk", J, inv, J)
     return np.where(used[..., None] & ok[None, :, None], h, 0.0)
+
+
+def _ray_angle_deg(points: np.ndarray, used: np.ndarray, cameras: list[Camera]) -> np.ndarray:
+    """
+    (N,) the widest angle in degrees between the sight lines (world-frame rays
+    through the observed pixels) of any two views in used; 0 with fewer than
+    2 views.
+    """
+    n_cams, n = used.shape
+    rays = np.zeros((n_cams, n, 3))
+    for i, c in enumerate(cameras):
+        K, R = np.asarray(c.K, float), np.asarray(c.R, float)
+        h = np.concatenate([np.nan_to_num(points[i]), np.ones((n, 1))], axis=1)
+        d = np.linalg.solve(K, h.T).T @ R                       # R' K^-1 [u, v, 1], as rows
+        rays[i] = d / np.linalg.norm(d, axis=1, keepdims=True)
+    widest = np.zeros(n)
+    for i in range(n_cams):
+        for j in range(i + 1, n_cams):
+            cos = np.clip(np.einsum("na,na->n", rays[i], rays[j]), -1.0, 1.0)
+            widest = np.where(used[i] & used[j], np.maximum(widest, np.degrees(np.arccos(cos))), widest)
+    return widest
 
 
 def _noise_scale(r: np.ndarray, used: np.ndarray, h: np.ndarray) -> list:
@@ -367,6 +430,11 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
         # noise estimate per camera from a first unweighted pass
         if options.threshold_px is not None:
             thresholds = [float(options.threshold_px)] * n_cams
+        elif options.noise_px is not None:
+            if len(options.noise_px) != n_cams:
+                raise ValueError(f"noise_px has {len(options.noise_px)} values for {n_cams} cameras")
+            noise_scale = [float(v) for v in options.noise_px]
+            thresholds = [options.tune * s for s in noise_scale]
         else:
             # an equal-weight fit in pixels: plain DLT, then rows rescaled by focal length / depth
             first = _solve(norm, np.where(used, 1.0, 0.0), M)
@@ -375,7 +443,9 @@ def triangulate_points(points: np.ndarray, confidence: np.ndarray, cameras: list
                 with np.errstate(divide="ignore", invalid="ignore"):
                     first = _solve(norm, np.where(used, focal / np.abs(depth), 0.0), M)
             r, _, _ = _residuals(first, points, used, cameras)
-            noise_scale = _noise_scale(r, used, _leverage(first, used, cameras))
+            # joints whose sight lines are nearly parallel leave the estimate (module docstring)
+            wide = _ray_angle_deg(points, used, cameras) >= MIN_RAY_ANGLE_DEG
+            noise_scale = _noise_scale(r, used & wide[None, :], _leverage(first, used, cameras))
             thresholds = [None if s is None else options.tune * s for s in noise_scale]
             robust_skipped = all(t is None for t in thresholds)
         # a camera with no threshold is not reweighted (infinite threshold: every weight 1)

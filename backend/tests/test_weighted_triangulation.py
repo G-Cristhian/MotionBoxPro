@@ -393,7 +393,7 @@ def test_runner_end_to_end_on_one_cell():
     summary = ev.summarise(r1, r2)
     cell = summary["part1"]["S2|L3|realistic"]
     assert set(cell["arms"]) == set("ABCD") and cell["arms"]["B"]["change"]["n"] == 2
-    assert set(summary["side"]["S2|L3|realistic"]) == set(wt.SIDE_CHECKS)
+    assert set(summary["side"]["S2|L3|realistic"]) == set(wt.SIDE_CHECKS) | set(ev.TRUE_CUTOFF.values())
     p2 = summary["part2"]["S2|L3|realistic"]
     assert p2["calibrations_failed"] == 0 and "calibration_adds_mm" in p2["arms"]["D"]
     assert set(summary["verdicts"]["S2"]) == {"B", "C", "D"}
@@ -763,3 +763,250 @@ def test_weight_columns_say_they_average_the_two_axes():
     t1 = [{"quick": True, "model": "S0", "layout": "L3", "level": "realistic", "seed": 0, "side_checks": False}]
     report = ev.markdown(ev.summarise([ev.run_part1(t) for t in t1], []), dict(META, part="1", seeds1=1))
     assert "mean of its x and y weights" in report
+
+
+# ---- slice 9: fixes from the rescan of 5fae37b (2026-11-16) ---------------------------------
+# Finding numbers refer to _share/work/CS472_Mocap/2026-11-16-d004-rescan2-results.md;
+# the plan is 2026-11-16-d004-fix-plan-3.md.
+
+def _skewed(cam, skew=4.0, fy_scale=1.03):
+    K = np.array(cam.K, float).copy()
+    K[0, 1] = skew
+    K[1, 1] *= fy_scale
+    return replace(cam, K=K)
+
+
+def test_pixel_jacobian_matches_finite_differences():
+    """Rescan 2 finding 3: the Jacobian itself, with skew and fx != fy, against central differences of project."""
+    scene = Scene(routine=SHORT, distance_m=(2.5, 4.0, 5.5), seed=0)
+    cams = [_skewed(c) for c in scene.rig().cameras]
+    pts = scene.truth().reshape(-1, 3)[::97]
+    J = wt._pixel_jacobian(pts, cams)
+    assert J.shape == (3, len(pts), 2, 3)
+    step = 1e-6
+    for a in range(3):
+        d = np.zeros(3)
+        d[a] = step
+        plus, _ = wt.project(pts + d, cams)
+        minus, _ = wt.project(pts - d, cams)
+        np.testing.assert_allclose(J[..., a], (plus - minus) / (2 * step), rtol=1e-6, atol=1e-6)
+
+
+def test_first_fit_is_converged_and_leverage_is_read_there(monkeypatch):
+    """
+    Rescan 2 finding 3: the noise is read from a converged pixel fit (one more
+    depth-correction round moves no point by more than 1e-11 m; 3 rounds or
+    fewer fail this on uneven distances), and the leverage is evaluated at that
+    same fit, not at the plain DLT or at the final answer.
+    """
+    scene = Scene(routine=SHORT, distance_m=(2.5, 4.0, 5.5), noise=Noise(pixel_sigma=2.0), seed=0)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+    seen, orig = [], wt._leverage
+
+    def spy(points3d, used, cameras):
+        seen.append(np.array(points3d, float))
+        return orig(points3d, used, cameras)
+
+    monkeypatch.setattr(wt, "_leverage", spy)
+    wt.triangulate_points(p2, c2, cams, wt.ARMS["C"])
+    assert len(seen) == 1
+    first = seen[0]
+    used = np.isfinite(p2[..., 0]) & ~(c2 < 0.5)
+    pts = np.where(used[..., None], p2, np.nan)
+    norm, M, focal = wt._normalise(pts, cams), wt._extrinsics(cams), wt._focal(cams)[:, None]
+    _, depth = wt.project(first, cams)
+    again = wt._solve(norm, np.where(used, focal / np.abs(depth), 0.0), M)
+    assert np.nanmax(np.linalg.norm(again - first, axis=1)) < 1e-11
+    plain = wt._solve(norm, np.where(used, 1.0, 0.0), M)
+    assert np.nanmax(np.linalg.norm(plain - first, axis=1)) > 1e-3
+
+
+def test_c_and_d_read_the_same_noise_estimate():
+    """Plan item 1.3: the report reads the estimate from C, which is only right if D's is the same."""
+    scene = Scene(routine=SHORT, noise=ev.noise_for("S2", "realistic"), seed=0)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+    c = wt.triangulate_points(p2, c2, cams, wt.ARMS["C"])
+    d = wt.triangulate_points(p2, c2, cams, wt.ARMS["D"])
+    assert c.noise_scale_px == d.noise_scale_px
+
+
+@pytest.mark.parametrize("spread", [0.0, 0.5, 1.5])
+def test_near_identical_phones_give_no_noise_estimate(spread):
+    """
+    Rescan 2 finding 4: with phones within a few degrees of each other the
+    depth is mostly noise and the estimate inflates (about 100 px for 3 px at
+    0.5 degrees, where some first fits land behind the cameras); such joints
+    leave the estimate, so the phones are not reweighted and the report marks
+    them.
+    """
+    scene = Scene(routine=SHORT, angles_deg=(0.0, -spread, spread), noise=Noise(pixel_sigma=3.0), seed=0)
+    p2, c2 = _flat(scene)
+    out = wt.triangulate_points(p2, c2, scene.rig().cameras, wt.ARMS["C"])
+    assert out.robust_skipped and out.noise_scale_px == [None, None, None]
+
+
+@pytest.mark.parametrize("layout", ["L3", "L4", "L3u"])
+def test_the_guard_leaves_every_experiment_layout_alone(layout):
+    """Rescan 2 finding 4: every joint seen by 3+ phones on the experiment's layouts is far over the floor."""
+    scene = Scene(routine=SHORT, noise=ev.noise_for("S1", "stressed"), seed=0, **ev.LAYOUTS[layout])
+    p2, c2 = _flat(scene)
+    used = np.isfinite(p2[..., 0]) & ~(c2 < 0.5)
+    three = used.sum(axis=0) >= 3
+    assert wt._ray_angle_deg(p2, used, scene.rig().cameras)[three].min() > 4 * wt.MIN_RAY_ANGLE_DEG
+
+
+def test_ray_angle_is_the_angle_between_sight_lines():
+    """Rescan 2 finding 4: on exact data the angle equals the one between the rays from the camera centres."""
+    scene = Scene(routine=SHORT, angles_deg=(0.0, -2.0, 30.0), seed=0)
+    cams = [_skewed(c) for c in scene.rig().cameras]
+    truth = scene.truth().reshape(-1, 3)[::53]
+    pix, _ = wt.project(truth, cams)
+    used = np.ones(pix.shape[:2], bool)
+    used[2, ::2] = False                                     # half the joints seen by the first two only
+    centres = [-np.asarray(c.R, float).T @ np.asarray(c.t, float) for c in cams]
+    unit = [(truth - o) / np.linalg.norm(truth - o, axis=1, keepdims=True) for o in centres]
+    ang = lambda i, j: np.degrees(np.arccos(np.clip((unit[i] * unit[j]).sum(1), -1, 1)))
+    expected = np.where(used[2], np.maximum.reduce([ang(0, 1), ang(0, 2), ang(1, 2)]), ang(0, 1))
+    np.testing.assert_allclose(wt._ray_angle_deg(pix, used, cams), expected, atol=1e-6)
+    one = used.copy()
+    one[1:] = False
+    assert (wt._ray_angle_deg(pix, one, cams) == 0).all()
+
+
+def test_noise_px_sets_each_phones_cut_off():
+    """Plan item 1.4: a given per-phone noise replaces the estimate; the cut-off is tune times it."""
+    scene = Scene(routine=SHORT, noise=ev.noise_for("S2", "realistic"), seed=0)
+    p2, c2 = _flat(scene)
+    cams = scene.rig().cameras
+    est = wt.triangulate_points(p2, c2, cams, wt.ARMS["C"])
+    given = wt.triangulate_points(p2, c2, cams, replace(wt.ARMS["C"], noise_px=(1.0, 2.0, 3.0)))
+    assert given.noise_scale_px == [1.0, 2.0, 3.0] and not given.robust_skipped
+    np.testing.assert_allclose(given.threshold_px, [1.345, 2.69, 4.035])
+    assert not np.allclose(given.points3d, est.points3d, equal_nan=True)
+    with pytest.raises(ValueError):
+        wt.triangulate_points(p2, c2, cams, replace(wt.ARMS["C"], noise_px=(1.0, 2.0)))
+
+
+@pytest.mark.parametrize("kw", [dict(noise_px=(1.0, -1.0, 1.0)), dict(noise_px=(1.0, float("nan"), 1.0)),
+                                dict(noise_px=(1.0, 1.0, 1.0), threshold_px=5.0)])
+def test_noise_px_is_checked(kw):
+    with pytest.raises(ValueError):
+        replace(wt.ARMS["C"], **kw)
+    with pytest.raises(ValueError):
+        wt.Options(noise_px=(1.0, 1.0, 1.0))           # needs a robust loss
+
+
+def test_true_noise_is_each_phones_typical_pixel_error():
+    """Plan item 1.2: from the scene's truth, on the views the estimator reads."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=2.0, outlier=0.01), seed=0)
+    pts, conf, _ = ev.observe_scene(scene)
+    true = ev.true_noise_px(pts, conf, scene)
+    assert len(true) == 3 and all(0.95 * 2.0 < s < 1.05 * 2.0 for s in true), true
+
+
+def test_report_shows_the_estimate_and_the_true_cut_off():
+    """Plan items 1.3 to 1.5 end to end on one quick L3 cell."""
+    t1 = [{"quick": True, "model": "S2", "layout": "L3", "level": "realistic", "seed": s, "side_checks": True}
+          for s in (0, 1)]
+    r1 = [ev.run_part1(t) for t in t1]
+    assert len(r1[0]["true_noise_px"]) == 3
+    assert r1[0]["arms"][ev.TRUE_CUTOFF["C"]]["diag"]["noise_scale_px"] == r1[0]["true_noise_px"]
+    summary = ev.summarise(r1, [])
+    assert set(summary["side"]["S2|L3|realistic"]) == set(wt.SIDE_CHECKS) | set(ev.TRUE_CUTOFF.values())
+    noise = summary["noise"]["S2|L3|realistic"]
+    assert len(noise["estimate_px"]) == 3 and len(noise["true_px"]) == 3 and len(noise["ratio"]) == 3
+    est = [r["arms"]["C"]["diag"]["noise_scale_px"] for r in r1]
+    for i in range(3):
+        assert noise["estimate_px"][i] == pytest.approx(np.mean([e[i] for e in est]))
+        assert noise["true_px"][i] == pytest.approx(np.mean([r["true_noise_px"][i] for r in r1]))
+        assert noise["ratio"][i] == pytest.approx(np.mean([e[i] / r["true_noise_px"][i] for e, r in zip(est, r1)]))
+    tc = summary["true_cutoff"]["S2|L3|realistic"]
+    assert set(tc) == {"C", "D"}
+    assert tc["C"]["estimate"]["change"] == summary["part1"]["S2|L3|realistic"]["arms"]["C"]["change"]
+    assert tc["C"]["true"]["change"]["n"] == 2 and isinstance(tc["D"]["true"]["helps"], bool)
+    for a, name in ev.TRUE_CUTOFF.items():
+        recs = [r["arms"][name]["fair_vs_A"] for r in r1]
+        assert tc[a]["true"]["change"]["mean_mm"] == pytest.approx(np.mean([x["mpjpe_mm"] - x["A_mpjpe_mm"] for x in recs]))
+        assert tc[a]["true"]["change"]["mean_mm"] != tc[a]["estimate"]["change"]["mean_mm"]
+    report = ev.markdown(summary, dict(META, part="1"))
+    assert "## Noise estimate per phone" in report
+    assert "average noise across" in report
+    assert "## Estimate against the true cut-off" in report
+    assert "\"safe\" and \"confirmed\" are not re-run" in report
+
+
+def test_not_reweighted_legend_only_when_marked_and_says_the_real_condition():
+    """Rescan 2 findings 2 and 3: exact mark text, and the legend names the code's condition, only when needed."""
+    t1 = [{"quick": True, "model": "S0", "layout": "L2", "level": "realistic", "seed": 0, "side_checks": False}]
+    t2 = [{"quick": True, "model": "S0", "layout": "L2", "level": "realistic", "seed": 0}]
+    marked = ev.markdown(ev.summarise([ev.run_part1(t) for t in t1], [ev.run_part2(t) for t in t2]),
+                         dict(META, part="both", seeds1=1, seeds2=1))
+    assert "| C (not reweighted: 1 of 1 seeds in I, 1 of 1 seeds in II) |" in marked
+    assert "| D (not reweighted: 1 of 1 seeds in I, 1 of 1 seeds in II) |" in marked
+    assert "fewer than 20 usable residuals" in marked and "seen by 3 phones, so" not in marked
+    t3 = [{"quick": True, "model": "S0", "layout": "L3", "level": "realistic", "seed": 0, "side_checks": False}]
+    clean = ev.markdown(ev.summarise([ev.run_part1(t) for t in t3], []), dict(META, part="1", seeds1=1))
+    assert "\"Not reweighted\":" not in clean
+
+
+def test_rows_without_leverage_stay_out_of_the_noise_estimate():
+    """Rescan 2 finding 3: a row the fit could not use (leverage 0) never enters the estimate, whatever its residual."""
+    rng = np.random.default_rng(0)
+    used = np.ones((3, 40), bool)
+    r = rng.normal(0.0, 1.0, (3, 40, 2))
+    h = np.full((3, 40, 2), 0.5)
+    r[:, :10] = 500.0                                       # unusable joints with huge residuals
+    h[:, :10] = 0.0
+    s = wt._noise_scale(r, used, h)
+    clean = wt._noise_scale(r[:, 10:], used[:, 10:], h[:, 10:])
+    assert s == clean
+
+
+def test_part2_mark_counts_the_scenes_used():
+    """Rescan 2 finding 3: "k of n seeds in II" counts the scenes part II used, not the ones asked for."""
+    ok = _fake_part2(0)
+    for a in ("C", "D"):
+        ok["arms"][a]["robust_skipped"] = True
+    summary = ev.summarise([], [ok, _fake_part2(1, failed=True)])
+    report = ev.markdown(summary, dict(META, part="2", seeds2=2))
+    assert "| C (not reweighted: 1 of 1 seeds in II) |" in report
+
+
+def test_true_noise_reads_only_the_views_the_estimate_reads():
+    """Plan item 1.2: gated views and joints seen by fewer than 3 phones stay out of the true noise."""
+    scene = Scene(routine=SHORT, seed=0)
+    cams = scene.rig().cameras
+    exact, _ = wt.project(scene.truth().reshape(-1, 3), cams)
+    rng = np.random.default_rng(1)
+    pts = exact + rng.normal(0.0, 1.0, exact.shape)
+    conf = np.ones(exact.shape[:2])
+    n = exact.shape[1]
+    gated = (np.arange(n) % 5 == 0)
+    conf[0, gated] = 0.2                                   # gated views: way off
+    pts[0, gated] += 50.0
+    two = (np.arange(n) % 5 == 1)
+    pts[2, two] = np.nan                                   # seen by two phones only: way off on the others
+    pts[:2, two] += 50.0
+    true = ev.true_noise_px(pts, conf, scene)
+    assert all(0.93 < s < 1.07 for s in true), true
+
+
+def test_true_cut_off_is_compared_on_the_main_fair_set(monkeypatch):
+    """Plan item 1.5: the true cut-off's change uses the joints every main version kept, as the main changes do."""
+    head = np.array([JOINT_INDEX[j] for j in ev.JOINT_GROUPS["head"]])
+    orig = wt.triangulate_points
+
+    def b_keeps_only_the_head(points, confidence, cameras, options=wt.Options()):
+        out = orig(points, confidence, cameras, options)
+        if options is wt.ARMS["B"]:
+            lose = ~np.isin(np.arange(len(out.points3d)) % len(MEDIAPIPE_JOINTS), head)
+            out.points3d[lose] = np.nan
+        return out
+
+    monkeypatch.setattr(wt, "triangulate_points", b_keeps_only_the_head)
+    rec = ev.run_part1({"quick": True, "model": "S2", "layout": "L3", "level": "realistic", "seed": 0,
+                        "side_checks": True})
+    for name in ev.TRUE_CUTOFF.values():
+        assert rec["arms"][name]["fair_vs_A"]["A_mpjpe_mm"] == pytest.approx(rec["arms"]["A"]["fair"]["mpjpe_mm"], rel=1e-3)
