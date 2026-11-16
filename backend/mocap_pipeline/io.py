@@ -12,17 +12,81 @@ run_pipeline.py writes every stage's result next to the output with these
 names (see stage_paths) and, with --resume, loads them instead of recomputing.
 A keypoints file also records a fingerprint of its source video so a changed
 or swapped video is detected and re-detected rather than silently reused.
+
+Every save writes to a temporary file in the same folder and then renames it
+over the old one, so a run stopped part way (Ctrl-C, a full disk, the desktop
+tester's Cancel) leaves the previous file or none, never half of one. A file
+that cannot be read raises StageFileDamaged, naming it, so --resume can redo
+that stage instead of crashing.
 """
 from __future__ import annotations
 
 import json
 import os
+import uuid
+import zipfile
+import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 from .joints import MEDIAPIPE_JOINTS
 from .schemas import Camera, CameraRig, Keypoints2D, Pose3D, SyncResult
+
+
+# ---- saving and reading safely ------------------------------------------------
+
+class StageFileDamaged(ValueError):
+    """A stage file exists but cannot be read (cut short, or not a file this pipeline wrote)."""
+
+    def __init__(self, path, reason: str):
+        self.path = Path(path)
+        super().__init__(f"{self.path.name} is damaged or cut short ({reason})")
+
+
+def _write_bytes_then(fp, write) -> None:
+    """write(fp). Separate so tests can stand in a save that is cut off part way."""
+    write(fp)
+
+
+def _atomic_write(path, write) -> None:
+    """
+    Calls write(fp) on a new binary file next to `path`, then renames it over
+    `path` in one step (os.replace). Opened with open(), so the file gets the
+    usual permissions; the temporary name starts with a dot and ends in .tmp,
+    so nothing that lists the stage files picks it up.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "xb") as fp:
+            _write_bytes_then(fp, write)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _write_json(path, data) -> None:
+    _atomic_write(path, lambda fp: fp.write(json.dumps(data, indent=2).encode("utf-8")))
+
+
+@contextmanager
+def _reading(path):
+    """Turns any sign of a broken file into StageFileDamaged; a missing or unreadable-by-permission file is left alone."""
+    try:
+        yield
+    except (FileNotFoundError, PermissionError, StageFileDamaged):
+        raise
+    except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile, zlib.error) as e:
+        raise StageFileDamaged(path, f"{type(e).__name__}: {e}") from e
 
 
 # ---- where each stage's file lives, given the final output path ---------------
@@ -74,9 +138,8 @@ def save_keypoints(kp: Keypoints2D, path: str, fingerprint: dict | None = None) 
     """
     if fingerprint is None and os.path.exists(kp.video_path):
         fingerprint = video_fingerprint(kp.video_path)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        path,
+    _atomic_write(path, lambda fp: np.savez_compressed(
+        fp,
         camera_id=np.array(kp.camera_id),
         video_path=np.array(kp.video_path),
         width=np.array(int(kp.width)),
@@ -86,12 +149,15 @@ def save_keypoints(kp: Keypoints2D, path: str, fingerprint: dict | None = None) 
         points=np.asarray(kp.points, dtype=np.float32),
         confidence=np.asarray(kp.confidence, dtype=np.float32),
         fingerprint=np.array(json.dumps(fingerprint or {})),
-    )
+    ))
 
 
 def load_keypoints(path: str, with_fingerprint: bool = False):
-    """Keypoints2D back from save_keypoints; with_fingerprint=True also returns the stored fingerprint."""
-    with np.load(path, allow_pickle=False) as data:
+    """
+    Keypoints2D back from save_keypoints; with_fingerprint=True also returns the
+    stored fingerprint. StageFileDamaged if the file cannot be read.
+    """
+    with _reading(path), np.load(path, allow_pickle=False) as data:
         kp = Keypoints2D(
             camera_id=str(data["camera_id"].item()),
             video_path=str(data["video_path"].item()),
@@ -114,18 +180,18 @@ def save_sync(sync: SyncResult, path: str) -> None:
         "clap_time_s": {cid: float(t) for cid, t in sync.clap_time_s.items()},
         "common_timestamps": np.asarray(sync.common_timestamps, dtype=np.float64).tolist(),
     }
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as fp:
-        json.dump(data, fp, indent=2)
+    _write_json(path, data)
 
 
 def load_sync(path: str) -> SyncResult:
-    with open(path) as fp:
-        data = json.load(fp)
-    return SyncResult(
-        clap_time_s={str(cid): float(t) for cid, t in data["clap_time_s"].items()},
-        common_timestamps=np.asarray(data["common_timestamps"], dtype=np.float64),
-    )
+    """SyncResult back from save_sync. StageFileDamaged if the file cannot be read."""
+    with _reading(path):
+        with open(path) as fp:
+            data = json.load(fp)
+        return SyncResult(
+            clap_time_s={str(cid): float(t) for cid, t in data["clap_time_s"].items()},
+            common_timestamps=np.asarray(data["common_timestamps"], dtype=np.float64),
+        )
 
 
 # ---- CameraRig ---------------------------------------------------------------
@@ -138,37 +204,37 @@ def save_rig(rig: CameraRig, path: str) -> None:
         "cameras": [{"camera_id": c.camera_id, "K": np.asarray(c.K).tolist(),
                      "R": np.asarray(c.R).tolist(), "t": np.asarray(c.t).tolist()} for c in rig.cameras],
     }
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as fp:
-        json.dump(data, fp, indent=2)
+    _write_json(path, data)
 
 
 def load_rig(path: str) -> CameraRig:
-    with open(path) as fp:
-        data = json.load(fp)
+    """CameraRig back from save_rig. StageFileDamaged if the file cannot be read."""
+    with _reading(path):
+        with open(path) as fp:
+            data = json.load(fp)
 
-    cameras = [Camera(camera_id=c["camera_id"], K=np.array(c["K"]), R=np.array(c["R"]), t=np.array(c["t"]))
-               for c in data["cameras"]]
+        cameras = [Camera(camera_id=c["camera_id"], K=np.array(c["K"]), R=np.array(c["R"]), t=np.array(c["t"]))
+                   for c in data["cameras"]]
 
-    return CameraRig(cameras=cameras, reprojection_error_px=data.get("reprojection_error_px", {}),
-                     is_metric=data.get("is_metric", False))
+        return CameraRig(cameras=cameras, reprojection_error_px=data.get("reprojection_error_px", {}),
+                         is_metric=data.get("is_metric", False))
 
 
 # ---- Pose3D ------------------------------------------------------------------
 
 def save_pose3d(pose: Pose3D, path: str) -> None:
     """Compressed .npz with the 3D joints, the per-joint camera count and fps."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        path,
+    _atomic_write(path, lambda fp: np.savez_compressed(
+        fp,
         fps=np.array(float(pose.fps)),
         points=np.asarray(pose.points, dtype=np.float32),
         num_views=np.asarray(pose.num_views, dtype=np.int16),
-    )
+    ))
 
 
 def load_pose3d(path: str) -> Pose3D:
-    with np.load(path, allow_pickle=False) as data:
+    """Pose3D back from save_pose3d. StageFileDamaged if the file cannot be read."""
+    with _reading(path), np.load(path, allow_pickle=False) as data:
         return Pose3D(
             fps=float(data["fps"].item()),
             points=data["points"].astype(np.float64),

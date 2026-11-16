@@ -97,3 +97,78 @@ def test_fingerprint_detects_changed_video(tmp_path):
     # missing file or garbage fingerprint never matches
     assert not io.fingerprint_matches(saved, str(tmp_path / "missing.mp4"))
     assert not io.fingerprint_matches({}, str(video))
+
+
+# ---- saving never leaves a broken file; a broken file is reported by name (#86 part 2) ----
+
+import pytest  # noqa: E402
+
+SAVERS = {
+    "keypoints": (lambda p: io.save_keypoints(make_keypoints(), p), lambda p: io.load_keypoints(p), "kp.npz"),
+    "sync": (lambda p: io.save_sync(make_sync(), p), lambda p: io.load_sync(p), "sync.json"),
+    "rig": (lambda p: io.save_rig(make_rig(), p), lambda p: io.load_rig(p), "calibration.json"),
+    "pose": (lambda p: io.save_pose3d(make_pose(), p), lambda p: io.load_pose3d(p), "pose.npz"),
+}
+
+
+@pytest.mark.parametrize("kind", ["keypoints", "pose"])
+def test_cut_short_npz_is_reported_as_damaged(tmp_path, kind):
+    save, load, name = SAVERS[kind]
+    path = tmp_path / name
+    save(str(path))
+    data = path.read_bytes()
+    for cut in (len(data) // 2, len(data) - 10, 30):
+        path.write_bytes(data[:cut])
+        with pytest.raises(io.StageFileDamaged, match=name):
+            load(str(path))
+
+
+def test_cut_short_sync_file_is_reported_as_damaged(tmp_path):
+    path = tmp_path / "sync.json"
+    io.save_sync(make_sync(), str(path))
+    path.write_text(path.read_text()[:40])
+    with pytest.raises(io.StageFileDamaged, match="sync.json"):
+        io.load_sync(str(path))
+    path.write_text('{"clap_time_s": {}}')          # valid JSON, a field missing
+    with pytest.raises(io.StageFileDamaged, match="sync.json"):
+        io.load_sync(str(path))
+
+
+def test_damaged_is_a_value_error_so_existing_handlers_still_catch_it():
+    # api.clap_times catches (OSError, ValueError, KeyError)
+    assert issubclass(io.StageFileDamaged, ValueError)
+
+
+def test_a_missing_file_is_still_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        io.load_keypoints(str(tmp_path / "absent.npz"))
+
+
+@pytest.mark.parametrize("kind", list(SAVERS))
+def test_a_save_that_fails_part_way_keeps_the_old_file(tmp_path, monkeypatch, kind):
+    save, load, name = SAVERS[kind]
+    path = tmp_path / name
+    save(str(path))
+    before = path.read_bytes()
+
+    real_write = io._write_bytes_then
+
+    def failing(fp, write):
+        fp.write(b"half a file")
+        raise OSError("disk full")
+    monkeypatch.setattr(io, "_write_bytes_then", failing)
+    with pytest.raises(OSError, match="disk full"):
+        save(str(path))
+    monkeypatch.setattr(io, "_write_bytes_then", real_write)
+
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == [name]     # no temporary file left
+    load(str(path))
+
+
+def test_saves_keep_the_usual_file_permissions(tmp_path):
+    path = tmp_path / "sync.json"
+    io.save_sync(make_sync(), str(path))
+    umask = os.umask(0)
+    os.umask(umask)
+    assert (path.stat().st_mode & 0o777) == (0o666 & ~umask)

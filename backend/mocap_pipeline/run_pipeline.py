@@ -549,8 +549,13 @@ def _run_stages(
     settings = detector_settings(options)
     for i, (video, cid) in enumerate(zip(video_paths, ids)):
         kp_path = paths["keypoints"][cid]
+        saved = None
         if resume and kp_path.exists():
-            saved, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+            try:
+                saved, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+            except io.StageFileDamaged as e:
+                print(f"{e}, detecting again")
+        if saved is not None:
             # files saved before --detector existed were all made by MediaPipe
             saved_detector = fingerprint.get("detector", "mediapipe")
             if not io.fingerprint_matches(fingerprint, video):
@@ -645,8 +650,13 @@ def _run_stages(
     # (skipping the audio search); resampling is cheap and always runs.
     sync_path = paths["sync"]
     sync_from_file = False
+    saved_sync = None
     if clap_times is None and resume and sync_path.exists():
-        saved_sync = io.load_sync(str(sync_path))
+        try:
+            saved_sync = io.load_sync(str(sync_path))
+        except io.StageFileDamaged as e:
+            print(f"{e}, searching for the clap again")
+    if saved_sync is not None:
         try:
             clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
             sync_from_file = True
@@ -736,10 +746,14 @@ def _run_stages(
     # cheap step most likely to be tuned. Stale if any input file is newer.
     pose_path = paths["pose"]
     inputs = [calib_path, sync_path, *paths["keypoints"].values()]
+    pose = None
     if resume and _up_to_date(pose_path, *inputs):
-        print(f"Using saved 3D joints from {pose_path.name}")
-        pose = io.load_pose3d(str(pose_path))
-    else:
+        try:
+            pose = io.load_pose3d(str(pose_path))
+            print(f"Using saved 3D joints from {pose_path.name}")
+        except io.StageFileDamaged as e:
+            print(f"{e}, triangulating again")
+    if pose is None:
         with metrics.time("triangulate"):
             pose = triangulate.triangulate_sequence(keypoints, rig)
         io.save_pose3d(pose, str(pose_path))

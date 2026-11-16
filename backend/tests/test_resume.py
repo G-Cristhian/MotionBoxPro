@@ -272,3 +272,36 @@ def test_changing_detect_every_detects_again(fakes, fake_videos, tmp_path):
 def test_detect_every_must_be_positive(fakes, fake_videos, tmp_path):
     with pytest.raises(ValueError, match="rtmpose_detect_every must be 1 or more"):
         run(fake_videos, tmp_path, detector="rtmpose", rtmpose_detect_every=0)
+
+
+# ---- damaged stage files are redone, not a crash (#86 part 2) ----
+
+def cut_in_half(path):
+    data = Path(path).read_bytes()
+    Path(path).write_bytes(data[: len(data) // 2])
+
+
+def test_cut_short_keypoints_are_detected_again(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    cut_in_half(out.parent / "out3d.keypoints.cam1.npz")
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4", "cam1.mp4"]
+    assert "out3d.keypoints.cam1.npz is damaged" in capsys.readouterr().out
+    io.load_keypoints(str(out.parent / "out3d.keypoints.cam1.npz"))       # and readable again
+
+
+def test_cut_short_sync_file_searches_for_the_clap_again(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    cut_in_half(out.parent / "out3d.sync.json")
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.sync_clap_times[-1] is None                 # searched in the audio again
+    assert "out3d.sync.json is damaged" in capsys.readouterr().out
+    io.load_sync(str(out.parent / "out3d.sync.json"))
+
+
+def test_cut_short_3d_joints_are_triangulated_again(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    cut_in_half(out.parent / "out3d.pose.npz")
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.triangulate == 2
+    assert "out3d.pose.npz is damaged" in capsys.readouterr().out
