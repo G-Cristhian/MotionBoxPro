@@ -3,6 +3,7 @@ run_pipeline.run() with --resume, --stop-after and --detector, with stage 1,
 sync's audio search and triangulation replaced by fakes that count their calls.
 Calibration is skipped by pre-writing a calibration.json, as a second run would.
 """
+import json
 import os
 from pathlib import Path
 
@@ -22,6 +23,7 @@ class Calls:
         self.options = []
         self.sync_clap_times = []
         self.sync_thresholds = []
+        self.searched = []          # videos whose sync mark was searched for alone (detect_sync_times)
         self.triangulate = 0
 
 
@@ -43,12 +45,17 @@ def fakes(monkeypatch, fake_videos):
         ids = [kp.camera_id for kp in keypoints]
         return make_sync(ids), keypoints
 
+    def fake_detect_sync_times(video_paths, signal="clap", threshold=1.0):
+        calls.searched.append([os.path.basename(v) for v in video_paths])
+        return [9.0] * len(video_paths)       # "found in the audio", distinct from the saved times
+
     def fake_triangulate(keypoints, rig):
         calls.triangulate += 1
         return make_pose()
 
     monkeypatch.setattr(detect, "detect_video", fake_detect)
     monkeypatch.setattr(sync, "synchronise", fake_synchronise)
+    monkeypatch.setattr(sync, "detect_sync_times", fake_detect_sync_times)
     monkeypatch.setattr(triangulate, "triangulate_sequence", fake_triangulate)
     monkeypatch.setattr(run_pipeline, "camera_types", lambda videos, choices: ["webcam"] * len(videos))
     # detection is faked, so RTMPose's models are not needed: never download them or lock the real cache
@@ -364,3 +371,103 @@ def test_3d_joints_saved_before_inputs_were_recorded_are_rebuilt_once(fakes, fak
     assert "out3d.pose.npz was saved before it recorded its inputs, triangulating again" in capsys.readouterr().out
     run(fake_videos, tmp_path, resume=True)
     assert fakes.triangulate == 2
+
+
+# ---- saved clap times are reused only for the videos they were found in (#118) ----
+
+def test_replaced_video_searches_for_the_clap_again(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path)
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True)
+    # each clap is cross-checked against camera 0's, so every video is searched again
+    assert fakes.sync_clap_times[-1] is None
+    out = capsys.readouterr().out
+    assert "cam1.mp4 changed since out3d.sync.json was saved, searching for the clap again in every video" in out
+    assert "Using saved clap times" not in out.split("cam1.mp4 changed since")[1]
+
+
+def test_replaced_video_searches_for_the_chirp_again_in_that_video_only(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path, sync_signal="chirp")
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp")
+    assert fakes.searched == [["cam1.mp4"]]
+    assert fakes.sync_clap_times[-1] == [1.0, 9.0]           # cam0 keeps its saved chirp time
+    assert "cam1.mp4 changed since out3d.sync.json was saved, searching for the chirp again in it" in \
+        capsys.readouterr().out
+    metrics = json.loads((tmp_path / "output" / "out3d.metrics.json").read_text())
+    assert metrics["sync"]["clap_times_from"] == "saved file and audio"
+
+
+def test_every_video_replaced_searches_for_the_chirp_in_all(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path, sync_signal="chirp")
+    for v in fake_videos:
+        bump_mtime(v)
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp")
+    assert fakes.sync_clap_times[-1] is None and fakes.searched == []
+
+
+def test_two_videos_with_one_name_swapping_places_search_again(fakes, tmp_path):
+    # #118, second trigger: camera ids for a shared stem are by position
+    videos = []
+    for folder, body in (("a", b"first phone"), ("b", b"second phone, longer")):
+        p = tmp_path / folder / "IMG_0001.MOV"
+        p.parent.mkdir()
+        p.write_bytes(body)
+        videos.append(str(p))
+    run(videos, tmp_path)
+    run(list(reversed(videos)), tmp_path, resume=True)
+    assert fakes.sync_clap_times[-1] is None
+
+
+def test_unchanged_videos_reuse_the_saved_clap_times(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.sync_clap_times[-1] == [1.0, 1.25] and fakes.searched == []
+
+
+def test_sync_file_saved_before_videos_were_recorded_is_trusted_once(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    sync_path = out.parent / "out3d.sync.json"
+    data = json.loads(sync_path.read_text())
+    del data["video_fingerprints"]                            # the format main wrote
+    sync_path.write_text(json.dumps({"clap_time_s": {"cam0": 2.0, "cam1": 2.5},
+                                     "common_timestamps": data["common_timestamps"]}))
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.sync_clap_times[-1] == [2.0, 2.5]            # hand-typed times survive
+    assert "out3d.sync.json was saved before it recorded its videos, using its clap times this once" in \
+        capsys.readouterr().out
+    assert "video_fingerprints" in json.loads(sync_path.read_text())
+
+
+# ---- the sync file's timeline follows the joints it was computed from (#86 part 3) ----
+
+def joints_of_length(monkeypatch, frames):
+    from tests.conftest import make_pose
+    monkeypatch.setattr(detect, "detect_video", lambda v, m, detector="mediapipe", options=None:
+                        make_keypoints(camera_id=Path(v).stem, video_path=v, frames=frames[detector]))
+    monkeypatch.setattr(triangulate, "triangulate_sequence",
+                        lambda kps, rig: make_pose(frames=len(kps[0].timestamps)))
+    monkeypatch.setattr(run_pipeline, "camera_types", lambda videos, choices: ["webcam"] * len(videos))
+    monkeypatch.setattr(sync, "detect_sync_times", lambda videos, signal="clap", threshold=1.0: [0.0] * len(videos))
+    monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: [])
+
+
+def test_sync_file_timeline_follows_re_detected_joints(monkeypatch, fake_videos, tmp_path):
+    joints_of_length(monkeypatch, {"mediapipe": 12, "rtmpose": 60})
+    out = run(fake_videos, tmp_path, clap_times=[0.0, 0.0])
+    sync_path = out.parent / "out3d.sync.json"
+    assert len(io.load_sync(str(sync_path)).common_timestamps) == 12
+    run(fake_videos, tmp_path, resume=True, detector="rtmpose")      # same videos, new joints, saved clap times
+    frames = len(io.load_sync(str(sync_path)).common_timestamps)
+    assert frames == len(io.load_pose3d(str(out.parent / "out3d.pose.npz")).points) == 60
+
+
+def test_sync_file_timeline_follows_changed_videos(monkeypatch, fake_videos, tmp_path):
+    joints_of_length(monkeypatch, {"mediapipe": 12})
+    out = run(fake_videos, tmp_path, clap_times=[0.0, 0.0])
+    joints_of_length(monkeypatch, {"mediapipe": 60})
+    for v in fake_videos:
+        bump_mtime(v)
+    run(fake_videos, tmp_path, resume=True)
+    frames = len(io.load_sync(str(out.parent / "out3d.sync.json")).common_timestamps)
+    assert frames == len(json.loads(out.read_text())) == 60

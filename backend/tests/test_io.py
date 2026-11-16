@@ -190,3 +190,19 @@ def test_file_checksum_follows_the_contents_not_the_time(tmp_path):
     assert io.file_checksum(a) == io.file_checksum(b)
     b.write_bytes(b"different")
     assert io.file_checksum(a) != io.file_checksum(b)
+
+
+def test_sync_keeps_each_cameras_video_fingerprint(tmp_path):
+    path = tmp_path / "sync.json"
+    videos = {"cam0": {"size": 1, "mtime_ns": 2}, "cam1": {"size": 3, "mtime_ns": 4}}
+    io.save_sync(make_sync(), str(path), videos)
+    sync, saved = io.load_sync(str(path), with_videos=True)
+    assert saved == videos
+    assert sync.clap_time_s == make_sync().clap_time_s
+    assert io.load_sync(str(path)).clap_time_s == make_sync().clap_time_s     # api.py's call is unchanged
+
+
+def test_sync_saved_without_videos_reads_back_as_none(tmp_path):
+    path = tmp_path / "sync.json"
+    io.save_sync(make_sync(), str(path))
+    assert io.load_sync(str(path), with_videos=True)[1] is None

@@ -650,38 +650,61 @@ def _run_stages(
         return "keypoints"
 
     # Stage 2a: one shared clock. A saved sync file supplies the clap times
-    # (skipping the audio search); resampling is cheap and always runs.
+    # (skipping the audio search) for videos that are unchanged since it was
+    # saved; resampling is cheap and always runs, and the file is rewritten
+    # every time, so its timeline always matches the joints it came from
+    # (same contents give the same checksum, so the 3D joints stay reusable).
     sync_path = paths["sync"]
-    sync_from_file = False
-    saved_sync = None
+    mark = "chirp" if sync_signal == "chirp" else "clap"
+    videos_now = {cid: io.video_fingerprint(v) for v, cid in zip(video_paths, ids)}
+    clap_source = "audio" if clap_times is None else "given"
+    search_only = None          # camera ids whose mark is searched for alone; the rest keep saved times
+    saved_sync = saved_videos = None
     if clap_times is None and resume and sync_path.exists():
         try:
-            saved_sync = io.load_sync(str(sync_path))
+            saved_sync, saved_videos = io.load_sync(str(sync_path), with_videos=True)
         except io.StageFileDamaged as e:
-            print(f"{e}, searching for the clap again")
+            print(f"{e}, searching for the {mark} again")
     if saved_sync is not None:
-        try:
-            clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
-            sync_from_file = True
-            print(f"Using saved clap times from {sync_path.name}")
-        except KeyError:
-            print(
-                f"{sync_path.name} is for different cameras, searching for the clap again"
-            )
+        if any(cid not in saved_sync.clap_time_s for cid in ids):
+            print(f"{sync_path.name} is for different cameras, searching for the {mark} again")
+        else:
+            if saved_videos is None:
+                changed = []
+                print(f"{sync_path.name} was saved before it recorded its videos, using its clap times this once")
+            else:
+                changed = [cid for cid in ids if saved_videos.get(cid) != videos_now[cid]]
+            names = ", ".join(Path(video_paths[ids.index(cid)]).name for cid in changed)
+            if not changed:
+                clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
+                clap_source = "saved file"
+                print(f"Using saved clap times from {sync_path.name}")
+            elif mark == "chirp" and len(changed) < len(ids):
+                # each chirp is found on its own, against the known sweep
+                search_only = changed
+                print(f"{names} changed since {sync_path.name} was saved, searching for the chirp again "
+                      f"in {'it' if len(changed) == 1 else 'them'}; the other videos keep their saved times")
+            else:
+                # each clap is cross-checked against camera 0's, so all are found together
+                print(f"{names} changed since {sync_path.name} was saved, searching for the {mark} again"
+                      + (" in every video" if len(changed) < len(ids) else ""))
     try:
         with metrics.time("sync"):
+            if search_only:
+                found = sync.detect_sync_times(
+                    [video_paths[ids.index(cid)] for cid in search_only], sync_signal, clap_threshold)
+                found = dict(zip(search_only, found))
+                clap_times = [found.get(cid, saved_sync.clap_time_s[cid]) for cid in ids]
+                clap_source = "saved file and audio"
             sync_result, keypoints = sync.synchronise(
                 video_paths, keypoints, clap_times, clap_threshold, signal=sync_signal
             )
     except sync.ClapNotFoundError as e:
-        mark = "chirp" if sync_signal == "chirp" else "clap"
         raise SystemExit(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
             f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
         )
-    # rewriting an unchanged sync file would make the saved 3D points look stale
-    if not sync_from_file:
-        io.save_sync(sync_result, str(sync_path))
+    io.save_sync(sync_result, str(sync_path), videos_now)
 
     # api.py takes "Clap at" / "Chirp at", the desktop tester "Clap at", as the end of sync
     print(
@@ -689,14 +712,7 @@ def _run_stages(
         + ", ".join(f"{cid} {t:.3f} s" for cid, t in sync_result.clap_time_s.items())
     )
     metrics.record("sync.clap_time_s", sync_result.clap_time_s)
-    metrics.record(
-        "sync.clap_times_from",
-        (
-            "given"
-            if clap_times is not None and not sync_from_file
-            else "saved file" if sync_from_file else "audio"
-        ),
-    )
+    metrics.record("sync.clap_times_from", clap_source)
     metrics.record("sync.signal", sync_signal)
     metrics.record("sync.clap_threshold", float(clap_threshold))
     metrics.record("sync.common_frames", int(len(sync_result.common_timestamps)))

@@ -184,24 +184,38 @@ def load_keypoints(path: str, with_fingerprint: bool = False):
 
 # ---- SyncResult ----------------------------------------------------------------
 
-def save_sync(sync: SyncResult, path: str) -> None:
-    """JSON: the clap time per camera and the shared timeline."""
+def save_sync(sync: SyncResult, path: str, video_fingerprints: dict | None = None) -> None:
+    """
+    JSON: the clap time per camera and the shared timeline. `video_fingerprints`
+    (camera id -> video_fingerprint of the video its clap was found in) lets
+    --resume reuse a clap time only while that video is unchanged.
+    """
     data = {
         "clap_time_s": {cid: float(t) for cid, t in sync.clap_time_s.items()},
         "common_timestamps": np.asarray(sync.common_timestamps, dtype=np.float64).tolist(),
     }
+    if video_fingerprints is not None:
+        data["video_fingerprints"] = video_fingerprints
     _write_json(path, data)
 
 
-def load_sync(path: str) -> SyncResult:
-    """SyncResult back from save_sync. StageFileDamaged if the file cannot be read."""
+def load_sync(path: str, with_videos: bool = False):
+    """
+    SyncResult back from save_sync; with_videos=True also returns the stored
+    video fingerprints (None for a file saved before they were recorded).
+    StageFileDamaged if the file cannot be read.
+    """
     with _reading(path):
         with open(path) as fp:
             data = json.load(fp)
-        return SyncResult(
+        sync = SyncResult(
             clap_time_s={str(cid): float(t) for cid, t in data["clap_time_s"].items()},
             common_timestamps=np.asarray(data["common_timestamps"], dtype=np.float64),
         )
+        videos = data.get("video_fingerprints")
+        if videos is not None and not isinstance(videos, dict):
+            raise ValueError("video_fingerprints is not a mapping")
+    return (sync, videos) if with_videos else sync
 
 
 # ---- CameraRig ---------------------------------------------------------------
