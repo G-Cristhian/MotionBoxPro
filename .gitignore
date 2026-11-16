@@ -43,6 +43,8 @@ backend/output/
 media/
 random_media/
 
-# Node dependencies
+# Node dependencies and build artifacts
 node_modules/
 **/node_modules/
+dist/
+*.tsbuildinfo

@@ -51,10 +51,18 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from live_stream import (
+    router as live_router,
+    handle_desktop_ws,
+    handle_phone_ingest_ws,
+    start_live_broadcast,
+    shutdown_live_stream,
+)
 
 try:
     from python_multipart.multipart import MultipartParser, parse_options_header
@@ -275,7 +283,9 @@ async def lifespan(app: FastAPI):
     jobs = app.state.queue = queue.Queue()
     dispatcher = threading.Thread(target=dispatch, args=(app.state, jobs), daemon=True)
     dispatcher.start()
+    start_live_broadcast()
     yield
+    shutdown_live_stream()
     for future in list(app.state.jobs.values()):
         future.cancel()
     jobs.put(None)
@@ -303,6 +313,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(live_router)
+
+
+@app.websocket("/ws/live")
+async def websocket_live_endpoint(websocket: WebSocket):
+    await handle_desktop_ws(websocket)
+
+
+@app.websocket("/ws/live/ingest/{session_id}/{cam_id}")
+async def websocket_live_ingest_endpoint(websocket: WebSocket, session_id: str, cam_id: str):
+    name = websocket.query_params.get("name")
+    await handle_phone_ingest_ws(websocket, session_id, cam_id, name=name)
 
 
 def submit(take_id: str, video_paths: list[str], height_m: float) -> None:
