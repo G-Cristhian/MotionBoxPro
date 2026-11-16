@@ -3,7 +3,7 @@
  * output into log lines and progress events. Also runs the pre-flight check,
  * backend/mocap_pipeline/check_videos.py, the same way.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
@@ -69,7 +69,8 @@ function commandLine(python: string, args: string[]): string {
 
 export interface RunHandle {
   done: Promise<RunResult>
-  cancel(): void
+  /** Stops the run. Resolves once the stop command itself has finished (on Windows, `taskkill`). */
+  cancel(): Promise<void>
 }
 
 export function runPipeline(
@@ -85,7 +86,7 @@ export function runPipeline(
   let child: ChildProcess
   let cancelled = false
   const done = new Promise<RunResult>((resolve) => {
-    child = spawn(python, args, {
+    child = nodeSpawn(python, args, {
       cwd: BACKEND_DIR,
       env: { ...process.env, ...PYTHON_ENV },
       windowsHide: true,
@@ -114,29 +115,34 @@ export function runPipeline(
 
   return {
     done,
-    cancel() {
+    async cancel() {
       if (!child) return
       // only a run still going is cancelled: one that had already failed, been killed or finished
       // (its workers may still hold the pipes) keeps its own result and message
       if (isRunning(child)) {
         cancelled = true
-        killTree(child)
+        await killTree(child, onLine)
       } else killGroup(child)
     },
   }
 }
 
 /**
- * Cancels a run and waits until it has ended (its 'close' event, which comes once every process holding
- * its output pipes, the detection workers included, has gone) or `timeoutMs` has passed. The app waits on
+ * Cancels a run and waits until it has ended and the stop command has finished, or `timeoutMs` has
+ * passed. The run has ended at its 'close' event, which comes once every process holding its output pipes
+ * has gone; on Windows the workers probably do not hold them, so 'close' can follow the parent's exit
+ * alone, and waiting for `taskkill` too is what makes sure the workers were reached. The app waits on
  * this before it exits: on Windows the processes it started itself, `taskkill` among them, are ended
  * with it (libuv puts them in a job object that is closed when the app exits) while the pipeline's own
  * workers are not, so exiting at once would cut `taskkill` short and leave the workers detecting.
  */
 export async function stopAndWait(run: RunHandle, timeoutMs: number): Promise<void> {
-  run.cancel()
+  const stopped = run.cancel().catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
-  await Promise.race([run.done, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))])
+  await Promise.race([
+    Promise.all([run.done, stopped]),
+    new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs))),
+  ])
   clearTimeout(timer)
 }
 
@@ -150,10 +156,10 @@ function isRunning(child: ChildProcess): boolean {
  * output pipes open, so the run would never report back, and they would still
  * write their joints files.
  */
-function killTree(child: ChildProcess): void {
+async function killTree(child: ChildProcess, onLine: (line: string) => void): Promise<void> {
   if (!isRunning(child)) return
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => child.kill())
+    await taskkillTree(child.pid!, () => child.kill(), onLine)
   } else {
     try {
       process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
@@ -161,6 +167,49 @@ function killTree(child: ChildProcess): void {
       child.kill()
     }
   }
+}
+
+/** Windows' own taskkill, by its full path, so a PATH without System32 still finds it. */
+export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
+  return path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'taskkill.exe')
+}
+
+/**
+ * Windows: ends the pipeline and every process it started (`taskkill /T /F`), resolving once taskkill
+ * has exited. taskkill is tried by its full path, then as plain `taskkill` from the PATH. If neither
+ * starts, only the pipeline itself can be ended (`killParent`); its detection workers then keep running,
+ * so the log says so and how to end them.
+ */
+export function taskkillTree(
+  pid: number,
+  killParent: () => void,
+  onLine: (line: string) => void,
+  spawn: typeof nodeSpawn = nodeSpawn,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  const commands = [taskkillPath(env), 'taskkill']
+  return new Promise((resolve) => {
+    const attempt = (i: number) => {
+      let failed = false
+      const killer = spawn(commands[i], ['/pid', String(pid), '/T', '/F'], { windowsHide: true })
+      killer.on('error', (e) => {
+        failed = true
+        if (i + 1 < commands.length) return attempt(i + 1)
+        killParent()
+        onLine(
+          `Could not start taskkill to stop the detection workers: ${e.message}. ` +
+            'The pipeline itself was stopped, but its workers may still be running: ' +
+            'if python.exe shows in Task Manager, end it there.',
+        )
+        resolve()
+      })
+      // 'exit' can also follow a failed start; only a taskkill that ran counts
+      killer.on('exit', () => {
+        if (!failed) resolve()
+      })
+    }
+    attempt(0)
+  })
 }
 
 /**
@@ -185,7 +234,7 @@ export function runCheck(videos: string[], clapThreshold: number, onLine: (line:
   onLine(commandLine(python, args))
   const lines: string[] = []
   return new Promise((resolve) => {
-    const child = spawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
+    const child = nodeSpawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
     child.on('error', (e) => {
       onLine(`Could not start ${python}: ${e.message}`)
       resolve({ ok: false, videos: [], across: [], output: '', error: `Could not start ${python}: ${e.message}` })

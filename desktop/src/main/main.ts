@@ -8,11 +8,17 @@ import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
 import { BACKEND_DIR, runCheck, runPipeline, stopAndWait, type RunHandle } from './pipeline'
+import { createQuitGuard } from './quit'
 import type { RunOptions, VideoFile } from '../shared/types'
 
 let running: RunHandle | null = null
-let quitting = false // a run is being stopped before the app exits
 const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
+// stops a run, waiting for it to end (see stopAndWait), before the app exits; one stop at a time
+const quitGuard = createQuitGuard({
+  isRunning: () => running !== null,
+  stop: () => (running ? stopAndWait(running, STOP_WAIT_MS) : Promise.resolve()),
+  quit: () => app.quit(),
+})
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -71,7 +77,7 @@ ipcMain.handle('run', async (event, options: RunOptions) => {
 })
 
 ipcMain.handle('cancel', async () => {
-  running?.cancel()
+  void running?.cancel()
 })
 
 ipcMain.handle('read-text', async (_event, file: string): Promise<string> => {
@@ -90,24 +96,15 @@ app.whenReady().then(() => {
   })
 })
 
-/** Stops a run, waiting for it to end (see stopAndWait), then quits. */
-function stopThenQuit(): void {
-  quitting = true
-  const run = running
-  void (run ? stopAndWait(run, STOP_WAIT_MS) : Promise.resolve()).finally(() => app.quit())
-}
-
 // Quit (Cmd+Q, the app menu, the Dock) ends the app without closing the window first, so it must stop
 // a run too, and wait for it: otherwise the pipeline's detection workers keep going with no window,
-// still writing their joints files into the output folder
+// still writing their joints files into the output folder. A second Quit during that wait waits too
 app.on('before-quit', (event) => {
-  if (!running || quitting) return
-  event.preventDefault()
-  stopThenQuit()
+  if (quitGuard.holdQuit()) event.preventDefault()
 })
 
 app.on('window-all-closed', () => {
   // macOS keeps the app open without a window: cancel the run, nothing exits
   if (process.platform === 'darwin') running?.cancel()
-  else stopThenQuit()
+  else quitGuard.stopThenQuit()
 })
