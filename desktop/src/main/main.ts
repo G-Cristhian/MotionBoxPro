@@ -88,6 +88,13 @@ app.whenReady().then(() => {
   })
 })
 
+// Quit (Cmd+Q, the app menu, the Dock) ends the app without closing the window first, so it must
+// stop a run too: otherwise the pipeline's detection workers keep going with no window, still writing
+// their joints files into the output folder
+app.on('before-quit', () => {
+  running?.cancel()
+})
+
 app.on('window-all-closed', () => {
   running?.cancel()
   if (process.platform !== 'darwin') app.quit()

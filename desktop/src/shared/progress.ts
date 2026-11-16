@@ -10,19 +10,23 @@
  */
 import type { Progress, RunResult, Stage, VideoProgress, VideoState } from './types'
 
-// Memory advice, put under the pipeline's own text. "Videos detected at once" only helps while videos
-// are being detected, so the advice leaves it out once a later stage has started (pastDetection).
+// Memory advice, put under the pipeline's own text. "Videos detected at once" only helps while more than
+// one video is being detected, so the advice leaves it out once a later stage has started (pastDetection)
+// and when the run was already detecting one video at a time (oneAtATime).
 const MEMORY_KILLED =
   'A process was stopped abruptly, which usually means the computer ran out of memory (if other takes run on this computer, the setup is not the cause)'
 // Python itself (or a library under it) said it ran out of memory: "MemoryError", NumPy's
 // "_ArrayMemoryError: Unable to allocate 1.21 GiB ...", C++'s "std::bad_alloc", onnxruntime's "Failed to
 // allocate memory for requested buffer", Windows' "The paging file is too small for this operation to
-// complete". No process was stopped, so the line above would be wrong about how it happened.
+// complete", the system's "OSError: [Errno 12] Cannot allocate memory" (ENOMEM) and Windows' "Not enough
+// memory resources are available". No process was stopped, so the line above would be wrong about how it
+// happened.
 const MEMORY_PYTHON = 'Python ran out of memory (if other takes run on this computer, the setup is not the cause)'
-const PYTHON_OUT_OF_MEMORY = /MemoryError|Unable to allocate|Failed to allocate|bad_alloc|out of memory|paging file is too small/i
+const PYTHON_OUT_OF_MEMORY =
+  /MemoryError|Unable to allocate|Failed to allocate|Cannot allocate memory|bad_alloc|out of memory|not enough memory|paging file is too small/i
 
-function memoryAdvice(how: string, pastDetection: boolean): string {
-  return pastDetection
+function memoryAdvice(how: string, settingCannotHelp: boolean): string {
+  return settingCannotHelp
     ? `${how}: close other programs and run again.`
     : `${how}: close other programs, or set Videos detected at once to 1, and run again.`
 }
@@ -57,6 +61,9 @@ export class ProgressTracker {
   private readonly cameras: string[]
   private readonly videoPaths: string[]
   private atOnce = 1 // videos detected at the same time, from "Detecting N videos at once, M processes"
+  private readonly jobs: number | undefined // the run's "Videos detected at once" setting (0 is automatic)
+  private detectionListed = false // the "Detecting joints in" lines were printed
+  private atOnceListed = false // and the "Detecting N videos at once" line after them
   private readonly videos = new Map<string, VideoTrack>() // basename -> state
   private stage: Stage = 'starting'
   private detail = 'Starting'
@@ -68,8 +75,9 @@ export class ProgressTracker {
   private lastFromStderr = false
   private pastDetection = false // a stage after detection has started: memory advice drops "Videos detected at once"
 
-  constructor(videoPaths: string[]) {
+  constructor(videoPaths: string[], jobs?: number) {
     this.videoPaths = videoPaths
+    this.jobs = jobs
     this.cameras = videoPaths.map(baseName)
     for (const c of this.cameras) this.videos.set(c, { fraction: 0, state: 'waiting', detail: '' })
   }
@@ -94,8 +102,31 @@ export class ProgressTracker {
     return { stage: this.stage, fraction, detail: this.detail, videos }
   }
 
+  /**
+   * True when "Videos detected at once" cannot help: the setting is already 1, or the pipeline listed the
+   * videos it would detect and printed no "at once" line after them, which it does only when it detects
+   * one at a time (one video left on a Resume, or the setting at 1). Before the list nothing is known.
+   */
+  private get oneAtATime(): boolean {
+    return this.jobs === 1 || (this.detectionListed && !this.atOnceListed)
+  }
+
   /** The result for a finished process. `signal` is set when the system stopped it (Node's 'close' event). */
   result(exitCode: number | null, cancelled = false, signal: string | null = null): RunResult {
+    // a Cancel that came after the skeleton was saved (the pipeline was still writing its metrics) stops
+    // nothing the person is waiting for: the finished result is kept, and the window says so
+    if (cancelled && this.paths.bvh) {
+      return {
+        ok: true,
+        exitCode,
+        bvhPath: this.paths.bvh,
+        jsonPath: this.paths.json,
+        metricsPath: this.paths.metrics,
+        note: this.paths.metrics
+          ? 'Cancel came after the run had finished, so its result is kept.'
+          : 'Cancel came after the skeleton was saved, so the result is kept. The pipeline was stopped while it saved the quality numbers, so they may be missing.',
+      }
+    }
     // a person's own Cancel is not a failure: the window shows it as cancelled (renderer/main.ts)
     if (cancelled) return { ok: false, exitCode, error: 'Cancelled', cancelled: true }
     const ok = exitCode === 0 && this.stage !== 'failed'
@@ -106,14 +137,14 @@ export class ProgressTracker {
       if (exitCode === null && signal) {
         // keep what Python printed before it stopped: a native crash (SIGSEGV, SIGABRT) says why there
         lines.unshift(`The pipeline was stopped by signal ${signal}.`)
-        if (signal === 'SIGKILL') advice = memoryAdvice(MEMORY_KILLED, this.pastDetection)
+        if (signal === 'SIGKILL') advice = memoryAdvice(MEMORY_KILLED, this.pastDetection || this.oneAtATime)
       } else if (lines.some((l) => /BrokenProcessPool|terminated abruptly/.test(l))) {
         // a detection worker killed when memory runs out makes every video fail the same way, and the
         // pipeline then blames the setup (run_pipeline.py); the abrupt stop points at memory instead
-        advice = memoryAdvice(MEMORY_KILLED, this.pastDetection)
+        advice = memoryAdvice(MEMORY_KILLED, this.pastDetection || this.oneAtATime)
       }
       // at most one memory line: a killed process says more about how it happened than the error text
-      if (!advice && lines.some((l) => PYTHON_OUT_OF_MEMORY.test(l))) advice = memoryAdvice(MEMORY_PYTHON, this.pastDetection)
+      if (!advice && lines.some((l) => PYTHON_OUT_OF_MEMORY.test(l))) advice = memoryAdvice(MEMORY_PYTHON, this.pastDetection || this.oneAtATime)
       if (advice) lines.push(advice)
       error = lines.join('\n') || `The pipeline exited with code ${exitCode}`
     }
@@ -243,6 +274,7 @@ export class ProgressTracker {
       // printed for every video before any starts; the ones beyond "at once" wait their turn
       const cam = this.cameraAt(line.slice('Detecting joints in '.length), ' (')?.cam ?? this.cameraOf(m[1])
       const v = cam ? this.videos.get(cam) : undefined
+      this.detectionListed = true
       if (v && v.state === 'waiting') {
         v.detail = 'queued'
         this.startQueued()
@@ -253,6 +285,7 @@ export class ProgressTracker {
     }
     if ((m = line.match(/^Detecting \d+ videos at once, (\d+) process/))) {
       this.atOnce = Number(m[1])
+      this.atOnceListed = true
       this.startQueued()
       return
     }

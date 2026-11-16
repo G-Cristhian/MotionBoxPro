@@ -340,16 +340,18 @@ test('a fatal glog line before a native crash is kept; info and warning lines ar
 
 const SAME_WAY = 'Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. Every video failed the same way, so the cause is the setup (the pose model file or its Python packages), not the videos.'
 
+// two videos detected at once: the real pipeline prints the "at once" line after listing them
 function failedDetection(error, extra = []) {
   return run(
     [
       'Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)',
       'Detecting joints in C:\\takes\\t1\\cam1.mp4 (mediapipe)',
+      'Detecting 2 videos at once, 2 processes',
       `Detection failed for cam0.mp4: ${error}`,
       `Detection failed for cam1.mp4: ${extra[0] ?? error}`,
       SAME_WAY,
     ],
-    2,
+    3,
   ).t
 }
 
@@ -479,10 +481,100 @@ test('once every video is detected, a memory kill during the clap search leaves 
     'Detected joints in C:\\takes\\t1\\cam1.mp4 (43 s)',
   ])
   assert.doesNotMatch(t.result(null, false, 'SIGKILL').error, /Videos detected at once/)
-  // one video still detecting: the setting can help, so it stays
-  const { t: half } = run(['Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)', 'Detected joints in C:\\takes\\t1\\cam0.mp4 (41 s)'])
+  // one video still detecting, two at once: the setting can help, so it stays
+  const { t: half } = run([
+    'Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)',
+    'Detecting joints in C:\\takes\\t1\\cam1.mp4 (mediapipe)',
+    'Detecting 2 videos at once, 2 processes',
+    'Detected joints in C:\\takes\\t1\\cam0.mp4 (41 s)',
+  ])
   assert.match(half.result(null, false, 'SIGKILL').error, /set Videos detected at once to 1/)
   // a worker killed for memory fails its video: detection is not "over", so the setting stays
   const abrupt = 'BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending.'
   assert.match(failedDetection(abrupt).result(1).error, /set Videos detected at once to 1/)
+})
+
+// ---- fix commit 4 of the PR #133 fixes (2026-11-16 rescan, S3, S4, O-A, S5) ----------------------
+
+const LISTED = ['Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)', 'Detecting joints in C:\\takes\\t1\\cam1.mp4 (mediapipe)']
+
+test('no "set Videos detected at once to 1" for a run already detecting one at a time (S3)', () => {
+  // no "at once" line after the list: the pipeline was detecting one video at a time
+  const oneByOne = run(LISTED).t
+  const killed = oneByOne.result(null, false, 'SIGKILL').error.split('\n')
+  assert.match(killed[killed.length - 1], /^A process was stopped abruptly, .*: close other programs and run again\.$/)
+  // a Resume with one video left to detect: the same, the other one is reused
+  const resumed = run(['Using saved joints for C:\\takes\\t1\\cam0.mp4 (out3d.keypoints.cam0.npz)', LISTED[1]]).t
+  assert.doesNotMatch(resumed.result(null, false, 'SIGKILL').error, /Videos detected at once/)
+  // the setting at 1 is known from the start, before any video is listed
+  const atOne = new ProgressTracker(VIDEOS, 1)
+  atOne.feed('Cameras: cam0 webcam, cam1 webcam')
+  assert.doesNotMatch(atOne.result(null, false, 'SIGKILL').error, /Videos detected at once/)
+  // automatic (0) and nothing listed yet: nothing is known, so the setting stays in the advice
+  const early = new ProgressTracker(VIDEOS, 0)
+  early.feed('Cameras: cam0 webcam, cam1 webcam')
+  assert.match(early.result(null, false, 'SIGKILL').error, /set Videos detected at once to 1/)
+  // two at once: it stays
+  const both = run([...LISTED, 'Detecting 2 videos at once, 2 processes']).t
+  assert.match(both.result(null, false, 'SIGKILL').error, /set Videos detected at once to 1/)
+})
+
+test('a Cancel after the skeleton was saved keeps the finished result, and says so (S4)', () => {
+  const finished = [
+    'Saved calibration to C:\\out\\calibration.json',
+    'Saved 360 frames of 3D joints to C:\\out\\out3d.json',
+    'Saved skeleton animation to C:\\out\\out3d.bvh',
+  ]
+  // stopped while the metrics were being saved: the skeleton is there, the numbers may not be
+  const r = run(finished).t.result(null, true, 'SIGTERM')
+  assert.equal(r.ok, true)
+  assert.equal(r.cancelled, undefined)
+  assert.equal(r.bvhPath, 'C:\\out\\out3d.bvh')
+  assert.equal(r.jsonPath, 'C:\\out\\out3d.json')
+  assert.equal(r.metricsPath, undefined)
+  assert.match(r.note, /result is kept.*quality numbers.*may be missing/)
+  // after the metrics line too: nothing is missing, and the note says only that the result is kept
+  const all = run([...finished, 'Saved metrics to C:\\out\\out3d.metrics.json']).t.result(null, true)
+  assert.equal(all.ok, true)
+  assert.equal(all.metricsPath, 'C:\\out\\out3d.metrics.json')
+  assert.doesNotMatch(all.note, /missing/)
+  // before the skeleton line (3D joints saved, rig still being written): still a Cancel
+  assert.equal(run(finished.slice(0, 2)).t.result(null, true).cancelled, true)
+  // a run that ends normally carries no note
+  assert.equal(run(finished).t.result(0).note, undefined)
+})
+
+test('"Cannot allocate memory" and "not enough memory" count as running out of memory (O-A)', () => {
+  for (const text of [
+    'OSError: [Errno 12] Cannot allocate memory',
+    'OSError: [WinError 8] Not enough memory resources are available to process this command',
+  ]) {
+    const error = failedDetection(text).result(1).error
+    assert.match(error.split('\n').pop(), /^Python ran out of memory/, text)
+  }
+  // a whole-run ENOMEM after a traceback, outside detection
+  const { t } = run(
+    ['Saved calibration to C:\\out\\calibration.json', 'Traceback (most recent call last):', 'OSError: [Errno 12] Cannot allocate memory'],
+    1,
+  )
+  assert.match(t.result(1).error, /^OSError: \[Errno 12\] Cannot allocate memory\nPython ran out of memory .*close other programs and run again\.$/)
+})
+
+test('a reused video keeps its line after a Cancel or a failure (S5)', () => {
+  const videos = [
+    { name: 'cam0.mp4', state: 'reused', detail: 'saved joints reused' },
+    { name: 'cam1.mp4', state: 'detecting', detail: 'frame 30 of 120' },
+  ]
+  assert.deepEqual(videosAfterStop(videos, 'cancelled').map((v) => `${v.state} ${v.detail}`), ['reused saved joints reused', 'cancelled '])
+  assert.deepEqual(videosAfterStop(videos, 'failed').map((v) => `${v.state} ${v.detail}`), ['reused saved joints reused', 'failed stopped'])
+})
+
+test('a failed video frees its slot for the next queued one (S5)', () => {
+  const three = ['/t/cam0.mp4', '/t/cam1.mp4', '/t/cam2.mp4']
+  const t = new ProgressTracker(three)
+  for (const v of three) t.feed(`Detecting joints in ${v} (mediapipe)`)
+  t.feed('Detecting 3 videos at once, 2 processes')
+  assert.deepEqual(t.snapshot().videos.map((v) => v.state), ['detecting', 'detecting', 'waiting'])
+  t.feed('Detection failed for /t/cam0.mp4: ValueError: No frames could be read from video')
+  assert.deepEqual(t.snapshot().videos.map((v) => v.state), ['failed', 'detecting', 'detecting'])
 })

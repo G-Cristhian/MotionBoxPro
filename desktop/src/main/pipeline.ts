@@ -77,7 +77,7 @@ export function runPipeline(
   onLine: (line: string) => void,
   onProgress: (progress: Progress) => void,
 ): RunHandle {
-  const tracker = new ProgressTracker(options.videos)
+  const tracker = new ProgressTracker(options.videos, options.jobs)
   const python = resolvePython()
   const args = pipelineArgs(options)
   onLine(commandLine(python, args))

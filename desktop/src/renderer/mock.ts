@@ -123,10 +123,11 @@ export const mock: Backend = {
   async run(options) {
     cancelled = false
     lastSmoother = options.smoother
-    const tracker = new ProgressTracker(options.videos)
+    const tracker = new ProgressTracker(options.videos, options.jobs)
     for (const line of script(options)) {
-      if (cancelled) return tracker.result(null, true)
       await new Promise((r) => setTimeout(r, line.startsWith('progress') ? 60 : 250))
+      // checked after the wait, as a real Cancel stops the step that is running before its line prints
+      if (cancelled) return tracker.result(null, true)
       logListeners.forEach((cb) => cb(line))
       const p = tracker.feed(line)
       if (p) progressListeners.forEach((cb) => cb(p))

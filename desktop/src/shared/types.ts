@@ -69,6 +69,8 @@ export interface RunResult {
   error?: string
   /** the person pressed Cancel: not a failure, and shown as cancelled */
   cancelled?: boolean
+  /** a plain-words note shown with a good result (a Cancel that came after the skeleton was saved) */
+  note?: string
 }
 
 /** What check_videos printed about one file. */
