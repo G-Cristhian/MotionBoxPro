@@ -80,6 +80,16 @@ test('a stray comma does not hide a decimal comma, and ",5" is one', () => {
   assert.equal(parseClapTimes(',1,5', 2), pairHint(1, 5))
   assert.equal(parseClapTimes('1,5. 2,5.', 4), pairHint(1, 5))
   assert.deepEqual(parseClapTimes(',1.25 ,0.80', 2), [1.25, 0.8])
+  // half a second written ",5" with a full stop after it is not 5 s; nor with points and commas mixed after
+  assert.equal(parseClapTimes(',5. ,8.', 2), HINT)
+  assert.equal(parseClapTimes('0 ,5.', 2), HINT)
+  assert.equal(parseClapTimes(',25. ,80.', 2), HINT)
+  assert.equal(parseClapTimes(',5.,', 1), HINT)
+  assert.equal(parseClapTimes('1,5.,', 2), pairHint(1, 5))
+  assert.equal(parseClapTimes('1,5..', 2), pairHint(1, 5))
+  // whole seconds with a full stop after, and point decimals, still read as before
+  assert.deepEqual(parseClapTimes('5. 8.', 2), [5, 8])
+  assert.deepEqual(parseClapTimes('1 5.,', 2), [1, 5])
 })
 
 test('a number too long to be finite is refused', () => {

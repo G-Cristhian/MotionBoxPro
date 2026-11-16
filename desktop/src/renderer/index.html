@@ -51,8 +51,8 @@
           <label>Clap loudness threshold<input id="clap-threshold" type="number" step="0.1" min="0.05" max="10" value="1" />
             <span class="note">1 is the normal setting. 0.5 accepts a clap half as strong, for a noisy room or a faint clap.</span>
           </label>
-          <label>Clap times (s), one per video, camera 0 first<input id="clap-times" type="text" class="mono" placeholder="blank = find them from the audio" />
-            <span class="note">For when the search picks the wrong sound: read the times off a video player.</span>
+          <label>Clap times (s), one per video, camera 0 first<input id="clap-times" type="text" class="mono" placeholder="blank = from the audio, or e.g. 1.25 0.80 1.10" />
+            <span class="note">Seconds, with a point for decimals and a space between times: 1.25 0.80 1.10. For when the search picks the wrong sound: read the times off a video player.</span>
             <span id="clap-note" class="error"></span>
           </label>
           <label>Videos detected at once<input id="jobs" type="number" step="1" min="0" max="16" value="0" />

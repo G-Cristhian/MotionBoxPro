@@ -19,8 +19,9 @@ export function parseClapTimes(text: string, videos: number): number[] | null | 
   // after it ("1,5, 2,5,") does not hide it, and ",5" (half a second, written the decimal-comma
   // way) is one too: split, they would pass as wrong times whenever the count happened to match
   // stray commas around the group (",1,5" or "1,5,") and a trailing point ("1,5.") do not hide it either
-  const core = (g: string) => g.replace(/,+$/, '').replace(/^,+/, '').replace(/\.$/, '')
-  const decimalComma = (g: string) => /^,+\d+$/.test(g.replace(/,+$/, '')) || /^\d+,\d+$/.test(core(g))
+  // trailing points and commas go together, in any mix, so ",5." and "1,5.," are caught like ",5" and "1,5"
+  const core = (g: string) => g.replace(/[.,]+$/, '').replace(/^,+/, '')
+  const decimalComma = (g: string) => /^,+\d+$/.test(g.replace(/[.,]+$/, '')) || /^\d+,\d+$/.test(core(g))
   const group = trimmed.split(/[\s;]+/).find(decimalComma)
   if (group !== undefined) {
     // "10,20" may as well be two whole seconds: say how to write that too, with the user's own numbers

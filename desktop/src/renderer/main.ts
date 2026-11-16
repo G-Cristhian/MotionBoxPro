@@ -118,6 +118,7 @@ function renderVideos(): void {
   })
   const chosen = picked.filter((p) => p.use).length
   updateButtons()
+  updateClapExample(chosen)
   setupError.textContent = picked.length && chosen < 2 ? 'Pick at least two videos.' : ''
   selectionChanged()
 }
@@ -125,6 +126,15 @@ function renderVideos(): void {
 function clearOrderNote(): void {
   placedLast = []
   orderNote.textContent = ''
+}
+
+// the faded example in the clap box has one time per ticked video (three before any are ticked), so it
+// shows the format and the count; the note under the box keeps the format on screen while typing
+const EXAMPLE_TIMES = ['1.25', '0.80', '1.10', '0.95', '1.40', '1.05', '0.70', '1.30']
+function updateClapExample(chosen: number): void {
+  const n = chosen >= 1 ? chosen : 3
+  const times = Array.from({ length: n }, (_, i) => EXAMPLE_TIMES[i % EXAMPLE_TIMES.length])
+  $<HTMLInputElement>('clap-times').placeholder = `blank = from the audio, or e.g. ${times.join(' ')}`
 }
 
 function updateButtons(): void {
@@ -535,6 +545,8 @@ async function startRun(options: RunOptions): Promise<void> {
     runSeq++
     setupError.textContent = ''
     clapNote.textContent = ''
+    // a note from the reads before this run ("Replaced cam1.mov …") is about them, not about what comes after
+    folderError.textContent = ''
     setup.hidden = true
     preview.hidden = true
     progressPanel.hidden = false
