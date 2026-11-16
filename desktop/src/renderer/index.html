@@ -96,8 +96,22 @@
           <p class="muted small">One row per run since the app was opened. "Rerun with the other smoother" keeps the detected joints, clap times, calibration and 3D points, and only redoes the smoothing, so two rows differ by the smoother alone.</p>
           <table id="runs" class="runs"></table>
         </div>
+        <div id="compare-box" class="compare" hidden>
+          <h3>Triangulation methods (decision D-004)</h3>
+          <p class="muted small">Redoes only the 3D step of this run, once with today’s method and once with C (which plays down a phone that disagrees with the others), on the same saved joints, clap times and calibration. No new detection, no change to the run’s files. Lower is better on every row. The range is where the real difference most likely lies (95%); a row says “C better” or “C worse” only when the whole range is on one side of zero.</p>
+          <p id="compare-status" class="compare-status" role="status" aria-live="polite"></p>
+          <div class="table-scroll">
+            <table id="compare-table" class="runs compare-table" hidden></table>
+          </div>
+          <details id="compare-phones" hidden>
+            <summary>Hide-one-phone score for each phone</summary>
+            <table id="compare-per-phone" class="runs"></table>
+          </details>
+          <ul id="compare-notes" class="notes"></ul>
+        </div>
         <div class="row">
           <button id="rerun-smoother" class="btn">Rerun with the other smoother</button>
+          <button id="compare" class="btn">Compare triangulation methods</button>
           <button id="open-folder" class="btn">Open the output folder</button>
           <button id="again" class="btn">Run another take</button>
         </div>

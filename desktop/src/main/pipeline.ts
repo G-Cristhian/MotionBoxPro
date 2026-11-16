@@ -1,16 +1,18 @@
 /**
  * Runs backend/mocap_pipeline/run_pipeline.py as a child process and turns its
  * output into log lines and progress events. Also runs the pre-flight check,
- * backend/mocap_pipeline/check_videos.py, the same way.
+ * backend/mocap_pipeline/check_videos.py, and the triangulation comparison,
+ * backend/mocap_pipeline/compare_triangulation.py, the same way.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 
 import { parseCheckOutput } from '../shared/check'
+import { COMPARISON_FILE, parseComparison } from '../shared/comparison'
 import { ProgressTracker } from '../shared/progress'
-import type { CheckResult, Progress, RunOptions, RunResult } from '../shared/types'
+import type { CheckResult, CompareResult, Progress, RunOptions, RunResult, Smoother } from '../shared/types'
 
 /** The repository root: this file is desktop/dist/main/main/pipeline.js. */
 export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..')
@@ -61,6 +63,21 @@ export function checkArgs(videos: string[], clapThreshold: number): string[] {
   const args = ['-u', '-m', 'mocap_pipeline.check_videos', ...videos]
   if (clapThreshold !== 1) args.push('--clap-threshold', String(clapThreshold))
   return args
+}
+
+/** The comparison of today's triangulation with C on the run in outDir; the same file names pipelineArgs uses. */
+export function compareArgs(outDir: string, smoother: Smoother): string[] {
+  return [
+    '-u',
+    '-m',
+    'mocap_pipeline.compare_triangulation',
+    '--out',
+    path.join(outDir, 'out3d.json'),
+    '--calibration',
+    path.join(outDir, 'calibration.json'),
+    '--smoother',
+    smoother,
+  ]
 }
 
 function commandLine(python: string, args: string[]): string {
@@ -157,6 +174,53 @@ export function runCheck(videos: string[], clapThreshold: number, onLine: (line:
       // nothing parsed and a non-zero exit: the check itself did not run (missing module, bad Python)
       if (!result.videos.length && code !== 0) result.error = lines.filter((l) => l.trim()).slice(-1)[0] ?? `exit code ${code}`
       resolve(result)
+    })
+  })
+}
+
+/**
+ * D-004: redoes only the 3D step of the finished run in outDir with today's
+ * method and C, then reads the report it saved next to out3d.json. Takes
+ * seconds. Everything it prints also goes to onLine. On failure the error is
+ * the comparison's own last message (a missing file, a damaged one), or why
+ * Python could not start.
+ */
+export function runCompare(outDir: string, smoother: Smoother, onLine: (line: string) => void): Promise<CompareResult> {
+  const python = resolvePython()
+  const args = compareArgs(outDir, smoother)
+  onLine(commandLine(python, args))
+  const errLines: string[] = []
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (r: CompareResult) => {
+      if (!settled) {
+        settled = true
+        resolve(r)
+      }
+    }
+    const child = spawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
+    child.on('error', (e) => {
+      onLine(`Could not start ${python}: ${e.message}`)
+      finish({ ok: false, error: `Could not start ${python}: ${e.message}` })
+    })
+    if (child.stdout) createInterface({ input: child.stdout }).on('line', onLine)
+    if (child.stderr)
+      createInterface({ input: child.stderr }).on('line', (line) => {
+        onLine(line)
+        if (line.trim()) errLines.push(line)
+      })
+    child.on('close', async (code) => {
+      if (code !== 0) {
+        finish({ ok: false, error: errLines.slice(-1)[0] ?? `The comparison stopped with exit code ${code}` })
+        return
+      }
+      const file = path.join(outDir, COMPARISON_FILE)
+      try {
+        finish({ ok: true, report: parseComparison(await fs.readFile(file, 'utf8')) })
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e)
+        finish({ ok: false, error: `Could not read ${file}: ${why}` })
+      }
     })
   })
 }

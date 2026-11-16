@@ -66,6 +66,17 @@ Then, per stage: how well each camera saw the performer (frames with nobody dete
 
 **Rerun with the other smoother** runs the take again with Resume on and the smoother switched: the joints, clap times, calibration and 3D points are reused, only the smoothing and the skeleton are redone, so it takes seconds. The **Runs of this take** table then shows the two runs side by side (jitter before and after smoothing, bone spread, calibration error, missing joints, time); lower jitter with the same bone spread is the better filter for that take ("Choosing the smoother" in `backend/mocap_pipeline/README.md`). The table lasts while the app is open and starts afresh for a new output folder.
 
+**Compare triangulation methods** (decision D-004) redoes only the 3D step of the run you just made, once with today's method and once with C, the method that plays down a phone whose guess disagrees with the others. It reuses the saved joints, clap times and calibration, takes a few seconds, and changes none of the run's files.[^27] The table has one row per score, lower being better on all of them:
+
+| Row | What it measures |
+|---|---|
+| Hide one phone | The 3D from the other phones, drawn into the hidden phone, against what that phone saw (pixels), for each phone in turn |
+| Shakiness before smoothing | How much each joint jumps from frame to frame |
+| Bone length wobble | How much each bone's length changes over the take |
+| Joints missing | Joints with no 3D point |
+
+The Today column is the run's own numbers. Each row gives C minus today and a range where the real difference most likely lies (95%); it says **C better** or **C worse** only when the whole range is on one side of zero, otherwise **No clear difference**. A real take has no ground truth, so these say which method is more consistent, not which is closer to the truth. With 3 phones, hiding one leaves two, and C cannot pick an odd one out of two, so that row tests only C's distance correction; the other rows use every phone. Run it on a few takes, with each detector, and note the verdicts with the take in the session log.
+
 Write the glance numbers in the session log with a word on how the take looked. **Open the output folder** reveals the run's folder in the file manager (open it to see the files); **Run another take** goes back to section 2 with the same folder listed.
 
 ## When it fails
@@ -74,7 +85,7 @@ The result panel shows the last line the pipeline wrote and opens the log. The m
 
 ## Working on the app
 
-`npm run preview` in `desktop/` serves the page at http://localhost:5174 in a browser with a mocked pipeline that replays a real run's printed lines, for changing the page without Electron.[^16] `npm test` runs the progress parser, the check-output parser and the metrics panel against those lines and a sample `metrics.json`, plus the command line the app builds and its folder listing. `npm run typecheck` checks both the page and the Electron side. The backend's own suite also drives the app's compiled runner and progress parser against the real pipeline (`backend/tests/test_desktop_tester.py`): [testing-the-backend.md](testing-the-backend.md).
+`npm run preview` in `desktop/` serves the page at http://localhost:5174 in a browser with a mocked pipeline that replays a real run's printed lines, for changing the page without Electron.[^16] `npm test` runs the progress parser, the check-output parser and the metrics panel against those lines and a sample `metrics.json`, the triangulation comparison table against a sample report, plus the command lines the app builds and its folder listing. Add `?compare=fail` to the preview's address to see the comparison's failed state. `npm run typecheck` checks both the page and the Electron side. The backend's own suite also drives the app's compiled runner and progress parser against the real pipeline (`backend/tests/test_desktop_tester.py`): [testing-the-backend.md](testing-the-backend.md).
 
 ---
 ## Sources
@@ -105,3 +116,4 @@ The result panel shows the last line the pipeline wrote and opens the log. The m
 [^24]: Windows PowerShell 5.1, the version built into Windows, rejects `&&` with "The token '&&' is not a valid statement separator in this version". PowerShell 7 added it (Microsoft Learn, about_Pipeline_Chain_Operators). Checked on 2026-10-20.
 [^25]: Node's Windows installer puts `npm.ps1` and `npm.cmd` side by side in `C:\Program Files\nodejs`, and PowerShell runs `npm.ps1`. The default execution policy on Windows client editions, Restricted, refuses `.ps1` files (Microsoft Learn, about_Execution_Policies); `npm.cmd` is a batch file, which the policy does not cover. Checked on 2026-10-20 in a PowerShell session with the Restricted policy: `npm --version` failed with the npm.ps1 error and `npm.cmd --version` printed the version. Running `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once also makes plain `npm` work.
 [^26]: Checked on 2026-10-20 with npm 11.17.0: `npm.cmd install` in an empty folder holding only the app's `package.json` and `package-lock.json` printed "2 packages have install scripts not yet covered by allowScripts" for electron and esbuild, and still unpacked Electron (`node_modules/electron/dist/electron.exe` present, `electron --version` printed v33.4.11). If a later npm stops running them, the warning itself names the fix: `npm approve-scripts <pkg>`.
+[^27]: `backend/mocap_pipeline/compare_triangulation.py` (its docstring has the method), run by `runCompare` in `desktop/src/main/pipeline.ts` as `python -u -m mocap_pipeline.compare_triangulation --out <folder>/out3d.json --calibration <folder>/calibration.json --smoother <the run's>`. The scores and their limits are in the D-004 plan revision of 14 November 2026 (left-out phone, no published protocol found; block bootstrap, block length our choice) and are tested in `backend/tests/test_compare_triangulation.py`. C is defined in `stage2_reconstruct/weighted_triangulation.py`; the pipeline keeps today's method until D-004 is decided.

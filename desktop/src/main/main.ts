@@ -7,10 +7,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runPipeline, type RunHandle } from './pipeline'
-import type { RunOptions, VideoFile } from '../shared/types'
+import { BACKEND_DIR, runCheck, runCompare, runPipeline, type RunHandle } from './pipeline'
+import type { RunOptions, Smoother, VideoFile } from '../shared/types'
 
 let running: RunHandle | null = null
+let comparing = false
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -52,6 +53,7 @@ ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: nu
 
 ipcMain.handle('run', async (event, options: RunOptions) => {
   if (running) throw new Error('A run is already in progress')
+  if (comparing) throw new Error('A comparison is in progress; wait a few seconds')
   await fs.mkdir(options.outDir, { recursive: true })
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
@@ -65,6 +67,20 @@ ipcMain.handle('run', async (event, options: RunOptions) => {
     return await running.done
   } finally {
     running = null
+  }
+})
+
+ipcMain.handle('compare-triangulation', async (event, outDir: string, smoother: Smoother) => {
+  if (running) throw new Error('A run is in progress')
+  if (comparing) throw new Error('A comparison is already in progress')
+  comparing = true
+  const send = (channel: string, payload: unknown) => {
+    if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
+  }
+  try {
+    return await runCompare(outDir, smoother, (line) => send('log', line))
+  } finally {
+    comparing = false
   }
 })
 

@@ -92,6 +92,47 @@ export interface CheckResult {
   error?: string
 }
 
+/** One score of the triangulation comparison (backend/mocap_pipeline/compare_triangulation.py); lower is better. */
+export interface ComparisonScore {
+  A: number | null
+  C: number | null
+  /** C minus A */
+  difference: number | null
+  percent: number | null
+  /** 95% range of C minus A from the block bootstrap; null when the take is too short */
+  low: number | null
+  high: number | null
+  verdict: 'better' | 'worse' | 'unclear' | null
+}
+
+export type ComparisonScoreKey = 'held_out_px' | 'jitter_mm' | 'bone_spread_mm' | 'missing_percent'
+
+/** out3d.triangulation_comparison.json, the fields the page reads. */
+export interface ComparisonReport {
+  schema: number
+  detector: string
+  smoother: string
+  cameras: string[]
+  frames: number
+  resamples: number
+  scores: Record<ComparisonScoreKey, ComparisonScore>
+  heldOut: {
+    available: boolean
+    reason: string | null
+    /** per left-out phone: mean pixel error with each method */
+    perCamera: { camera: string; A: number | null; C: number | null; points: number }[]
+  }
+  methods: Record<'A' | 'C', { label: string; reprojectionPx: number | null; robustSkipped: boolean }>
+  notes: string[]
+}
+
+export interface CompareResult {
+  ok: boolean
+  report?: ComparisonReport
+  /** the comparison's own message when it could not run (a missing file, no Python) */
+  error?: string
+}
+
 /** What the preload script exposes to the page as window.backend. */
 export interface Backend {
   chooseDirectory(): Promise<string | null>
@@ -100,6 +141,8 @@ export interface Backend {
   /** the pre-flight check (mocap_pipeline.check_videos): seconds per take, no pose model */
   checkVideos(videos: string[], clapThreshold: number): Promise<CheckResult>
   run(options: RunOptions): Promise<RunResult>
+  /** D-004: redo only the 3D step of the finished run in outDir with today's method and C, and compare */
+  compareTriangulation(outDir: string, smoother: Smoother): Promise<CompareResult>
   cancel(): Promise<void>
   onLog(callback: (line: string) => void): () => void
   onProgress(callback: (progress: Progress) => void): () => void

@@ -815,6 +815,31 @@ above until that is decided. numpy only, no aniposelib.
   With option A it gives `triangulate_sequence`'s points to well under a
   micrometre (checked in `tests/test_weighted_triangulation.py`).
 
+### `mocap_pipeline/compare_triangulation.py`: today's method against C on a real take
+
+Not used by the pipeline either. The desktop tester's "Compare triangulation
+methods" button runs it on a finished take (D-004), as
+`python -m mocap_pipeline.compare_triangulation --out <run>/out3d.json
+--calibration <run>/calibration.json --smoother <the run's>`. It reads the
+run's saved joints, clap times and calibration, lines the joints up as step
+2a does, triangulates with A and C from `weighted_triangulation.py`, and
+writes `out3d.triangulation_comparison.json` next to the output; nothing the
+run wrote changes.
+
+- **`compare(out_path, calibration_path, smoother)`**. A real take has no
+  true 3D, so it scores consistency, lower being better: the pixel error
+  when one phone at a time is left out and the 3D from the others is drawn
+  into it (only where both methods have a point; needs 3 or more phones;
+  with 3 it tests only C's depth correction, since two phones leave C
+  nothing to vote with), and, with all phones, jitter before smoothing,
+  bone length spread after the run's smoothing and rig steps, and joints
+  missing, computed as `metrics.py` computes them, so A's numbers are the
+  run's own. Each score gets C minus A with a 95% range from a block
+  bootstrap (1-second blocks, 1000 draws) and a verdict: C better, C worse
+  or no clear difference.
+- **`load_run(out_path, calibration_path)`**. The saved files, checked: a
+  missing, damaged or mismatched file stops it with a plain message.
+
 ---
 
 ## 8. Step 2c, clean-up: filling gaps and smoothing
@@ -1324,6 +1349,10 @@ synthetic videos in which it finds nobody).
   table to `backend/output/d004/`. The table splits the error into clean
   joints and joints with an outlier or swapped view, and shows how many
   calibrated scenes each row really used.
+- `test_compare_triangulation.py`: the desktop tester's comparison on a
+  real pipeline run of the synthetic scene (A must equal the run's own
+  numbers), left-out-phone cases with a known answer, a phone with moderate
+  errors where C must come out better, and the messages for missing files.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that
