@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -8,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Motion, MotionVersion
-from .rendering import start_render
+from .rendering import start_next_renders
 from .serializers import (
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
@@ -30,11 +31,26 @@ class OwnMotionsMixin:
 class MotionListCreateView(OwnMotionsMixin, generics.ListCreateAPIView):
     """GET: the logged-in user's motions, newest first. POST: create a motion, optionally in one of their projects."""
 
+    def list(self, request, *args, **kwargs):
+        # renders whose process died show as failed, not as still running, and their slots go to the
+        # renders waiting in line (this also restarts the line after the web server restarts)
+        start_next_renders()
+
+        return super().list(request, *args, **kwargs)
+
 
 class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
     """GET one of the logged-in user's motions, with its projects, cameras, performers and versions."""
 
     lookup_field = "uuid"
+
+    def get_object(self):
+        motion = super().get_object()
+        # a render whose process died shows as failed, so the motion can render again, and a free slot
+        # goes to the next render in line. The page polls this while a render waits or runs
+        start_next_renders()
+
+        return motion
 
 
 class OneMotionMixin:
@@ -80,11 +96,17 @@ class StartRenderingView(OneMotionMixin, APIView):
 
     def post(self, request, motion_uuid):
         motion = self.get_motion()
-        serializer = StartRenderingSerializer(data=request.data, context={"request": request, "motion": motion})
-        serializer.is_valid(raise_exception=True)
-        version = serializer.save()
-        # the render starts only once the version is in the database
-        transaction.on_commit(lambda: start_render(version.pk))
+        with transaction.atomic():
+            # one start at a time per user: the user's row is locked until this request commits, so a
+            # second request (another tab, a double submit) waits, then sees this one's version. Without
+            # it, both pass the checks below: two renders of one motion, the per-user cap exceeded, or
+            # the same version number twice (a database error)
+            get_user_model().objects.select_for_update().get(pk=request.user.pk)
+            serializer = StartRenderingSerializer(data=request.data, context={"request": request, "motion": motion})
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            # the version joins the line; once it is in the database it starts at once if a slot is free
+            transaction.on_commit(start_next_renders)
 
         return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
 
