@@ -23,9 +23,16 @@ function script(options: RunOptions): string[] {
     lines.push(`Using saved 3D joints from ${outDir}/out3d.pose_raw.json`)
   } else {
     for (const v of videos) lines.push(`Detecting joints in ${v} (${detector})`)
-    if (videos.length > 1) lines.push(`Detecting ${videos.length} videos at once, ${videos.length} processes`)
-    for (let f = 30; f <= 300; f += 30) for (const v of videos) lines.push(`progress: detect ${v} ${f}/300`)
-    for (const v of videos) lines.push(`Detected joints in ${v} (${(40 + videos.indexOf(v) * 3).toFixed(0)} s)`)
+    // as run_pipeline.py's detect_jobs: the setting, or one per video up to the cores and 4 when it is 0;
+    // one at a time prints no "at once" line
+    const atOnce = Math.max(1, Math.min(options.jobs || Math.min(navigator.hardwareConcurrency || 4, 4), videos.length))
+    if (atOnce > 1) lines.push(`Detecting ${videos.length} videos at once, ${atOnce} processes`)
+    // in batches of atOnce, so the rows show the queue as a real run does
+    for (let i = 0; i < videos.length; i += atOnce) {
+      const batch = videos.slice(i, i + atOnce)
+      for (let f = 30; f <= 300; f += 30) for (const v of batch) lines.push(`progress: detect ${v} ${f}/300`)
+      for (const v of batch) lines.push(`Detected joints in ${v} (${(40 + videos.indexOf(v) * 3).toFixed(0)} s)`)
+    }
     lines.push(
       options.clapTimes
         ? `Clap at ${videos.map((_, i) => `cam${i} ${options.clapTimes![i].toFixed(3)} s`).join(', ')}`

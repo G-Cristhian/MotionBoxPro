@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { BACKEND_DIR, runPipeline } = require('../dist/main/main/pipeline.js')
+const { BACKEND_DIR, runPipeline, stopAndWait } = require('../dist/main/main/pipeline.js')
 
 const hasVenv = ['Scripts/python.exe', 'bin/python'].some((p) => fs.existsSync(path.join(BACKEND_DIR, '.venv', p)))
 const skip = process.platform === 'win32' ? 'needs a POSIX shell and process groups' : hasVenv ? 'backend/.venv would be run instead of the stand-in' : false
@@ -30,6 +30,15 @@ case "$SCENARIO" in
   running)  # still detecting
     echo "Detecting joints in /takes/cam0.mp4 (mediapipe)"
     exec sleep 6;;
+  workers)  # still detecting, with a worker of its own holding the pipes
+    echo "Detecting joints in /takes/cam0.mp4 (mediapipe)"
+    sleep 6 &
+    wait;;
+  stubborn) # ignores SIGTERM, and so does its worker (an ignored signal stays ignored in children)
+    trap '' TERM
+    echo "Detecting joints in /takes/cam0.mp4 (mediapipe)"
+    sleep 2 &
+    wait;;
 esac
 `
 const OPTIONS = {
@@ -99,4 +108,37 @@ test('Cancel while the pipeline is still running is a cancel', { skip }, async (
   assert.equal(result.cancelled, true)
   assert.equal(result.error, 'Cancelled')
   assert.ok(ms < 3000, `took ${ms} ms`)
+})
+
+// ---- fix commit 5 of the PR #133 fixes: the app waits for a run to stop before it exits ----------------
+
+/** Starts a scenario and resolves once its first line is out, so the stop comes while it is running. */
+function started(name) {
+  process.env.SCENARIO = name
+  return new Promise((resolve) => {
+    const handle = runPipeline(OPTIONS, (line) => { if (line.startsWith('Detecting')) resolve(handle) }, () => {})
+  })
+}
+
+test('stopping before the app exits waits until the pipeline and its worker are gone', { skip }, async () => {
+  const handle = await started('workers')
+  let result = null
+  handle.done.then((r) => (result = r))
+  const t0 = Date.now()
+  await stopAndWait(handle, 5000)
+  const ms = Date.now() - t0
+  // the run had ended by the time the wait returned: 'close' came, so no process holds the pipes any
+  // more, the worker included
+  assert.notEqual(result, null, 'the wait returned before the run had ended')
+  assert.equal(result.cancelled, true)
+  assert.ok(ms < 3000, `the wait ended when the run did, not at the timeout (took ${ms} ms)`)
+})
+
+test('stopping before the app exits gives up after the timeout when the run will not stop', { skip }, async () => {
+  const handle = await started('stubborn')
+  const t0 = Date.now()
+  await stopAndWait(handle, 300)
+  const ms = Date.now() - t0
+  assert.ok(ms >= 290 && ms < 1500, `waited for the timeout only (took ${ms} ms)`)
+  await handle.done // the stand-in ends by itself after 2 s
 })

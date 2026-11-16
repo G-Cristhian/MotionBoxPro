@@ -7,10 +7,12 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runPipeline, type RunHandle } from './pipeline'
+import { BACKEND_DIR, runCheck, runPipeline, stopAndWait, type RunHandle } from './pipeline'
 import type { RunOptions, VideoFile } from '../shared/types'
 
 let running: RunHandle | null = null
+let quitting = false // a run is being stopped before the app exits
+const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -88,14 +90,24 @@ app.whenReady().then(() => {
   })
 })
 
-// Quit (Cmd+Q, the app menu, the Dock) ends the app without closing the window first, so it must
-// stop a run too: otherwise the pipeline's detection workers keep going with no window, still writing
-// their joints files into the output folder
-app.on('before-quit', () => {
-  running?.cancel()
+/** Stops a run, waiting for it to end (see stopAndWait), then quits. */
+function stopThenQuit(): void {
+  quitting = true
+  const run = running
+  void (run ? stopAndWait(run, STOP_WAIT_MS) : Promise.resolve()).finally(() => app.quit())
+}
+
+// Quit (Cmd+Q, the app menu, the Dock) ends the app without closing the window first, so it must stop
+// a run too, and wait for it: otherwise the pipeline's detection workers keep going with no window,
+// still writing their joints files into the output folder
+app.on('before-quit', (event) => {
+  if (!running || quitting) return
+  event.preventDefault()
+  stopThenQuit()
 })
 
 app.on('window-all-closed', () => {
-  running?.cancel()
-  if (process.platform !== 'darwin') app.quit()
+  // macOS keeps the app open without a window: cancel the run, nothing exits
+  if (process.platform === 'darwin') running?.cancel()
+  else stopThenQuit()
 })

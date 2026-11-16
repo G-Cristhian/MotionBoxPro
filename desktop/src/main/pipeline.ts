@@ -126,6 +126,20 @@ export function runPipeline(
   }
 }
 
+/**
+ * Cancels a run and waits until it has ended (its 'close' event, which comes once every process holding
+ * its output pipes, the detection workers included, has gone) or `timeoutMs` has passed. The app waits on
+ * this before it exits: on Windows the processes it started itself, `taskkill` among them, are ended
+ * with it (libuv puts them in a job object that is closed when the app exits) while the pipeline's own
+ * workers are not, so exiting at once would cut `taskkill` short and leave the workers detecting.
+ */
+export async function stopAndWait(run: RunHandle, timeoutMs: number): Promise<void> {
+  run.cancel()
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([run.done, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))])
+  clearTimeout(timer)
+}
+
 function isRunning(child: ChildProcess): boolean {
   return child.pid !== undefined && child.exitCode === null && child.signalCode === null
 }

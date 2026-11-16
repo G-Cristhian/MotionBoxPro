@@ -124,7 +124,7 @@ export class ProgressTracker {
         metricsPath: this.paths.metrics,
         note: this.paths.metrics
           ? 'Cancel came after the run had finished, so its result is kept.'
-          : 'Cancel came after the skeleton was saved, so the result is kept. The pipeline was stopped while it saved the quality numbers, so they may be missing.',
+          : 'Cancel came after the skeleton was saved, so the result is kept. The pipeline was stopped while it saved the quality numbers, so they may be missing or incomplete.',
       }
     }
     // a person's own Cancel is not a failure: the window shows it as cancelled (renderer/main.ts)

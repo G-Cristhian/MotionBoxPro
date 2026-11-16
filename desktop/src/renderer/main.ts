@@ -1,5 +1,6 @@
 /** The page: pick videos, check them, run, watch the bar, then play the result and read the numbers. */
 import { metricSections, summarise, type RunSummary } from '../shared/metrics'
+import { errorText } from '../shared/errors'
 import { videosAfterStop } from '../shared/progress'
 import type { Backend, CheckResult, Progress, RunOptions, Smoother, VideoFile } from '../shared/types'
 import { BvhViewer } from './viewer'
@@ -236,7 +237,7 @@ checkButton.addEventListener('click', async () => {
   try {
     renderCheck(await backend.checkVideos(chosenVideos(), threshold))
   } catch (e) {
-    renderCheck({ ok: false, videos: [], across: [], output: '', error: e instanceof Error ? e.message : String(e) })
+    renderCheck({ ok: false, videos: [], across: [], output: '', error: errorText(e) })
   } finally {
     offLog()
     checkButton.textContent = 'Check the videos'
@@ -307,7 +308,7 @@ async function startRun(options: RunOptions): Promise<void> {
   try {
     result = await backend.run(options)
   } catch (e) {
-    result = { ok: false, exitCode: null, error: e instanceof Error ? e.message : String(e) }
+    result = { ok: false, exitCode: null, error: errorText(e) }
   } finally {
     offLog()
     offProgress()
@@ -367,10 +368,6 @@ function fmt(t: number): string {
   return t.toFixed(2)
 }
 
-function why(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
-
 /**
  * Shows or hides the skeleton and its play row. They belong to the last good result, so they are hidden
  * while a run goes and after a failure or Cancel, and shown again by the next good one. Hiding also hides
@@ -414,7 +411,7 @@ async function showSkeleton(bvhPath: string | undefined, problem: (text: string)
       // itself is fine, so say where its skeleton is; the next good run tries again
       showTakeResult(false)
       problem(
-        `The skeleton cannot be shown on this computer because 3D drawing (WebGL) could not start: ${why(e)}\n` +
+        `The skeleton cannot be shown on this computer because 3D drawing (WebGL) could not start: ${errorText(e)}\n` +
           `The run itself finished: the skeleton is saved as ${bvhPath}.`,
       )
       return
@@ -431,7 +428,7 @@ async function showSkeleton(bvhPath: string | undefined, problem: (text: string)
     viewer.load(await backend.readText(bvhPath))
   } catch (e) {
     showTakeResult(false)
-    problem(`Could not load ${bvhPath}: ${why(e)}`)
+    problem(`Could not load ${bvhPath}: ${errorText(e)}`)
     return
   }
   clockLabel.textContent = `0.00 / ${fmt(viewer.duration)} s`
@@ -451,7 +448,7 @@ async function showMetrics(metricsPath?: string): Promise<void> {
   } catch (e) {
     const p = document.createElement('p')
     p.className = 'note'
-    p.textContent = `The quality numbers could not be read from ${metricsPath}: ${why(e)}`
+    p.textContent = `The quality numbers could not be read from ${metricsPath}: ${errorText(e)}`
     metricsBox.append(p)
     return
   }
