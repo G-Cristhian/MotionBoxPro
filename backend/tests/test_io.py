@@ -206,3 +206,97 @@ def test_sync_saved_without_videos_reads_back_as_none(tmp_path):
     path = tmp_path / "sync.json"
     io.save_sync(make_sync(), str(path))
     assert io.load_sync(str(path), with_videos=True)[1] is None
+
+
+# ---- scan fixes (2026-11-16) ----
+
+def test_a_directory_in_the_way_is_not_called_damaged(tmp_path):
+    path = tmp_path / "kp.npz"
+    path.mkdir()
+    with pytest.raises(IsADirectoryError):
+        io.load_keypoints(str(path))
+
+
+def test_a_sync_file_of_the_wrong_shape_is_damaged_not_a_crash(tmp_path):
+    path = tmp_path / "sync.json"
+    for text in ('{"clap_time_s": [1.0, 2.0], "common_timestamps": []}', '{"clap_time_s": {"cam0": [1]}, "common_timestamps": []}'):
+        path.write_text(text)
+        with pytest.raises(io.StageFileDamaged):
+            io.load_sync(str(path))
+
+
+def test_the_damaged_message_has_no_error_colon_for_the_desktop_tester(tmp_path):
+    # desktop/src/shared/progress.ts takes any line matching /Error:/ as the run's error
+    path = tmp_path / "sync.json"
+    path.write_text('{"clap')
+    with pytest.raises(io.StageFileDamaged) as e:
+        io.load_sync(str(path))
+    assert "Error:" not in str(e.value) and "JSONDecodeError" in str(e.value)
+
+
+def test_a_killed_save_leaves_a_temporary_file_the_next_save_replaces(tmp_path, monkeypatch):
+    path = tmp_path / "sync.json"
+
+    def killed(fp, write):
+        fp.write(b"half")
+        raise KeyboardInterrupt      # stands in for a kill: below, the cleanup is skipped too
+    monkeypatch.setattr(io, "_write_bytes_then", killed)
+    monkeypatch.setattr(io.os, "unlink", lambda p: None)
+    with pytest.raises(KeyboardInterrupt):
+        io.save_sync(make_sync(), str(path))
+    monkeypatch.undo()
+    assert len(list(tmp_path.iterdir())) == 1               # the leftover
+    io.save_sync(make_sync(), str(path))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["sync.json"]
+
+
+def test_a_long_name_that_fits_on_disk_also_saves(tmp_path):
+    name = "out3d.keypoints." + "v" * (255 - len("out3d.keypoints..npz")) + ".npz"
+    assert len(name) == 255
+    io.save_keypoints(make_keypoints(), str(tmp_path / name))
+    io.load_keypoints(str(tmp_path / name))
+
+
+def test_saves_return_the_checksum_of_what_they_wrote(tmp_path):
+    for save, name in ((lambda p: io.save_sync(make_sync(), p), "s.json"), (lambda p: io.save_rig(make_rig(), p), "c.json"),
+                       (lambda p: io.save_keypoints(make_keypoints(), p), "k.npz")):
+        assert save(str(tmp_path / name)) == io.file_checksum(tmp_path / name)
+
+
+def test_loads_can_return_the_checksum_of_what_they_read(tmp_path):
+    io.save_rig(make_rig(), str(tmp_path / "c.json"))
+    io.save_keypoints(make_keypoints(), str(tmp_path / "k.npz"), {"size": 1, "mtime_ns": 2})
+    rig, sum_rig = io.load_rig(str(tmp_path / "c.json"), with_checksum=True)
+    kp, fingerprint, sum_kp = io.load_keypoints(str(tmp_path / "k.npz"), with_fingerprint=True, with_checksum=True)
+    assert sum_rig == io.file_checksum(tmp_path / "c.json") and len(rig.cameras) == 2
+    assert sum_kp == io.file_checksum(tmp_path / "k.npz") and fingerprint == {"size": 1, "mtime_ns": 2}
+
+
+def test_sync_keeps_its_settings_and_hand_typed_cameras(tmp_path):
+    path = tmp_path / "sync.json"
+    io.save_sync(make_sync(), str(path), {"cam0": {"size": 1, "mtime_ns": 2}},
+                 settings={"signal": "chirp", "threshold": 0.5}, typed_by_hand=["cam1"])
+    sync, info = io.load_sync(str(path), with_info=True)
+    assert info["video_fingerprints"] == {"cam0": {"size": 1, "mtime_ns": 2}}
+    assert info["settings"] == {"signal": "chirp", "threshold": 0.5}
+    assert info["typed_by_hand"] == ["cam1"]
+
+
+def test_the_viewer_json_and_the_bvh_are_saved_whole(tmp_path, monkeypatch):
+    from mocap_pipeline.stage3_rig import bvh_writer
+    out = tmp_path / "out3d.json"
+    io.save_pose3d_json(make_pose(), str(out))
+    before = out.read_bytes()
+
+    def failing(fp, write):
+        fp.write(b"[{")
+        raise OSError("disk full")
+    monkeypatch.setattr(io, "_write_bytes_then", failing)
+    with pytest.raises(OSError):
+        io.save_pose3d_json(make_pose(frames=3), str(out))
+    assert out.read_bytes() == before
+    monkeypatch.setattr(bvh_writer, "write_hierarchy", lambda lines, offsets: None)
+    rotating = [n for n in bvh_writer.RIG_JOINTS if n not in bvh_writer.RIG_END_SITES]
+    with pytest.raises(OSError, match="disk full"):
+        bvh_writer.write_bvh(str(tmp_path / "x.bvh"), None, np.zeros((1, 3)), np.zeros((1, len(rotating), 3)), 30.0)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out3d.json"]

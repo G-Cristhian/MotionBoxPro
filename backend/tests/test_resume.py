@@ -471,3 +471,84 @@ def test_sync_file_timeline_follows_changed_videos(monkeypatch, fake_videos, tmp
     run(fake_videos, tmp_path, resume=True)
     frames = len(io.load_sync(str(out.parent / "out3d.sync.json")).common_timestamps)
     assert frames == len(json.loads(out.read_text())) == 60
+
+
+# ---- scan fixes (2026-11-16) ----
+
+def test_switching_from_clap_to_chirp_searches_again(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp")
+    assert fakes.sync_clap_times[-1] is None
+    assert "out3d.sync.json was made with the clap" in capsys.readouterr().out
+
+
+def test_switching_to_chirp_with_one_video_changed_never_mixes_the_two(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path)                       # clap
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp")
+    assert fakes.searched == [] and fakes.sync_clap_times[-1] is None    # every video, not only cam1
+
+
+def test_a_new_clap_threshold_searches_again(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True, clap_threshold=0.5)
+    assert fakes.sync_clap_times[-1] is None
+    assert "clap threshold" in capsys.readouterr().out
+
+
+def test_same_settings_still_reuse_the_clap_times(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path, sync_signal="chirp", clap_threshold=0.5)
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp", clap_threshold=0.5)
+    assert fakes.sync_clap_times[-1] == [1.0, 1.25]
+
+
+def test_hand_typed_clap_times_are_kept_while_the_videos_are_unchanged(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path, clap_times=[2.0, 2.5])
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.sync_clap_times[-1] == [1.0, 1.25]     # the fake's sync file holds 1.0 and 1.25 for any input
+
+
+def test_replacing_hand_typed_clap_times_says_so(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path, clap_times=[2.0, 2.5])
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True)
+    out = capsys.readouterr().out
+    assert fakes.sync_clap_times[-1] is None
+    assert "clap times typed by hand for cam0, cam1 are replaced by the audio search" in out
+    assert "--sync" in out.split("typed by hand")[1].splitlines()[0]
+
+
+def test_a_different_mediapipe_model_detects_again(fakes, fake_videos, tmp_path, capsys):
+    lite, heavy = tmp_path / "lite.task", tmp_path / "heavy.task"
+    lite.write_bytes(b"small model")
+    heavy.write_bytes(b"a much larger model file")
+    out = tmp_path / "output" / "out3d.json"
+    calib = tmp_path / "output" / "calibration.json"
+    io.save_rig(make_rig(["cam0", "cam1"]), str(calib))
+    for model in (lite, heavy):
+        run_pipeline.run(fake_videos, str(out), model_path=str(model), calibration_path=str(calib),
+                         smoothing=False, bvh=False, jobs=1, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4", "cam0.mp4", "cam1.mp4"]
+    assert "was made with another MediaPipe model (lite.task), detecting again" in capsys.readouterr().out
+
+
+def test_joints_saved_before_the_model_was_recorded_are_kept(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path)                    # model_path "unused.task" does not exist: nothing recorded
+    run(fake_videos, tmp_path, resume=True)
+    assert len(fakes.detect) == 2
+
+
+def test_the_3d_joints_record_the_files_this_run_used_not_what_is_on_disk_later(fakes, fake_videos, tmp_path, monkeypatch):
+    # a second run on the same folder rewrites the sync file while this one calibrates
+    out = run(fake_videos, tmp_path)
+    sync_path = out.parent / "out3d.sync.json"
+    real_load_rig = io.load_rig
+
+    def other_run_meanwhile(path, **kw):
+        io.save_sync(make_sync(frames=6), str(sync_path))
+        return real_load_rig(path, **kw)
+    monkeypatch.setattr(io, "load_rig", other_run_meanwhile)
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True)
+    _, inputs = io.load_pose3d(str(out.parent / "out3d.pose.npz"), with_inputs=True)
+    assert inputs["sync"] != io.file_checksum(sync_path)      # not the other run's file

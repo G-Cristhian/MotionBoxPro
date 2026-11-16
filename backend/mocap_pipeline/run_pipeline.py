@@ -167,15 +167,22 @@ def camera_ids_for(video_paths: list[str]) -> list[str]:
     return stems
 
 
-def _input_checksums(calib_path, sync_path, keypoint_paths: dict) -> dict:
-    """The checksum of every file the 3D joints are made from, by name, as stored in the joints file."""
-    sums = {"calibration": io.file_checksum(calib_path), "sync": io.file_checksum(sync_path)}
-    sums.update({f"keypoints.{cid}": io.file_checksum(p) for cid, p in keypoint_paths.items()})
-    return sums
+def _model_record(detector: str, model_path) -> dict | None:
+    """
+    The MediaPipe model file's name and size, stored with the keypoints so a
+    different --model is noticed on --resume. None for RTMPose (its models are
+    named by --rtmpose-mode) or when the file is not there.
+    """
+    if detector != "mediapipe":
+        return None
+    try:
+        return {"name": Path(model_path).name, "size": int(os.path.getsize(model_path))}
+    except (OSError, TypeError):
+        return None
 
 
 def _describe_inputs(names) -> str:
-    """'the calibration, cam1's joints' for the names _input_checksums uses."""
+    """'the calibration, cam1's joints' for the input names stored with the 3D joints."""
     words = {"calibration": "the calibration", "sync": "the clap times or timeline"}
     return ", ".join(
         words.get(n) or (f"{n[len('keypoints.'):]}'s joints" if n.startswith("keypoints.") else n)
@@ -550,12 +557,16 @@ def _run_stages(
     todo = []
     options = options or {}
     settings = detector_settings(options)
+    model_now = _model_record(detector, model_path)
+    # the checksum of each camera's keypoints file as this run read it, for the 3D joints' record
+    kp_checksums: dict = {}
     for i, (video, cid) in enumerate(zip(video_paths, ids)):
         kp_path = paths["keypoints"][cid]
         saved = None
         if resume and kp_path.exists():
             try:
-                saved, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+                saved, fingerprint, saved_checksum = io.load_keypoints(
+                    str(kp_path), with_fingerprint=True, with_checksum=True)
             except io.StageFileDamaged as e:
                 print(f"{e}, detecting again")
         if saved is not None:
@@ -574,14 +585,22 @@ def _run_stages(
                     f"{kp_path.name} was made with other {detector} settings "
                     f"({fingerprint.get('detector_settings') or 'defaults'}), detecting again"
                 )
+            # files saved before the model was recorded are kept
+            elif fingerprint.get("model") and model_now and fingerprint["model"] != model_now:
+                print(
+                    f"{kp_path.name} was made with another MediaPipe model "
+                    f"({fingerprint['model'].get('name')}), detecting again"
+                )
             else:
                 print(f"Using saved joints for {video} ({kp_path.name})")
                 saved.camera_id = cid
                 keypoints[i] = saved
+                kp_checksums[cid] = saved_checksum
                 continue
         todo.append(
             (video, cid, kp_path, {**io.video_fingerprint(video), "detector": detector,
-                                   **({"detector_settings": settings} if settings else {})})
+                                   **({"detector_settings": settings} if settings else {}),
+                                   **({"model": model_now} if model_now else {})})
         )
 
     if todo:
@@ -640,7 +659,7 @@ def _run_stages(
             raise SystemExit("\n".join(lines))
         for i, (video, cid) in enumerate(zip(video_paths, ids)):
             if keypoints[i] is None:
-                keypoints[i] = io.load_keypoints(str(paths["keypoints"][cid]))
+                keypoints[i], kp_checksums[cid] = io.load_keypoints(str(paths["keypoints"][cid]), with_checksum=True)
                 keypoints[i].camera_id = cid
 
     for cid, kp in zip(ids, keypoints):
@@ -650,44 +669,68 @@ def _run_stages(
         return "keypoints"
 
     # Stage 2a: one shared clock. A saved sync file supplies the clap times
-    # (skipping the audio search) for videos that are unchanged since it was
-    # saved; resampling is cheap and always runs, and the file is rewritten
-    # every time, so its timeline always matches the joints it came from
-    # (same contents give the same checksum, so the 3D joints stay reusable).
+    # (skipping the audio search) while the videos, the sync signal and the
+    # clap threshold are the ones it was made with; resampling is cheap and
+    # always runs, and the file is rewritten every time, so its timeline always
+    # matches the joints it came from (same contents give the same checksum,
+    # so the 3D joints stay reusable).
     sync_path = paths["sync"]
     mark = "chirp" if sync_signal == "chirp" else "clap"
     videos_now = {cid: io.video_fingerprint(v) for v, cid in zip(video_paths, ids)}
+    sync_settings = {"signal": sync_signal, "threshold": float(clap_threshold)}
     clap_source = "audio" if clap_times is None else "given"
+    typed_by_hand = list(ids) if clap_times is not None else []
     search_only = None          # camera ids whose mark is searched for alone; the rest keep saved times
-    saved_sync = saved_videos = None
+    replaced = []               # cameras whose hand-typed time gives way to the audio search
+    saved_sync = info = None
     if clap_times is None and resume and sync_path.exists():
         try:
-            saved_sync, saved_videos = io.load_sync(str(sync_path), with_videos=True)
+            saved_sync, info = io.load_sync(str(sync_path), with_info=True)
         except io.StageFileDamaged as e:
             print(f"{e}, searching for the {mark} again")
     if saved_sync is not None:
+        saved_typed = [cid for cid in (info["typed_by_hand"] or []) if cid in ids]
+        saved_settings = info["settings"] or {}
         if any(cid not in saved_sync.clap_time_s for cid in ids):
             print(f"{sync_path.name} is for different cameras, searching for the {mark} again")
+            replaced = saved_typed
         else:
-            if saved_videos is None:
+            if info["video_fingerprints"] is None:
                 changed = []
                 print(f"{sync_path.name} was saved before it recorded its videos, using its clap times this once")
             else:
-                changed = [cid for cid in ids if saved_videos.get(cid) != videos_now[cid]]
+                changed = [cid for cid in ids if info["video_fingerprints"].get(cid) != videos_now[cid]]
+            # files saved before the settings were recorded count as made with these
+            other = []
+            if saved_settings.get("signal", sync_signal) != sync_signal:
+                other.append(f"the {saved_settings['signal']}")
+            old_threshold = float(saved_settings.get("threshold", clap_threshold))
+            if old_threshold != float(clap_threshold) and set(saved_typed) != set(ids):
+                other.append(f"clap threshold {old_threshold:g} (now {float(clap_threshold):g})")
             names = ", ".join(Path(video_paths[ids.index(cid)]).name for cid in changed)
-            if not changed:
+            if other:
+                print(f"{sync_path.name} was made with {' and '.join(other)}, searching for the {mark} again")
+                replaced = saved_typed
+            elif not changed:
                 clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
                 clap_source = "saved file"
+                typed_by_hand = saved_typed
                 print(f"Using saved clap times from {sync_path.name}")
             elif mark == "chirp" and len(changed) < len(ids):
                 # each chirp is found on its own, against the known sweep
                 search_only = changed
+                typed_by_hand = [cid for cid in saved_typed if cid not in changed]
+                replaced = [cid for cid in saved_typed if cid in changed]
                 print(f"{names} changed since {sync_path.name} was saved, searching for the chirp again "
                       f"in {'it' if len(changed) == 1 else 'them'}; the other videos keep their saved times")
             else:
                 # each clap is cross-checked against camera 0's, so all are found together
                 print(f"{names} changed since {sync_path.name} was saved, searching for the {mark} again"
                       + (" in every video" if len(changed) < len(ids) else ""))
+                replaced = saved_typed
+    if replaced:
+        print(f"The {mark} times typed by hand for {', '.join(replaced)} are replaced by the audio search; "
+              f"to keep yours, give every video's time with --sync")
     try:
         with metrics.time("sync"):
             if search_only:
@@ -704,7 +747,7 @@ def _run_stages(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
             f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
         )
-    io.save_sync(sync_result, str(sync_path), videos_now)
+    sync_checksum = io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)
 
     # api.py takes "Clap at" / "Chirp at", the desktop tester "Clap at", as the end of sync
     print(
@@ -725,7 +768,7 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
-        rig = io.load_rig(str(calib_path))
+        rig, calib_checksum = io.load_rig(str(calib_path), with_checksum=True)
         metrics.record("calibrate.reused_file", str(calib_path))
 
         if len(rig.cameras) != n:
@@ -751,7 +794,7 @@ def _run_stages(
                 rig, rough_pose, performer_height_m, rescale=not from_board
             )
         metrics.record("calibrate.from_board", bool(from_board))
-        io.save_rig(rig, str(calib_path))
+        calib_checksum = io.save_rig(rig, str(calib_path))
 
         print(f"Saved calibration to {calib_path}")
 
@@ -763,10 +806,12 @@ def _run_stages(
 
     # Stage 2c: final 3D joints. Saved before smoothing, since smoothing is the
     # cheap step most likely to be tuned. The file keeps a checksum of every
-    # input file; a resumed run reuses it only while all of them are unchanged
-    # (file times tie within milliseconds and an older file can replace a newer one).
+    # input file, taken when this run read or wrote it; a resumed run reuses it
+    # only while all of them are unchanged (file times tie within milliseconds,
+    # and an older file can replace a newer one).
     pose_path = paths["pose"]
-    inputs = _input_checksums(calib_path, sync_path, paths["keypoints"])
+    inputs = {"calibration": calib_checksum, "sync": sync_checksum,
+              **{f"keypoints.{cid}": kp_checksums[cid] for cid in ids}}
     pose = None
     if resume and pose_path.exists():
         try:
