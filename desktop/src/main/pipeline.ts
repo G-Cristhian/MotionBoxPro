@@ -67,10 +67,23 @@ function commandLine(python: string, args: string[]): string {
   return `$ ${python} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`
 }
 
+/**
+ * Shown to the person (the cancelled panel, the note with a kept result, the box before the app exits)
+ * when the stop could not reach the detection workers: Windows' taskkill would not start, so only the
+ * pipeline itself was ended. The log line from taskkillTree has the system's own error.
+ */
+export const WORKERS_MAY_BE_LEFT =
+  'Windows could not start taskkill, the command that stops the detection workers, so only the pipeline ' +
+  'itself was stopped and its workers may still be running. If python.exe shows in Task Manager, end it ' +
+  'there before you run again: a worker left running keeps writing joints files into the output folder.'
+
 export interface RunHandle {
   done: Promise<RunResult>
-  /** Stops the run. Resolves once the stop command itself has finished (on Windows, `taskkill`). */
-  cancel(): Promise<void>
+  /**
+   * Stops the run. Resolves once the stop command itself has finished (on Windows, `taskkill`), with
+   * WORKERS_MAY_BE_LEFT when it could not reach the detection workers, otherwise undefined.
+   */
+  cancel(): Promise<string | undefined>
 }
 
 export function runPipeline(
@@ -85,6 +98,7 @@ export function runPipeline(
 
   let child: ChildProcess
   let cancelled = false
+  let stopWarning: string | undefined // set when Cancel could not reach the workers (WORKERS_MAY_BE_LEFT)
   const done = new Promise<RunResult>((resolve) => {
     child = nodeSpawn(python, args, {
       cwd: BACKEND_DIR,
@@ -110,40 +124,58 @@ export function runPipeline(
     child.on('exit', (_code, signal) => {
       if (signal && !cancelled) killGroup(child)
     })
-    child.on('close', (code, signal) => resolve(tracker.result(code, cancelled, signal)))
+    child.on('close', (code, signal) => {
+      const result = tracker.result(code, cancelled, signal)
+      resolve(stopWarning ? { ...result, stopWarning } : result)
+    })
   })
 
   return {
     done,
     async cancel() {
-      if (!child) return
+      if (!child) return undefined
       // only a run still going is cancelled: one that had already failed, been killed or finished
       // (its workers may still hold the pipes) keeps its own result and message
       if (isRunning(child)) {
         cancelled = true
-        await killTree(child, onLine)
+        // set before 'close' can come: taskkillTree ends the parent and resolves in the same step, and
+        // these awaits finish (as microtasks) before the parent's exit is seen
+        if (await killTree(child, onLine)) stopWarning = WORKERS_MAY_BE_LEFT
       } else killGroup(child)
+      return stopWarning
     },
   }
 }
 
 /**
  * Cancels a run and waits until it has ended and the stop command has finished, or `timeoutMs` has
- * passed. The run has ended at its 'close' event, which comes once every process holding its output pipes
+ * passed. Resolves with WORKERS_MAY_BE_LEFT when the stop could not reach the workers (known in time).
+ *
+ * `inFlight` is a stop already under way, from a Cancel pressed before the app was asked to exit: the wait
+ * is on that stop then, not on a second one (a second taskkill, or once the pipeline itself has gone, a
+ * stop that does nothing on Windows), and `run` may be null because the run has already ended. The run has ended at its 'close' event, which comes once every process holding its output pipes
  * has gone; on Windows the workers probably do not hold them, so 'close' can follow the parent's exit
  * alone, and waiting for `taskkill` too is what makes sure the workers were reached. The app waits on
  * this before it exits: on Windows the processes it started itself, `taskkill` among them, are ended
  * with it (libuv puts them in a job object that is closed when the app exits) while the pipeline's own
  * workers are not, so exiting at once would cut `taskkill` short and leave the workers detecting.
  */
-export async function stopAndWait(run: RunHandle, timeoutMs: number): Promise<void> {
-  const stopped = run.cancel().catch(() => undefined)
+export async function stopAndWait(
+  run: RunHandle | null,
+  timeoutMs: number,
+  inFlight: Promise<string | undefined> | null = null,
+): Promise<string | undefined> {
+  let warning: string | undefined
+  const stopped = (inFlight ?? run?.cancel() ?? Promise.resolve(undefined))
+    .then((w) => (warning = w))
+    .catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   await Promise.race([
-    Promise.all([run.done, stopped]),
+    Promise.all([run?.done, stopped]),
     new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs))),
   ])
   clearTimeout(timer)
+  return warning
 }
 
 function isRunning(child: ChildProcess): boolean {
@@ -156,17 +188,15 @@ function isRunning(child: ChildProcess): boolean {
  * output pipes open, so the run would never report back, and they would still
  * write their joints files.
  */
-async function killTree(child: ChildProcess, onLine: (line: string) => void): Promise<void> {
-  if (!isRunning(child)) return
-  if (process.platform === 'win32') {
-    await taskkillTree(child.pid!, () => child.kill(), onLine)
-  } else {
-    try {
-      process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
-    } catch {
-      child.kill()
-    }
+async function killTree(child: ChildProcess, onLine: (line: string) => void): Promise<boolean> {
+  if (!isRunning(child)) return false
+  if (process.platform === 'win32') return taskkillTree(child.pid!, () => child.kill(), onLine)
+  try {
+    process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
+  } catch {
+    child.kill()
   }
+  return false
 }
 
 /** Windows' own taskkill, by its full path, so a PATH without System32 still finds it. */
@@ -174,11 +204,17 @@ export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'taskkill.exe')
 }
 
+/** taskkill's exit code when the process was not there (it had just ended by itself): nothing to report. */
+const TASKKILL_NOT_FOUND = 128
+
 /**
  * Windows: ends the pipeline and every process it started (`taskkill /T /F`), resolving once taskkill
  * has exited. taskkill is tried by its full path, then as plain `taskkill` from the PATH. If neither
  * starts, only the pipeline itself can be ended (`killParent`); its detection workers then keep running,
- * so the log says so and how to end them.
+ * so the log says so and how to end them, and the promise resolves true (the caller then tells the
+ * person, see WORKERS_MAY_BE_LEFT). A taskkill that ran but failed (access denied, for one) gets a log
+ * line with its exit code and what it printed; "not found" (exit code 128) is left out, since it only
+ * means the pipeline had already ended.
  */
 export function taskkillTree(
   pid: number,
@@ -186,26 +222,37 @@ export function taskkillTree(
   onLine: (line: string) => void,
   spawn: typeof nodeSpawn = nodeSpawn,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
+): Promise<boolean> {
   const commands = [taskkillPath(env), 'taskkill']
   return new Promise((resolve) => {
     const attempt = (i: number) => {
       let failed = false
+      let output = ''
       const killer = spawn(commands[i], ['/pid', String(pid), '/T', '/F'], { windowsHide: true })
+      const collect = (chunk: Buffer | string) => {
+        if (output.length < 2000) output += chunk.toString()
+      }
+      killer.stdout?.on('data', collect)
+      killer.stderr?.on('data', collect)
       killer.on('error', (e) => {
         failed = true
         if (i + 1 < commands.length) return attempt(i + 1)
-        killParent()
         onLine(
           `Could not start taskkill to stop the detection workers: ${e.message}. ` +
             'The pipeline itself was stopped, but its workers may still be running: ' +
             'if python.exe shows in Task Manager, end it there.',
         )
-        resolve()
+        killParent()
+        resolve(true)
       })
-      // 'exit' can also follow a failed start; only a taskkill that ran counts
-      killer.on('exit', () => {
-        if (!failed) resolve()
+      // 'close' (after its output) can also follow a failed start; only a taskkill that ran counts
+      killer.on('close', (code: number | null) => {
+        if (failed) return
+        if (code !== 0 && code !== TASKKILL_NOT_FOUND && !/not found/i.test(output)) {
+          const said = output.replace(/\s+/g, ' ').trim().slice(0, 500)
+          onLine(`taskkill ended with exit code ${code}${said ? `: ${said}` : ''}`)
+        }
+        resolve(false)
       })
     }
     attempt(0)

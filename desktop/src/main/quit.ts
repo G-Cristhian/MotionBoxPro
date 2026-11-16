@@ -5,6 +5,9 @@
  * Quit during a run starts one stop (see stopAndWait in pipeline.ts) and exits when it is over. A second
  * Quit, or the window closing, while that stop is still going waits on the same stop: exiting then would
  * cut `taskkill` short on Windows and leave the detection workers running.
+ *
+ * When the stop reports that the workers may be left (taskkill would not start), `warn` shows that
+ * before the app exits: the window, where the log would have said it, may already be gone.
  */
 export interface QuitGuard {
   /** For `before-quit`: true when the quit must wait (the caller then calls preventDefault). */
@@ -16,8 +19,13 @@ export interface QuitGuard {
 export function createQuitGuard(deps: {
   /** Whether a run is going. */
   isRunning: () => boolean
-  /** Stops the run and resolves once it has ended or the wait has given up. */
-  stop: () => Promise<void>
+  /**
+   * Stops the run and resolves once it has ended or the wait has given up, with a warning for the
+   * person when the stop could not reach the workers.
+   */
+  stop: () => Promise<string | undefined | void>
+  /** Shows that warning and resolves once the person has read it (a message box). */
+  warn: (text: string) => Promise<void>
   /** Quits the app (app.quit). */
   quit: () => void
 }): QuitGuard {
@@ -28,7 +36,8 @@ export function createQuitGuard(deps: {
     if (stopping) return
     const stop = deps.isRunning() ? deps.stop() : Promise.resolve()
     stopping = stop
-      .catch(() => undefined) // a stop that fails still lets the app exit
+      .then((warning) => (warning ? deps.warn(warning) : undefined))
+      .catch(() => undefined) // a stop or a message box that fails still lets the app exit
       .finally(() => {
         readyToQuit = true
         deps.quit()

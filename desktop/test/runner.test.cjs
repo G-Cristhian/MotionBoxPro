@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { BACKEND_DIR, runPipeline, stopAndWait } = require('../dist/main/main/pipeline.js')
+const { BACKEND_DIR, runPipeline, stopAndWait, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const hasVenv = ['Scripts/python.exe', 'bin/python'].some((p) => fs.existsSync(path.join(BACKEND_DIR, '.venv', p)))
 const skip = process.platform === 'win32' ? 'needs a POSIX shell and process groups' : hasVenv ? 'backend/.venv would be run instead of the stand-in' : false
@@ -60,6 +60,7 @@ test.before(() => {
   if (skip) return
   bin = fs.mkdtempSync(path.join(os.tmpdir(), 'mocap-fake-python-'))
   fs.writeFileSync(path.join(bin, 'python3'), FAKE, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'python'), FAKE, { mode: 0o755 }) // the name used on Windows
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
 })
 test.after(() => {
@@ -141,4 +142,56 @@ test('stopping before the app exits gives up after the timeout when the run will
   const ms = Date.now() - t0
   assert.ok(ms >= 290 && ms < 1500, `waited for the timeout only (took ${ms} ms)`)
   await handle.done // the stand-in ends by itself after 2 s
+})
+
+// ---- fix commit 7: Cancel on Windows, with a stand-in taskkill ------------------------------------------
+// The platform is reported as win32 for these, so runPipeline takes its Windows path (no process group,
+// taskkill). The full-path taskkill (C:\\Windows\\...) does not exist here, so the one on the PATH is used.
+
+/** Runs `fn` with process.platform reading 'win32', and `taskkill` on the PATH doing `script` (or none). */
+async function asWindows(script, fn) {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')
+  const killer = path.join(bin, 'taskkill')
+  if (script) fs.writeFileSync(killer, script, { mode: 0o755 })
+  Object.defineProperty(process, 'platform', { ...real, value: 'win32' })
+  try {
+    return await fn()
+  } finally {
+    Object.defineProperty(process, 'platform', real)
+    fs.rmSync(killer, { force: true })
+  }
+}
+
+// ends the pipeline (args: /pid N /T /F) after a pause, so a stop that does not wait for it shows
+const SLOW_TASKKILL = '#!/bin/sh\nsleep 0.4\nkill -9 "$2"\nexit 0\n'
+
+test('on Windows, Cancel resolves only once taskkill has exited', { skip }, async () => {
+  await asWindows(SLOW_TASKKILL, async () => {
+    const handle = await started('running')
+    const t0 = Date.now()
+    const warning = await handle.cancel()
+    const ms = Date.now() - t0
+    assert.ok(ms >= 350, `Cancel resolved before taskkill had exited (${ms} ms)`)
+    assert.equal(warning, undefined)
+    const result = await handle.done
+    assert.equal(result.cancelled, true)
+    assert.equal(result.stopWarning, undefined)
+  })
+})
+
+test('on Windows, when taskkill cannot start, the run is still stopped and the result says the workers may be left', { skip }, async () => {
+  await asWindows(null, async () => {
+    const lines = []
+    process.env.SCENARIO = 'running'
+    const handle = await new Promise((resolve) => {
+      const h = runPipeline(OPTIONS, (line) => { lines.push(line); if (line.startsWith('Detecting')) resolve(h) }, () => {})
+    })
+    const t0 = Date.now()
+    assert.equal(await handle.cancel(), WORKERS_MAY_BE_LEFT)
+    const result = await handle.done
+    assert.ok(Date.now() - t0 < 3000, 'the pipeline itself was not stopped')
+    assert.equal(result.cancelled, true)
+    assert.equal(result.stopWarning, WORKERS_MAY_BE_LEFT)
+    assert.ok(lines.some((l) => l.startsWith('Could not start taskkill')), 'the log has no line with the system error')
+  })
 })

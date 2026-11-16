@@ -3,19 +3,34 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { stopAndWait, taskkillPath, taskkillTree } = require('../dist/main/main/pipeline.js')
+const { stopAndWait, taskkillPath, taskkillTree, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const ENV = { SystemRoot: 'C:\\Windows' }
 
-/** A stand-in spawn: `plan` says, per call, 'start' (runs and exits after `ms`) or 'fail' (cannot start). */
-function fakeSpawn(plan, ms = 50) {
+/**
+ * A stand-in spawn: `plan` says, per call, 'start' (runs and exits after `ms`) or 'fail' (cannot start);
+ * a started one exits with `code` after printing `said`, as taskkill does ('exit', then 'close').
+ */
+function fakeSpawn(plan, ms = 50, { code = 0, said = '' } = {}) {
   const calls = []
   const spawn = (command, args) => {
     const kind = plan[calls.length]
     calls.push({ command, args })
     const child = new EventEmitter()
-    if (kind === 'fail') setImmediate(() => child.emit('error', Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })))
-    else setTimeout(() => child.emit('exit', 0, null), ms)
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    if (kind === 'fail') {
+      setImmediate(() => {
+        child.emit('error', Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' }))
+        child.emit('close', -2, null) // Node closes a child that never started too
+      })
+    } else {
+      setTimeout(() => {
+        if (said) child.stderr.emit('data', Buffer.from(said))
+        child.emit('exit', code, null)
+        child.emit('close', code, null)
+      }, ms)
+    }
     return child
   }
   return { spawn, calls }
@@ -49,7 +64,8 @@ test('when taskkill cannot start at all, the parent is stopped and the log says 
   const { spawn } = fakeSpawn(['fail', 'fail'])
   const lines = []
   let parentKilled = false
-  await taskkillTree(7, () => (parentKilled = true), (l) => lines.push(l), spawn, ENV)
+  const left = await taskkillTree(7, () => (parentKilled = true), (l) => lines.push(l), spawn, ENV)
+  assert.equal(left, true, 'the caller was not told the workers may be left')
   assert.equal(parentKilled, true)
   assert.equal(lines.length, 1)
   assert.match(lines[0], /^Could not start taskkill to stop the detection workers: spawn taskkill ENOENT\./)
@@ -89,4 +105,57 @@ test('a stop command that fails does not end the wait early or throw', async () 
   }
   await stopAndWait(run, 5000)
   assert.equal(finished, true)
+})
+
+// ---- fix commit 7: the person hears when the workers may be left; Quit waits on a Cancel's stop -------
+
+test('a taskkill that ran reports no leftover workers', async () => {
+  const { spawn } = fakeSpawn(['start'])
+  assert.equal(await taskkillTree(1, () => {}, () => {}, spawn, ENV), false)
+  const { spawn: spawn2 } = fakeSpawn(['fail', 'start'])
+  assert.equal(await taskkillTree(1, () => {}, () => {}, spawn2, ENV), false)
+})
+
+test('a taskkill that ran but failed gets a log line with its exit code and what it printed', async () => {
+  const { spawn } = fakeSpawn(['start'], 20, { code: 1, said: 'ERROR: The process with PID 7 could not be terminated.\r\nReason: Access is denied.\r\n' })
+  const lines = []
+  const left = await taskkillTree(7, () => assert.fail('the parent alone was killed'), (l) => lines.push(l), spawn, ENV)
+  assert.equal(left, false)
+  assert.deepEqual(lines, ['taskkill ended with exit code 1: ERROR: The process with PID 7 could not be terminated. Reason: Access is denied.'])
+})
+
+test('taskkill finding no process (the pipeline had just ended) is not reported', async () => {
+  for (const opts of [{ code: 128, said: 'ERROR: The process "7" not found.' }, { code: 128 }, { code: 0 }]) {
+    const { spawn } = fakeSpawn(['start'], 10, opts)
+    const lines = []
+    await taskkillTree(7, () => {}, (l) => lines.push(l), spawn, ENV)
+    assert.deepEqual(lines, [], `logged for ${JSON.stringify(opts)}`)
+  }
+})
+
+test('the wait passes on the stop warning', async () => {
+  const run = { done: Promise.resolve({ ok: false, cancelled: true }), cancel: async () => WORKERS_MAY_BE_LEFT }
+  assert.equal(await stopAndWait(run, 5000), WORKERS_MAY_BE_LEFT)
+  const quiet = { done: Promise.resolve({ ok: false, cancelled: true }), cancel: async () => undefined }
+  assert.equal(await stopAndWait(quiet, 5000), undefined)
+})
+
+test('a stop already under way (a Cancel) is waited on, not started again', async () => {
+  let cancels = 0
+  let finished = false
+  const inFlight = new Promise((resolve) => setTimeout(() => ((finished = true), resolve(WORKERS_MAY_BE_LEFT)), 150))
+  const run = { done: Promise.resolve({ ok: false, cancelled: true }), cancel: async () => void cancels++ }
+  assert.equal(await stopAndWait(run, 5000, inFlight), WORKERS_MAY_BE_LEFT)
+  assert.equal(finished, true, 'the wait ended before the Cancel\'s stop had finished')
+  assert.equal(cancels, 0, 'a second stop was started')
+})
+
+test('a Cancel\'s stop is waited on after the run itself has ended', async () => {
+  let finished = false
+  const inFlight = new Promise((resolve) => setTimeout(() => ((finished = true), resolve(undefined)), 150))
+  assert.equal(await stopAndWait(null, 5000, inFlight), undefined)
+  assert.equal(finished, true)
+  const t0 = Date.now()
+  await stopAndWait(null, 100, new Promise(() => {}))
+  assert.ok(Date.now() - t0 < 1500, 'a hung Cancel stop held the app past the timeout')
 })

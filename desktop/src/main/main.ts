@@ -12,13 +12,36 @@ import { createQuitGuard } from './quit'
 import type { RunOptions, VideoFile } from '../shared/types'
 
 let running: RunHandle | null = null
+// a Cancel's stop that has not finished yet (on Windows, taskkill can outlast the run's end): Quit waits
+// on it, as exiting would cut taskkill short
+let cancelling: Promise<string | undefined> | null = null
 const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
 // stops a run, waiting for it to end (see stopAndWait), before the app exits; one stop at a time
 const quitGuard = createQuitGuard({
-  isRunning: () => running !== null,
-  stop: () => (running ? stopAndWait(running, STOP_WAIT_MS) : Promise.resolve()),
+  isRunning: () => running !== null || cancelling !== null,
+  stop: () => stopAndWait(running, STOP_WAIT_MS, cancelling),
+  // the window may be gone (closing it is one way to quit), so the warning cannot go in its log
+  warn: async (text) => {
+    await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Mocap backend tester',
+      message: 'The detection workers may still be running',
+      detail: text,
+      buttons: ['OK'],
+    })
+  },
   quit: () => app.quit(),
 })
+
+/** Cancel: stops the run, keeping the stop until it has finished. A Cancel while one is finishing adds nothing. */
+function cancelRun(): void {
+  if (!running || cancelling) return
+  const stop = running.cancel().catch(() => undefined)
+  cancelling = stop
+  void stop.finally(() => {
+    if (cancelling === stop) cancelling = null
+  })
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -77,7 +100,7 @@ ipcMain.handle('run', async (event, options: RunOptions) => {
 })
 
 ipcMain.handle('cancel', async () => {
-  void running?.cancel()
+  cancelRun()
 })
 
 ipcMain.handle('read-text', async (_event, file: string): Promise<string> => {
@@ -105,6 +128,6 @@ app.on('before-quit', (event) => {
 
 app.on('window-all-closed', () => {
   // macOS keeps the app open without a window: cancel the run, nothing exits
-  if (process.platform === 'darwin') running?.cancel()
+  if (process.platform === 'darwin') cancelRun()
   else quitGuard.stopThenQuit()
 })
