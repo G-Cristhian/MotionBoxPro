@@ -287,6 +287,8 @@ async function startRun(options: RunOptions): Promise<void> {
   resultError.classList.remove('note')
   // the previous take's skeleton, play row and runs table stay hidden until this run has a good result
   showTakeResult(false)
+  // and the previous run's quality numbers: a run that finishes without a skeleton must not show them as its own
+  metricsBox.replaceChildren()
   // fresh rows, one per chosen video: a run that stops before its first progress line must not show
   // the previous run's bar and files
   latestProgress = {

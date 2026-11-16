@@ -208,6 +208,10 @@ export class ProgressTracker {
     this.lastFromStderr = fromStderr
     this.read(line, fromStderr)
     if (['calibrating', 'triangulating', 'writing', 'done'].includes(this.stage)) this.pastDetection = true
+    // every video detected (or reused) and the clap search running: detection is over before "Clap at". A
+    // failed video keeps it open: a worker killed for memory fails its video, and there the setting helps
+    const detected = [...this.videos.values()].every((v) => v.state === 'done' || v.state === 'reused')
+    if (this.cameras.length && detected) this.pastDetection = true
   }
 
   private read(line: string, fromStderr: boolean): void {

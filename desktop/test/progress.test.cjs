@@ -470,3 +470,19 @@ test('after a failure a queued video reads "not run", the one being detected "fa
   )
   assert.equal(videos[1].state, 'detecting') // the input is left as it was
 })
+
+test('once every video is detected, a memory kill during the clap search leaves out the setting', () => {
+  const { t } = run([
+    'Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)',
+    'Detecting joints in C:\\takes\\t1\\cam1.mp4 (mediapipe)',
+    'Detected joints in C:\\takes\\t1\\cam0.mp4 (41 s)',
+    'Detected joints in C:\\takes\\t1\\cam1.mp4 (43 s)',
+  ])
+  assert.doesNotMatch(t.result(null, false, 'SIGKILL').error, /Videos detected at once/)
+  // one video still detecting: the setting can help, so it stays
+  const { t: half } = run(['Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)', 'Detected joints in C:\\takes\\t1\\cam0.mp4 (41 s)'])
+  assert.match(half.result(null, false, 'SIGKILL').error, /set Videos detected at once to 1/)
+  // a worker killed for memory fails its video: detection is not "over", so the setting stays
+  const abrupt = 'BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending.'
+  assert.match(failedDetection(abrupt).result(1).error, /set Videos detected at once to 1/)
+})
