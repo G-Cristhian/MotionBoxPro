@@ -1,0 +1,59 @@
+# Plan: resume reuses only what still matches its inputs
+
+Approved 2026-11-16 ("1a 2a 3 yes"), with A for both questions that were open in SPEC.md.
+
+## Changes
+
+`backend/mocap_pipeline/io.py`
+- One `_atomic_write` helper: write to a temporary name in the same folder, then `os.replace`. Every stage save (keypoints, sync, calibration, 3D joints) goes through it.
+- `file_checksum(path)`: SHA-256 of a file's bytes.
+- 3D joints file: also stores `inputs`, the checksum of each input file by role (calibration, sync, keypoints per camera). Loading returns it alongside, like `load_keypoints(with_fingerprint=True)`.
+- Sync file: adds `video_fingerprints`, one per camera (the same size-and-time record the keypoints files keep). New keys only, so `api.py` and older readers still work.
+- Loaders raise one `StageFileDamaged` error for a file that cannot be read (bad zip, bad JSON, missing field), naming the file.
+
+`backend/mocap_pipeline/run_pipeline.py`
+- Stage 1: a damaged keypoints file prints "<file> is damaged (cut short?), detecting again" and is re-detected.
+- Stage 2a: saved clap times are reused only for cameras whose video fingerprint matches; the clap is searched for again for the others (only those videos), and the log names them. An old sync file without fingerprints is trusted once (open question 2). A damaged sync file means searching again. The sync file is rewritten whenever its contents would change (new clap or a different timeline), not otherwise.
+- Stage 2c: the saved 3D joints are reused only if every input's checksum matches the stored one; otherwise the log says which input changed ("calibration changed", "keypoints for cam1 changed", "sync changed", "saved before inputs were recorded"). `_up_to_date` goes away.
+- Existing log line starts stay as they are, so the desktop progress parser keeps working.
+
+`backend/mocap_pipeline/README.md` and `docs/procedures/processing-a-take.md`: the resume section says what is compared.
+
+## Tests (`backend/tests/test_resume.py`, plus `test_io.py` where it fits)
+
+One or more per done check:
+1. Replaced video: re-detected, clap searched for that camera only (the fake records which videos were searched), triangulated again.
+2. Calibration swapped for an older file: triangulated again; the same file touched but unchanged: not triangulated again.
+3. Equal times forced with `os.utime` (no luck needed): triangulated again; the old flaky test run 50 times in stage 5.
+4. Keypoints, sync and joints files cut in half: each stage redone, the run finishes.
+5. Real `synchronise` with clap times given, videos changed to 60 frames: sync file has 60 frames, as does the result.
+6. A save that fails part way (a patched writer that raises): the old file is unchanged and no temporary file is left.
+7. Existing `test_resume_skips_detection_sync_and_triangulation` still passes.
+8. Files saved by main's code (written with today's `save_*` format): joints rebuilt once, sync trusted once and upgraded; `api.py`'s sync and keypoints readers on the new files.
+
+Must keep working: the rest of `backend/tests`, especially `test_resume.py` and `test_api.py`.
+
+## Slices (each: test first, see it fail, code, full backend tests, commit)
+
+1. Atomic saves and the damaged-file error (checks 4, 6).
+2. Input checksums in the 3D joints file, replacing the time comparison (checks 2, 3, 7, part of 8).
+3. Video fingerprints in the sync file; clap searched again only for changed cameras (check 1).
+4. Rewrite the sync file when its timeline changes; old sync files trusted once (checks 5, 8).
+5. README and procedure text.
+
+## Risks
+
+- **Checksumming large keypoints files slows resume.** A 5,400-frame file is a few MB; SHA-256 takes milliseconds. Shows up as a slower "Using saved 3D joints" step; measured in stage 5 on the real take's files.
+- **Searching for the clap for one camera only** could pick a different sound than the original search did for the others. Shows up as a clap time far from the others; the existing cross-check (#119 notes it is weak) still runs.
+- **Merge conflict with `ai/fix-partial-video-read`** in the stage 1 reuse block. Shows up when the second branch merges; resolved by hand.
+- **A teammate's tool reads `out3d.pose.npz` directly.** Only new fields are added, so old readers still work.
+
+## Stage 5 (see it working)
+
+The done checks on the test fakes, plus one real resume on the three-iPhone take already detected on claude-dev (`/var/tmp/mocap-rd-real/`, read only; copied first): replace one video's file time, resume, show the log.
+
+## Cost estimate
+
+About $14 to $20 in all: plan so far about $4; build $6 to $9; stage 5 about $1; scan about $4 to $6 (Sonnet xhigh scan, Opus and Fable checks).
+
+## Changes during the build
