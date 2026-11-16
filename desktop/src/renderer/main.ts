@@ -1,5 +1,6 @@
 /** The page: pick videos, check them, run, watch the bar, then play the result and read the numbers. */
 import { metricSections, summarise, type RunSummary } from '../shared/metrics'
+import { videosAfterStop } from '../shared/progress'
 import type { Backend, CheckResult, Progress, RunOptions, Smoother, VideoFile } from '../shared/types'
 import { BvhViewer } from './viewer'
 
@@ -26,6 +27,8 @@ const resultError = $('result-error')
 const timeSlider = $<HTMLInputElement>('time')
 const clockLabel = $('clock')
 const playButton = $<HTMLButtonElement>('play')
+const viewerBox = $('viewer')
+const transport = $('transport')
 const metricsBox = $('metrics')
 const runsBox = $('runs-box')
 const runsTable = $<HTMLTableElement>('runs')
@@ -271,6 +274,10 @@ function appendLog(line: string): void {
   log.scrollTop = log.scrollHeight
 }
 
+function fileName(path: string): string {
+  return path.replace(/\\/g, '/').split('/').pop() ?? path
+}
+
 async function startRun(options: RunOptions): Promise<void> {
   setupError.textContent = ''
   setup.hidden = true
@@ -278,7 +285,17 @@ async function startRun(options: RunOptions): Promise<void> {
   progressPanel.hidden = false
   log.textContent = ''
   resultError.classList.remove('note')
-  showProgress({ stage: 'starting', fraction: 0, detail: 'Starting the pipeline', videos: [] })
+  // the previous take's skeleton, play row and runs table stay hidden until this run has a good result
+  showTakeResult(false)
+  // fresh rows, one per chosen video: a run that stops before its first progress line must not show
+  // the previous run's bar and files
+  latestProgress = {
+    stage: 'starting',
+    fraction: 0,
+    detail: 'Starting the pipeline',
+    videos: options.videos.map((v) => ({ name: fileName(v), state: 'waiting', detail: '' })),
+  }
+  showProgress(latestProgress)
   $<HTMLButtonElement>('cancel').disabled = false
   lastOptions = options
 
@@ -297,9 +314,7 @@ async function startRun(options: RunOptions): Promise<void> {
 
   if (result.cancelled) {
     // the person's own stop, not a failure: no red, and the log stays as they left it
-    const videos = currentProgress().videos.map((v) =>
-      v.state === 'detecting' || v.state === 'waiting' ? { ...v, state: 'cancelled' as const, detail: '' } : v,
-    )
+    const videos = videosAfterStop(currentProgress().videos, 'cancelled')
     showProgress({ ...currentProgress(), videos, stage: 'cancelled', detail: 'Cancelled' })
     preview.hidden = false
     resultError.classList.add('note')
@@ -310,14 +325,9 @@ async function startRun(options: RunOptions): Promise<void> {
     return
   }
   if (!result.ok) {
+    // videos being detected when the run died did not finish; queued ones never ran (videosAfterStop)
+    const videos = videosAfterStop(currentProgress().videos, 'failed')
     // the first line only: the whole message is in the result box below
-    // videos that were detecting or queued when the run died did not finish; a video that never started
-    // (the run died before detection: bad arguments, a missing model) is not at fault and stays as it was
-    const videos = currentProgress().videos.map((v) =>
-      v.state === 'detecting' || (v.state === 'waiting' && v.detail === 'queued')
-        ? { ...v, state: 'failed' as const, detail: 'stopped' }
-        : v,
-    )
     showProgress({ ...currentProgress(), videos, stage: 'failed', detail: (result.error ?? 'Failed').split('\n')[0] })
     preview.hidden = false
     resultError.textContent = result.error ?? 'The pipeline failed. The log above has the details.'
@@ -355,6 +365,20 @@ function fmt(t: number): string {
   return t.toFixed(2)
 }
 
+/**
+ * Shows or hides the skeleton, its play row and the runs table. They belong to the last good result, so
+ * they are hidden while a run goes and after a failure or Cancel, and shown again by the next good one.
+ */
+function showTakeResult(visible: boolean): void {
+  if (!visible) {
+    viewer?.pause()
+    playButton.textContent = 'Play'
+  }
+  viewerBox.hidden = !visible
+  transport.hidden = !visible
+  runsBox.hidden = !visible || runs.length < 2
+}
+
 async function showResult(bvhPath?: string, metricsPath?: string): Promise<void> {
   preview.hidden = false
   resultError.textContent = ''
@@ -372,8 +396,10 @@ async function showResult(bvhPath?: string, metricsPath?: string): Promise<void>
     return
   }
   try {
+    showTakeResult(true)
     viewer.load(await backend.readText(bvhPath))
   } catch (e) {
+    showTakeResult(false)
     resultError.textContent = `Could not load ${bvhPath}: ${e instanceof Error ? e.message : String(e)}`
     return
   }

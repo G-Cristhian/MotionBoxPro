@@ -396,3 +396,77 @@ test('an unrelated error gets no memory advice', () => {
   const error = failedDetection('RuntimeError: could not open the pose model file').result(1).error
   assert.doesNotMatch(error, /ran out of memory/)
 })
+
+// ---- commit 2 of the PR #133 fixes (2026-11-15 scan, F5 to F7) ------------------------------
+
+const { videosAfterStop } = require('../dist/main/shared/progress.js')
+
+test('memory advice leaves out "Videos detected at once" once detection is over (F6)', () => {
+  // during detection the setting can help, so it stays
+  assert.match(failedDetection('MemoryError: ').result(1).error, /set Videos detected at once to 1/)
+  const killedDuring = failedDetection('MemoryError: ').result(null, false, 'SIGKILL').error
+  assert.match(killedDuring, /set Videos detected at once to 1/)
+  // killed while calibrating, or a Python memory error while triangulating: the setting cannot help
+  const calibrating = run(['Clap at cam0 1.000 s, cam1 0.850 s', 'Calibration started from cam0 and cam1']).t
+  const killed = calibrating.result(null, false, 'SIGKILL').error.split('\n')
+  assert.match(killed[killed.length - 1], /^A process was stopped abruptly, .*: close other programs and run again\.$/)
+  assert.doesNotMatch(killed.join('\n'), /Videos detected at once/)
+  const { t } = run(
+    [
+      'Saved calibration to C:\\out\\calibration.json',
+      'Traceback (most recent call last):',
+      'numpy._core._exceptions._ArrayMemoryError: Unable to allocate 2.00 GiB for an array',
+    ],
+    1,
+  )
+  const python = t.result(1).error.split('\n')
+  assert.match(python[1], /^Python ran out of memory .*: close other programs and run again\.$/)
+  // a later stage that failed (stage "failed") still counts as after detection
+  const failedLate = run(['Saved calibration to C:\\out\\calibration.json', 'FAILED: MemoryError: ']).t
+  assert.doesNotMatch(failedLate.result(1).error, /Videos detected at once/)
+})
+
+test('the memory match covers the other wordings, and stays narrow (F7)', () => {
+  for (const text of [
+    'RuntimeError: std::bad_alloc',
+    'RuntimeError: CUDA out of memory. Tried to allocate 20.00 MiB',
+    '[ONNXRuntimeError] : 6 : RUNTIME_EXCEPTION : Failed to allocate memory for requested buffer of size 4718592',
+    'OSError: [WinError 1455] The paging file is too small for this operation to complete',
+  ]) {
+    const error = failedDetection(text).result(1).error
+    assert.match(error.split('\n').pop(), /^Python ran out of memory/, text)
+  }
+  // "memory" or "alloc" alone is not running out of memory: a looser match would add wrong advice here
+  for (const text of [
+    'OSError: could not memory-map pose_landmarker.task: the file is truncated',
+    "KeyError: 'allocated_frames'",
+  ]) {
+    assert.doesNotMatch(failedDetection(text).result(1).error, /ran out of memory/, text)
+  }
+})
+
+test('after a failure a queued video reads "not run", the one being detected "failed, stopped" (F5)', () => {
+  const videos = [
+    { name: 'cam0.mp4', state: 'done', detail: '41 s' },
+    { name: 'cam1.mp4', state: 'detecting', detail: 'frame 30 of 120' },
+    { name: 'cam2.mp4', state: 'waiting', detail: 'queued' },
+    { name: 'cam3.mp4', state: 'waiting', detail: '' },
+    { name: 'cam4.mp4', state: 'failed', detail: 'ValueError: No frames could be read from video' },
+  ]
+  assert.deepEqual(
+    videosAfterStop(videos, 'failed').map((v) => [v.state, v.detail]),
+    [
+      ['done', '41 s'],
+      ['failed', 'stopped'],
+      ['waiting', 'not run'],
+      ['waiting', ''],
+      ['failed', 'ValueError: No frames could be read from video'],
+    ],
+  )
+  // Cancel: everything unfinished is cancelled, finished and failed videos keep their lines
+  assert.deepEqual(
+    videosAfterStop(videos, 'cancelled').map((v) => v.state),
+    ['done', 'cancelled', 'cancelled', 'cancelled', 'failed'],
+  )
+  assert.equal(videos[1].state, 'detecting') // the input is left as it was
+})

@@ -10,15 +10,36 @@
  */
 import type { Progress, RunResult, Stage, VideoProgress, VideoState } from './types'
 
-const MEMORY_ADVICE =
-  'A process was stopped abruptly, which usually means the computer ran out of memory (if other takes run on this computer, the setup is not the cause): close other programs, or set Videos detected at once to 1, and run again.'
-
+// Memory advice, put under the pipeline's own text. "Videos detected at once" only helps while videos
+// are being detected, so the advice leaves it out once a later stage has started (pastDetection).
+const MEMORY_KILLED =
+  'A process was stopped abruptly, which usually means the computer ran out of memory (if other takes run on this computer, the setup is not the cause)'
 // Python itself (or a library under it) said it ran out of memory: "MemoryError", NumPy's
-// "_ArrayMemoryError: Unable to allocate 1.21 GiB ...", C++'s "std::bad_alloc". No process was stopped,
-// so the advice above would be wrong about how it happened.
-const PYTHON_MEMORY_ADVICE =
-  'Python ran out of memory (if other takes run on this computer, the setup is not the cause): close other programs, or set Videos detected at once to 1, and run again.'
-const PYTHON_OUT_OF_MEMORY = /MemoryError|Unable to allocate|bad_alloc|out of memory/i
+// "_ArrayMemoryError: Unable to allocate 1.21 GiB ...", C++'s "std::bad_alloc", onnxruntime's "Failed to
+// allocate memory for requested buffer", Windows' "The paging file is too small for this operation to
+// complete". No process was stopped, so the line above would be wrong about how it happened.
+const MEMORY_PYTHON = 'Python ran out of memory (if other takes run on this computer, the setup is not the cause)'
+const PYTHON_OUT_OF_MEMORY = /MemoryError|Unable to allocate|Failed to allocate|bad_alloc|out of memory|paging file is too small/i
+
+function memoryAdvice(how: string, pastDetection: boolean): string {
+  return pastDetection
+    ? `${how}: close other programs and run again.`
+    : `${how}: close other programs, or set Videos detected at once to 1, and run again.`
+}
+
+/**
+ * The per-video lines once a run has stopped without finishing. A video that was being detected did
+ * not finish: "failed, stopped" after a failure, "cancelled" after a Cancel. A queued video never ran,
+ * so after a failure it is "waiting, not run", not blamed; a video that never started stays as it was.
+ */
+export function videosAfterStop(videos: VideoProgress[], how: 'failed' | 'cancelled'): VideoProgress[] {
+  return videos.map((v) => {
+    if (how === 'cancelled') return v.state === 'detecting' || v.state === 'waiting' ? { ...v, state: 'cancelled', detail: '' } : v
+    if (v.state === 'detecting') return { ...v, state: 'failed', detail: 'stopped' }
+    if (v.state === 'waiting' && v.detail === 'queued') return { ...v, detail: 'not run' }
+    return v
+  })
+}
 
 const WEIGHTS = { detect: 0.75, sync: 0.05, calibrate: 0.08, triangulate: 0.05, write: 0.07 }
 
@@ -45,6 +66,7 @@ export class ProgressTracker {
   private inTraceback = false
   private inCleanupError = false // an "Exception ignored in ..." block printed while Python shuts down
   private lastFromStderr = false
+  private pastDetection = false // a stage after detection has started: memory advice drops "Videos detected at once"
 
   constructor(videoPaths: string[]) {
     this.videoPaths = videoPaths
@@ -84,14 +106,14 @@ export class ProgressTracker {
       if (exitCode === null && signal) {
         // keep what Python printed before it stopped: a native crash (SIGSEGV, SIGABRT) says why there
         lines.unshift(`The pipeline was stopped by signal ${signal}.`)
-        if (signal === 'SIGKILL') advice = MEMORY_ADVICE
+        if (signal === 'SIGKILL') advice = memoryAdvice(MEMORY_KILLED, this.pastDetection)
       } else if (lines.some((l) => /BrokenProcessPool|terminated abruptly/.test(l))) {
         // a detection worker killed when memory runs out makes every video fail the same way, and the
         // pipeline then blames the setup (run_pipeline.py); the abrupt stop points at memory instead
-        advice = MEMORY_ADVICE
+        advice = memoryAdvice(MEMORY_KILLED, this.pastDetection)
       }
       // at most one memory line: a killed process says more about how it happened than the error text
-      if (!advice && lines.some((l) => PYTHON_OUT_OF_MEMORY.test(l))) advice = PYTHON_MEMORY_ADVICE
+      if (!advice && lines.some((l) => PYTHON_OUT_OF_MEMORY.test(l))) advice = memoryAdvice(MEMORY_PYTHON, this.pastDetection)
       if (advice) lines.push(advice)
       error = lines.join('\n') || `The pipeline exited with code ${exitCode}`
     }
@@ -185,6 +207,7 @@ export class ProgressTracker {
     else this.inTraceback = false
     this.lastFromStderr = fromStderr
     this.read(line, fromStderr)
+    if (['calibrating', 'triangulating', 'writing', 'done'].includes(this.stage)) this.pastDetection = true
   }
 
   private read(line: string, fromStderr: boolean): void {

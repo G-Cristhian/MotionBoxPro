@@ -103,16 +103,31 @@ export function runPipeline(
     }
     if (child.stdout) createInterface({ input: child.stdout }).on('line', feed(false))
     if (child.stderr) createInterface({ input: child.stderr }).on('line', feed(true))
+    // the system stopped the pipeline itself (out of memory, most often): stop its detection workers
+    // too, or they hold the output pipes open, 'close' never comes and the window waits on "detecting"
+    // until Cancel, never showing the signal or the memory advice
+    child.on('exit', (_code, signal) => {
+      if (signal && !cancelled) killGroup(child)
+    })
     child.on('close', (code, signal) => resolve(tracker.result(code, cancelled, signal)))
   })
 
   return {
     done,
     cancel() {
-      cancelled = true
-      if (child) killTree(child)
+      if (!child) return
+      // only a run still going is cancelled: one that had already failed, been killed or finished
+      // (its workers may still hold the pipes) keeps its own result and message
+      if (isRunning(child)) {
+        cancelled = true
+        killTree(child)
+      } else killGroup(child)
     },
   }
+}
+
+function isRunning(child: ChildProcess): boolean {
+  return child.pid !== undefined && child.exitCode === null && child.signalCode === null
 }
 
 /**
@@ -122,15 +137,30 @@ export function runPipeline(
  * write their joints files.
  */
 function killTree(child: ChildProcess): void {
-  if (child.exitCode !== null || child.pid === undefined) return
+  if (!isRunning(child)) return
   if (process.platform === 'win32') {
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => child.kill())
   } else {
     try {
-      process.kill(-child.pid, 'SIGTERM') // the whole group: the child was spawned detached
+      process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
     } catch {
       child.kill()
     }
+  }
+}
+
+/**
+ * Stops whatever is left of the pipeline's process group after the pipeline itself has ended. Outside
+ * Windows the group outlives its leader while a worker is alive, so this reaches the workers. On
+ * Windows `taskkill /T` needs the parent to find the tree, so a parent that has gone cannot be helped
+ * here.
+ */
+function killGroup(child: ChildProcess): void {
+  if (process.platform === 'win32' || child.pid === undefined) return
+  try {
+    process.kill(-child.pid, 'SIGTERM')
+  } catch {
+    // no such group: nothing was left
   }
 }
 

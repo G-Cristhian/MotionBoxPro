@@ -49,6 +49,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
 .viewer { height: 440px; min-height: 240px; background: #0e1116; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; position: relative; }
 .viewer canvas { display: block; }
 .transport { display: flex; align-items: center; gap: 10px; }
+.transport[hidden] { display: none; }
 .transport input[type="range"] { flex: 1; accent-color: var(--accent); }
 .note { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 .note[hidden] { display: none; }
