@@ -81,6 +81,7 @@ Rules:
 - Whoever adds a new row writes its `from` links. The detector writes them when a change alters a decision already on the sheet, instead of editing that row.
 - The matching `to` link on the older row is a pointer, not a judgement, so adding it is allowed on any row, including reviewed ones. This and setting the Feature cell are the only edits permitted on a reviewed row.
 - A row with a `to` link is superseded. It keeps its status as the record of the verdict it received; no separate "superseded" status exists.
+- To close a superseded row nobody has reviewed, a reviewer sets `approved` with a note that starts "Closed as history; superseded by D-NNN" and says what, if anything, still stands, or `rejected` when the row's choice was reversed.
 - Links point only at sheet IDs. Papers and external sources go in the Citation column.
 - IDs stay flat and sequential. Do not encode lineage in the ID.
 
@@ -88,7 +89,7 @@ Rules:
 
 The detector is the GitHub workflow `.github/workflows/design-decisions.yml`. It runs after every push to `main`, whether a pull request merge or a direct push. (GitHub's `push` event cannot drive the Claude action directly, so `push-to-main.yml` runs on the push and the detector runs when it completes.) Each run:
 
-1. Checks out `main`, and merges in the branch `design-decisions/pending` if one exists, so rows found earlier and not yet reviewed are kept. If that merge conflicts with an edit made on `main`, the run drops the branch's version and reviews again from the marker on `main`, so the rows are found again rather than lost.
+1. Checks out `main`, and merges in the branch `design-decisions/pending` if one exists, so rows found earlier and not yet reviewed are kept. If that merge conflicts with an edit made on `main`, the run drops the branch's version and reviews again from the marker on `main`, so the rows are found again rather than lost. Verdicts a reviewer already set on that branch are not kept, so before landing a change that rewrites every row of the sheet (adding a column, for example), merge or close any open review pull request first. A squash merge does not always delete the branch; if `design-decisions/pending` is left behind after its pull request closes, delete it.
 2. Takes the range from the commit recorded in `.last-reviewed` to the head of `main`. If every commit in that range touches only this folder, `.claude/` or `.github/`, there is nothing to review and the run stops here at no cost.
 3. Runs Claude over the range with the procedure below, using the rules in this file and the working rules in `.claude/agents/design-interrogator.md`.
 4. Writes the head of `main` into `.last-reviewed`, and if the sheet changed, pushes the sheet and the marker to `design-decisions/pending` and opens a pull request against `main` titled "[AI] Design decisions found since ...", labelled `design-decision`, with Giancarlo requested as reviewer. While that pull request is open, later runs update it instead of opening another. When nothing was found, nothing is pushed and the marker stays where it was, so the next run looks at the same range plus whatever is new.
