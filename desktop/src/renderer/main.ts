@@ -53,6 +53,9 @@ let choosing = false // a chosen folder is still being read: Run and Check wait 
 let verifying = false // Run or Check is reading the take's folder again before it starts
 let verifyToken = 0 // the latest such read; a newer folder choice ends an older read's wait
 let endVerifyWait: (() => void) | null = null // puts the waiting button's label back
+let droppedPress = false // a folder was chosen while Run or Check read the folder: that press is dropped, and said so
+let runSeq = 0 // bumped by every run and by "Run another take": a Rerun whose folder read ends after either is dropped
+let runActive = false // a run is going: another start is refused before it touches the live run's Cancel or numbers
 let lastRunDir = '' // the folder of the last run, and the exact files it used: Rerun checks they are unchanged
 let lastRunFiles = new Map<string, { bytes: number; modifiedMs: number }>()
 let outDir = ''
@@ -164,11 +167,12 @@ function refreshTake(videos: VideoFile[]): string {
  * after the folder was chosen (fixed after a failed run, say). If the chosen videos changed, the list
  * refreshes as choosing the folder again would (typed clap times clear with their note, the check
  * result hides) and the answer is false: nothing starts, so no time typed for the old file reaches the
- * new one. A change to unticked files only is noted and does not stop it. The list, the clap times and
- * the threshold are taken as they were when the button was pressed: if any of them is edited while the
- * folder is read (two ticks that cancel out included), nothing starts either.
+ * new one. A change to unticked files only is noted and does not stop it. The list, the threshold and
+ * (for Run, which uses them) the clap times are taken as they were when the button was pressed: if any
+ * of them is edited while the folder is read (two ticks that cancel out included), nothing starts either.
+ * A press dropped because a folder was chosen during the read is reported by that choice (droppedPress).
  */
-async function takeStillMatches(button: HTMLButtonElement): Promise<boolean> {
+async function takeStillMatches(button: HTMLButtonElement, usesClapTimes: boolean): Promise<boolean> {
   if (!videoDir) return true
   const dir = videoDir
   const seq = chooseSeq
@@ -207,11 +211,14 @@ async function takeStillMatches(button: HTMLButtonElement): Promise<boolean> {
   if (seq !== chooseSeq || dir !== videoDir) return false
   const edited =
     chosenKey !== key ||
-    $<HTMLInputElement>('clap-times').value !== clapText ||
+    (usesClapTimes && $<HTMLInputElement>('clap-times').value !== clapText) ||
     $<HTMLInputElement>('clap-threshold').value !== thresholdText
   const before = chosenKey
-  // a successful read replaces the note, so an old "Could not read" does not stay above a good list
-  folderError.textContent = refreshTake(videos)
+  // a read that found changes names them; one that found none leaves the note alone (it may say what the
+  // last folder choice added, or that another folder had no videos), except an old "Could not read" for
+  // this folder, which a good read proves out of date
+  const note = refreshTake(videos)
+  if (note || folderError.textContent.startsWith(`Could not read ${dir}:`)) folderError.textContent = note
   renderVideos()
   const folderChanged = chosenKey !== before
   if (!folderChanged && !edited) return true
@@ -219,7 +226,9 @@ async function takeStillMatches(button: HTMLButtonElement): Promise<boolean> {
   if (picked.length && !setupError.textContent) {
     setupError.textContent = folderChanged
       ? 'The videos changed since the folder was read: check the list and the clap times, then press again.'
-      : 'The list, the clap times or the threshold changed while the folder was read: check them, then press again.'
+      : usesClapTimes
+        ? 'The list, the clap times or the threshold changed while the folder was read: check them, then press again.'
+        : 'The list or the threshold changed while the folder was read: check them, then press again.'
   }
   return false
 }
@@ -251,7 +260,8 @@ $('choose').addEventListener('click', async () => {
   folderError.textContent = ''
   choosing = true
   // a Run or Check still reading the old folder gives up: its answer is dropped (seq) and the buttons
-  // follow this choice instead of waiting for it
+  // follow this choice instead of waiting for it; the latest choice says so once it has redrawn the page
+  if (verifying) droppedPress = true
   verifyToken++
   verifying = false
   endVerifyWait?.()
@@ -265,7 +275,10 @@ $('choose').addEventListener('click', async () => {
     videos = await backend.listVideos(dir)
     newOutDir = await backend.defaultOutDir(dir)
   } catch (e) {
-    if (seq === chooseSeq) folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
+    if (seq === chooseSeq) {
+      folderError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
+      reportDroppedPress()
+    }
     return
   } finally {
     // only the latest choice ends the wait: an older one finishing first changes nothing on the page
@@ -280,6 +293,7 @@ $('choose').addEventListener('click', async () => {
     folderError.textContent = refreshTake(videos)
   } else if (!videos.length) {
     folderError.textContent = `No .mov or .mp4 files in ${dir}.${picked.length ? ' The take below is unchanged.' : ''}`
+    reportDroppedPress()
     return
   } else {
     videoDir = dir
@@ -290,7 +304,21 @@ $('choose').addEventListener('click', async () => {
     $<HTMLInputElement>('outdir').value = outDir
   }
   renderVideos()
+  reportDroppedPress()
 })
+
+/**
+ * Says that a Run or Check press was dropped because a folder was chosen while it read the folder.
+ * Called by the latest choice once it has drawn its result (redrawing clears the message beside Run),
+ * so the message is not wiped by the very redraw it explains. With fewer than two ticked it is not
+ * shown: "Pick at least two videos." stays, since it says why Run is off, and an empty list has the
+ * note at the top.
+ */
+function reportDroppedPress(): void {
+  if (!droppedPress) return
+  droppedPress = false
+  if (chosenVideos().length >= 2) setupError.textContent = 'A folder was chosen while the folder was read: press again.'
+}
 
 $('clap-times').addEventListener('input', () => {
   clapNote.textContent = ''
@@ -403,7 +431,7 @@ checkButton.addEventListener('click', async () => {
     return
   }
   setupError.textContent = ''
-  if (!(await takeStillMatches(checkButton))) return
+  if (!(await takeStillMatches(checkButton, false))) return
   // read once, after the folder read: the number the check runs with and the text compared at its end
   const thresholdText = $<HTMLInputElement>('clap-threshold').value
   const checkedThreshold = readClapThreshold()
@@ -465,6 +493,11 @@ function appendLog(line: string): void {
 }
 
 async function startRun(options: RunOptions): Promise<void> {
+  // the main process refuses a second run too, but by then the live run's Cancel and options would be
+  // overwritten here, and its numbers filed under the wrong take
+  if (runActive) return
+  runActive = true
+  runSeq++
   setupError.textContent = ''
   clapNote.textContent = ''
   setup.hidden = true
@@ -485,6 +518,7 @@ async function startRun(options: RunOptions): Promise<void> {
   } finally {
     offLog()
     offProgress()
+    runActive = false
   }
   $<HTMLButtonElement>('cancel').disabled = true
 
@@ -511,12 +545,13 @@ backend.onProgress((p) => {
 
 runButton.addEventListener('click', async () => {
   // a video replaced since the folder was read must not get the clap times typed for the old one
-  if (!(await takeStillMatches(runButton))) return
+  if (!(await takeStillMatches(runButton, true))) return
   const options = readOptions()
   if (typeof options === 'string') {
     setupError.textContent = options
     return
   }
+  if (runActive) return // the files of the run going now stay the ones Rerun checks
   lastRunDir = videoDir ?? ''
   lastRunFiles = new Map(picked.filter((p) => p.use).map((p) => [p.path, { bytes: p.bytes, modifiedMs: p.modifiedMs }]))
   void startRun(options)
@@ -634,23 +669,30 @@ rerunButton.addEventListener('click', async () => {
   // the rerun reuses the clap times and joints of the last run, so its videos must be the same files:
   // one replaced since (re-exported, trimmed) would get times read off the old one
   const label = rerunButton.textContent
+  const seq = runSeq
+  const dir = lastRunDir
+  const files = lastRunFiles
   rerunButton.disabled = true
   rerunButton.textContent = 'Reading the folder…'
   let changed: string[]
   try {
-    const now = new Map((await backend.listVideos(lastRunDir)).map((v) => [v.path, v]))
+    const now = new Map((await backend.listVideos(dir)).map((v) => [v.path, v]))
     changed = videos.filter((path) => {
-      const was = lastRunFiles.get(path)
+      const was = files.get(path)
       const v = now.get(path)
       return !was || !v || v.bytes !== was.bytes || v.modifiedMs !== was.modifiedMs
     })
   } catch (e) {
-    resultError.textContent = `Could not read ${lastRunDir}: ${e instanceof Error ? e.message : String(e)}`
+    if (seq === runSeq) resultError.textContent = `Could not read ${dir}: ${e instanceof Error ? e.message : String(e)}`
     return
   } finally {
     rerunButton.textContent = label
-    rerunButton.disabled = false
+    // after "Run another take" or a new run the button belongs to that run's result: a failed one keeps it off
+    if (seq === runSeq) rerunButton.disabled = false
   }
+  // "Run another take" was pressed while the folder was read: the user left this result, so the Rerun is
+  // dropped, as is one that would start beside (or after) a newer run and file its numbers under this take
+  if (seq !== runSeq) return
   if (changed.length) {
     const names = changed.map((p) => p.split(/[\\/]/).pop()).join(', ')
     resultError.textContent = `${names} changed since this run, so its clap times and joints no longer fit: go back with "Run another take" and run the take again.`
@@ -693,6 +735,7 @@ $('open-folder').addEventListener('click', () => {
 })
 
 $('again').addEventListener('click', () => {
+  runSeq++ // a Rerun still reading its folder is dropped
   viewer?.pause()
   preview.hidden = true
   progressPanel.hidden = true
