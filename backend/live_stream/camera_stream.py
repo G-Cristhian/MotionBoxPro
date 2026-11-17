@@ -15,13 +15,12 @@ import cv2
 import numpy as np
 
 from .detector import create_live_detector, get_best_onnx_device
+from .security import validate_camera_source, validate_safe_id
 
 
 def parse_source(source_val: Union[int, str]) -> Union[int, str]:
-    """Converts numeric string like '0' into integer 0 for local webcam index."""
-    if isinstance(source_val, str) and source_val.strip().isdigit():
-        return int(source_val.strip())
-    return source_val
+    """Validates and converts camera source, disallowing local file paths."""
+    return validate_camera_source(source_val)
 
 
 HARDWARE_LOCK = threading.Lock()
@@ -46,7 +45,7 @@ class CameraWorker:
         jpeg_quality: int = 65,
         recorder: Optional[Any] = None,
     ):
-        self.cam_id = str(cam_id)
+        self.cam_id = validate_safe_id(str(cam_id), field_name="cam_id")
         self.source = parse_source(source)
         self.name = name or (f"Camera {self.source}" if isinstance(self.source, int) else f"Stream {cam_id}")
         self.model_type = model_type  # "mediapipe" or "rtmpose"
@@ -534,7 +533,7 @@ class CameraManager:
         model_variant: str = "full",
         device: str = "auto",
     ) -> bool:
-        cam_id = str(cam_id)
+        cam_id = validate_safe_id(str(cam_id), field_name="cam_id")
         parsed_src = parse_source(source)
         old_worker = None
         with self._lock:

@@ -20,6 +20,8 @@ from typing import Dict, List, Optional, Any, Tuple
 import cv2
 import numpy as np
 
+from live_stream.security import validate_safe_id, validate_calibration_path
+
 logger = logging.getLogger("live_recorder")
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -196,8 +198,12 @@ class LiveRecorder:
 
             now_dt = datetime.now()
             take_id = take_id or f"take_{now_dt:%Y%m%d_%H%M%S}"
+            validate_safe_id(take_id, field_name="take_id")
+            target_dir = (self.base_dir / take_id).resolve()
+            if not target_dir.is_relative_to(self.base_dir.resolve()):
+                raise ValueError(f"take_id path traversal detected: {take_id}")
             self.current_take_id = take_id
-            self.current_take_dir = self.base_dir / take_id
+            self.current_take_dir = target_dir
             self.current_take_dir.mkdir(parents=True, exist_ok=True)
 
             self.start_time = time.time()
@@ -211,10 +217,13 @@ class LiveRecorder:
 
             active_cameras = active_cameras or {}
             for cid, s in active_cameras.items():
+                validate_safe_id(cid, field_name="cam_id")
                 w = s.get("width") or 1280
                 h = s.get("height") or 720
                 fps = s.get("fps") or 30.0
-                video_file = self.current_take_dir / f"{cid}.mp4"
+                video_file = (self.current_take_dir / f"{cid}.mp4").resolve()
+                if not video_file.is_relative_to(self.current_take_dir.resolve()):
+                    raise ValueError(f"cam_id path traversal detected: {cid}")
 
                 self.writers[cid] = CameraVideoWriter(video_file, fps=fps, width=w, height=h)
                 self.frame_counts[cid] = 0
@@ -255,6 +264,7 @@ class LiveRecorder:
         """
         Feeds a newly captured camera frame into recording.
         """
+        validate_safe_id(cam_id, field_name="cam_id")
         if not self.is_recording:
             return
 
@@ -264,7 +274,9 @@ class LiveRecorder:
                 # Lazy initialization for dynamically added cameras
                 if self.current_take_dir:
                     h, w = frame.shape[:2]
-                    v_file = self.current_take_dir / f"{cam_id}.mp4"
+                    v_file = (self.current_take_dir / f"{cam_id}.mp4").resolve()
+                    if not v_file.is_relative_to(self.current_take_dir.resolve()):
+                        raise ValueError(f"cam_id path traversal detected: {cam_id}")
                     writer = CameraVideoWriter(v_file, fps=30.0, width=w, height=h)
                     self.writers[cam_id] = writer
                     self.frame_counts[cam_id] = 0
@@ -384,8 +396,10 @@ class LiveRecorder:
             target_id = take_id or self.current_take_id
             if not target_id:
                 raise ValueError("No take specified to process.")
-
-            take_dir = self.base_dir / target_id
+            validate_safe_id(target_id, field_name="take_id")
+            take_dir = (self.base_dir / target_id).resolve()
+            if not take_dir.is_relative_to(self.base_dir.resolve()):
+                raise ValueError(f"take_id path traversal detected: {target_id}")
             if not take_dir.exists():
                 raise FileNotFoundError(f"Take directory not found: {take_dir}")
 
@@ -423,7 +437,9 @@ class LiveRecorder:
                 try:
                     logger.info("Attempting full multi-camera mocap_pipeline run...")
                     cal_to_use = calibration_path
-                    if not cal_to_use or not Path(cal_to_use).exists():
+                    if cal_to_use:
+                        cal_to_use = str(validate_calibration_path(cal_to_use, self.base_dir))
+                    elif not cal_to_use or not Path(cal_to_use).exists():
                         default_cal = BACKEND_DIR / "output" / "calibration.json"
                         if default_cal.exists():
                             cal_to_use = str(default_cal)

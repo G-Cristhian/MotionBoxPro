@@ -278,7 +278,11 @@ export function StreamingPage() {
 
   // T-Pose recalibration handler
   const handleTriggerTPose = async () => {
-    await fetch(`${API_URL}/api/live/tpose/force`, { method: 'POST' })
+    await fetch(`${API_URL}/api/live/tpose/force`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
   }
 
   // Process take handoff to pipeline

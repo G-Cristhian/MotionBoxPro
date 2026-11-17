@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Depends, Body, Request
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from pydantic import BaseModel
 
@@ -26,6 +26,14 @@ from .triangulate_live import LiveTriangulator
 from .live_recorder import LiveRecorder
 from .auto_tpose import AutoTPoseCalibrator
 from .root_tracker import RootTracker
+from .security import (
+    is_allowed_origin,
+    is_valid_session,
+    validate_safe_id,
+    validate_camera_source,
+    validate_calibration_path,
+    verify_csrf_and_origin,
+)
 
 logger = logging.getLogger("live_stream")
 
@@ -104,6 +112,18 @@ class ProcessTakeRequest(BaseModel):
     clap_times: Optional[List[float]] = None
 
 
+class TPoseResetRequest(BaseModel):
+    pass
+
+
+class TPoseForceRequest(BaseModel):
+    pass
+
+
+class RecenterRequest(BaseModel):
+    pass
+
+
 async def broadcast_message(msg: dict):
     dead = []
     for ws in list(active_websockets):
@@ -146,32 +166,42 @@ def get_active():
     return {"cameras": camera_manager.get_all_snapshots()}
 
 
-@router.post("/cameras/add")
+@router.post("/cameras/add", dependencies=[Depends(verify_csrf_and_origin)])
 async def add_camera_endpoint(req: AddCameraRequest):
+    try:
+        safe_cam_id = validate_safe_id(req.cam_id, field_name="cam_id")
+        safe_source = validate_camera_source(req.source)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     m_type = req.model_type or current_model_type
     m_variant = req.model_variant or current_model_variant
     dev = req.device or current_device
     ok = await asyncio.to_thread(
         camera_manager.add_camera,
-        cam_id=req.cam_id,
-        source=req.source,
+        cam_id=safe_cam_id,
+        source=safe_source,
         name=req.name or "",
         model_type=m_type,
         model_variant=m_variant,
         device=dev,
     )
-    await broadcast_message({"type": "camera_added", "cam_id": req.cam_id, "source": str(req.source)})
-    return {"ok": ok, "cam_id": req.cam_id}
+    await broadcast_message({"type": "camera_added", "cam_id": safe_cam_id, "source": str(safe_source)})
+    return {"ok": ok, "cam_id": safe_cam_id}
 
 
-@router.post("/cameras/remove")
+@router.post("/cameras/remove", dependencies=[Depends(verify_csrf_and_origin)])
 async def remove_camera_endpoint(req: RemoveCameraRequest):
-    ok = await asyncio.to_thread(camera_manager.remove_camera, req.cam_id)
-    await broadcast_message({"type": "camera_removed", "cam_id": req.cam_id})
-    return {"ok": ok, "cam_id": req.cam_id}
+    try:
+        safe_cam_id = validate_safe_id(req.cam_id, field_name="cam_id")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    ok = await asyncio.to_thread(camera_manager.remove_camera, safe_cam_id)
+    await broadcast_message({"type": "camera_removed", "cam_id": safe_cam_id})
+    return {"ok": ok, "cam_id": safe_cam_id}
 
 
-@router.post("/model/engine")
+@router.post("/model/engine", dependencies=[Depends(verify_csrf_and_origin)])
 async def set_model_engine_endpoint(req: ModelEngineRequest):
     global current_model_type, current_model_variant, current_device
     current_model_type = req.model_type
@@ -202,24 +232,28 @@ async def set_model_engine_endpoint(req: ModelEngineRequest):
     return {"ok": True, "model_type": current_model_type, "variant": current_model_variant, "device": current_device}
 
 
-@router.post("/calibration/load")
+@router.post("/calibration/load", dependencies=[Depends(verify_csrf_and_origin)])
 def load_calibration_endpoint(req: CalibrationRequest):
-    ok = triangulator.load_calibration(req.path)
+    try:
+        safe_path = validate_calibration_path(req.path, live_recorder.base_dir)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    ok = triangulator.load_calibration(str(safe_path))
     if not ok:
         raise HTTPException(status_code=400, detail="Failed to load calibration file")
     return {"ok": True, "calibrated": True}
 
 
-@router.post("/tpose/reset")
-async def reset_tpose_endpoint():
+@router.post("/tpose/reset", dependencies=[Depends(verify_csrf_and_origin)])
+async def reset_tpose_endpoint(req: TPoseResetRequest = Body(default_factory=TPoseResetRequest)):
     auto_tpose_calibrator.reset()
     root_tracker.reset_anchor()
     await broadcast_message({"type": "tpose_reset"})
     return {"ok": True}
 
 
-@router.post("/tpose/force")
-async def force_tpose_endpoint():
+@router.post("/tpose/force", dependencies=[Depends(verify_csrf_and_origin)])
+async def force_tpose_endpoint(req: TPoseForceRequest = Body(default_factory=TPoseForceRequest)):
     res = auto_tpose_calibrator.force_calibrate()
     if res:
         cam_kps = {cid: s["landmarks_2d"] for cid, s in camera_manager.get_all_snapshots().items() if s.get("landmarks_2d")}
@@ -233,15 +267,15 @@ async def force_tpose_endpoint():
     return {"ok": False, "error": "No frames buffered"}
 
 
-@router.post("/recenter")
-async def recenter_origin_endpoint():
+@router.post("/recenter", dependencies=[Depends(verify_csrf_and_origin)])
+async def recenter_origin_endpoint(req: RecenterRequest = Body(default_factory=RecenterRequest)):
     triangulator.recenter()
     root_tracker.reset_anchor()
     await broadcast_message({"type": "origin_recentered"})
     return {"ok": True}
 
 
-@router.post("/root_motion")
+@router.post("/root_motion", dependencies=[Depends(verify_csrf_and_origin)])
 async def set_root_motion_endpoint(req: RootMotionRequest):
     root_tracker.mode = req.mode
     root_tracker.reset_anchor()
@@ -251,9 +285,13 @@ async def set_root_motion_endpoint(req: RootMotionRequest):
 
 @router.get("/stream/{cam_id}")
 def mjpeg_stream(cam_id: str):
-    worker = camera_manager.get_camera(cam_id)
+    try:
+        safe_cam_id = validate_safe_id(cam_id, field_name="cam_id")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    worker = camera_manager.get_camera(safe_cam_id)
     if not worker:
-        raise HTTPException(status_code=404, detail=f"Camera {cam_id} not found")
+        raise HTTPException(status_code=404, detail=f"Camera {safe_cam_id} not found")
 
     def frame_generator():
         while worker.status in ("running", "starting", "initializing"):
@@ -272,42 +310,53 @@ def mjpeg_stream(cam_id: str):
 # Recording Endpoints
 # ==============================================================================
 
-@router.post("/recording/start")
-async def start_recording_endpoint(req: Optional[StartRecordingRequest] = None):
-    take_id = req.take_id if req else None
+@router.post("/recording/start", dependencies=[Depends(verify_csrf_and_origin)])
+async def start_recording_endpoint(req: StartRecordingRequest = Body(default_factory=StartRecordingRequest)):
+    take_id = req.take_id
+    if take_id:
+        try:
+            validate_safe_id(take_id, field_name="take_id")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     active_cams = camera_manager.get_all_snapshots()
     if not active_cams:
         raise HTTPException(status_code=400, detail="No active cameras available to record")
 
-    res = live_recorder.start_recording(take_id=take_id, active_cameras=active_cams)
+    try:
+        res = live_recorder.start_recording(take_id=take_id, active_cameras=active_cams)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     await broadcast_message({"type": "recording_started", **res})
     return res
 
 
-@router.post("/recording/stop")
-async def stop_recording_endpoint(req: Optional[StopRecordingRequest] = None):
+@router.post("/recording/stop", dependencies=[Depends(verify_csrf_and_origin)])
+async def stop_recording_endpoint(req: StopRecordingRequest = Body(default_factory=StopRecordingRequest)):
     res = live_recorder.stop_recording()
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error", "Failed to stop recording"))
 
     await broadcast_message({"type": "recording_stopped", **res})
 
-    auto_process = req.auto_process if req is not None else False
+    auto_process = req.auto_process
     if auto_process and res.get("take_id"):
-        height = req.performer_height_m if (req and req.performer_height_m) else 1.75
-        smoother = req.smoother if (req and req.smoother) else "savgol"
-        clap_times = req.clap_times if req else None
+        height = req.performer_height_m or 1.75
+        smoother = req.smoother or "savgol"
+        clap_times = req.clap_times
         cal_path = triangulator.calibration_path
 
         await broadcast_message({"type": "processing_started", "take_id": res["take_id"]})
-        proc_res = await asyncio.to_thread(
-            live_recorder.process_take,
-            take_id=res["take_id"],
-            calibration_path=cal_path,
-            performer_height_m=height,
-            smoother=smoother,
-            clap_times=clap_times,
-        )
+        try:
+            proc_res = await asyncio.to_thread(
+                live_recorder.process_take,
+                take_id=res["take_id"],
+                calibration_path=cal_path,
+                performer_height_m=height,
+                smoother=smoother,
+                clap_times=clap_times,
+            )
+        except ValueError as e:
+            proc_res = {"ok": False, "error": str(e), "take_id": res["take_id"]}
         res["processing"] = proc_res
         if proc_res.get("ok"):
             await broadcast_message({"type": "processing_completed", **proc_res})
@@ -317,18 +366,31 @@ async def stop_recording_endpoint(req: Optional[StopRecordingRequest] = None):
     return res
 
 
-@router.post("/recording/process")
+@router.post("/recording/process", dependencies=[Depends(verify_csrf_and_origin)])
 async def process_take_endpoint(req: ProcessTakeRequest):
+    if req.take_id:
+        try:
+            validate_safe_id(req.take_id, field_name="take_id")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     cal_path = req.calibration_path or triangulator.calibration_path
+    if cal_path:
+        try:
+            cal_path = str(validate_calibration_path(cal_path, live_recorder.base_dir))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     await broadcast_message({"type": "processing_started", "take_id": req.take_id})
-    proc_res = await asyncio.to_thread(
-        live_recorder.process_take,
-        take_id=req.take_id,
-        calibration_path=cal_path,
-        performer_height_m=req.performer_height_m or 1.75,
-        smoother=req.smoother or "savgol",
-        clap_times=req.clap_times,
-    )
+    try:
+        proc_res = await asyncio.to_thread(
+            live_recorder.process_take,
+            take_id=req.take_id,
+            calibration_path=cal_path,
+            performer_height_m=req.performer_height_m or 1.75,
+            smoother=req.smoother or "savgol",
+            clap_times=req.clap_times,
+        )
+    except ValueError as e:
+        proc_res = {"ok": False, "error": str(e), "take_id": req.take_id}
     if proc_res.get("ok"):
         await broadcast_message({"type": "processing_completed", **proc_res})
     else:
@@ -353,6 +415,12 @@ def list_recordings_endpoint():
 
 async def handle_desktop_ws(websocket: WebSocket):
     global current_model_type, current_model_variant, current_device, filter_enabled
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        logger.warning(f"Rejected desktop WebSocket connection from unauthorized origin: {origin}")
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+
     await websocket.accept()
     logger.info("Live desktop WebSocket client connected")
 
@@ -386,9 +454,16 @@ async def handle_desktop_ws(websocket: WebSocket):
                 await websocket.send_json({"type": "devices", "devices": devs})
 
             elif action == "add_camera":
-                cam_id = msg.get("cam_id", f"cam_{int(time.time())}")
-                source = msg.get("source", 0)
+                raw_cam_id = msg.get("cam_id", f"cam_{int(time.time())}")
+                raw_source = msg.get("source", 0)
                 name = msg.get("name", "")
+                try:
+                    cam_id = validate_safe_id(str(raw_cam_id), field_name="cam_id")
+                    source = validate_camera_source(raw_source)
+                except ValueError as e:
+                    await websocket.send_json({"type": "error", "message": str(e)})
+                    continue
+
                 await asyncio.to_thread(
                     camera_manager.add_camera,
                     cam_id=cam_id,
@@ -401,8 +476,13 @@ async def handle_desktop_ws(websocket: WebSocket):
                 await websocket.send_json({"type": "camera_added", "cam_id": cam_id})
 
             elif action == "remove_camera":
-                cam_id = msg.get("cam_id")
-                if cam_id:
+                raw_cam_id = msg.get("cam_id")
+                if raw_cam_id:
+                    try:
+                        cam_id = validate_safe_id(str(raw_cam_id), field_name="cam_id")
+                    except ValueError as e:
+                        await websocket.send_json({"type": "error", "message": str(e)})
+                        continue
                     await asyncio.to_thread(camera_manager.remove_camera, cam_id)
                     await websocket.send_json({"type": "camera_removed", "cam_id": cam_id})
 
@@ -460,13 +540,31 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
     Receives JPEG image frames over WebSocket, decodes them, and pushes them
     into the CameraManager's virtual camera worker.
     """
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        logger.warning(f"Rejected ingest WebSocket connection from unauthorized origin: {origin}")
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+
+    if not is_valid_session(session_id):
+        logger.warning(f"Rejected ingest WebSocket with invalid session_id: {session_id}")
+        await websocket.close(code=1008, reason="Invalid or inactive session_id")
+        return
+
+    try:
+        safe_cam_id = validate_safe_id(cam_id, field_name="cam_id")
+    except ValueError as e:
+        logger.warning(f"Rejected ingest WebSocket with invalid cam_id: {cam_id}")
+        await websocket.close(code=1008, reason="Invalid cam_id")
+        return
+
     await websocket.accept()
-    cam_name = name or (f"Browser ({cam_id})" if cam_id.startswith("browser_") else f"Phone ({cam_id})")
-    logger.info(f"Frame ingest client connected for session '{session_id}', cam_id '{cam_id}', name '{cam_name}'")
+    cam_name = name or (f"Browser ({safe_cam_id})" if safe_cam_id.startswith("browser_") else f"Phone ({safe_cam_id})")
+    logger.info(f"Frame ingest client connected for session '{session_id}', cam_id '{safe_cam_id}', name '{cam_name}'")
 
     # Automatically add or re-activate virtual camera worker
     camera_manager.add_camera(
-        cam_id=cam_id,
+        cam_id=safe_cam_id,
         source="websocket",
         name=cam_name,
         model_type=current_model_type,

@@ -17,6 +17,10 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "electron": "^45.2.3"
+    "electron": "^45.2.3",
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "three": "^0.186.1"
   }
 }

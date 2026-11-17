@@ -30,6 +30,12 @@ from .triangulate_live import LiveTriangulator
 from .live_recorder import LiveRecorder
 from .auto_tpose import AutoTPoseCalibrator
 from .root_tracker import RootTracker
+from live_stream.security import (
+    is_allowed_origin,
+    validate_safe_id,
+    validate_camera_source,
+    validate_calibration_path,
+)
 
 logger = logging.getLogger("live_stream_server")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -159,19 +165,24 @@ def get_active():
 
 @app.post("/api/cameras/add")
 async def add_camera_endpoint(req: AddCameraRequest):
+    try:
+        safe_cam_id = validate_safe_id(req.cam_id, field_name="cam_id")
+        safe_src = validate_camera_source(req.source)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     m_type = req.model_type or current_model_type
     m_variant = req.model_variant or current_model_variant
     dev = req.device or current_device
     ok = await asyncio.to_thread(
         camera_manager.add_camera,
-        cam_id=req.cam_id,
-        source=req.source,
+        cam_id=safe_cam_id,
+        source=safe_src,
         name=req.name or "",
         model_type=m_type,
         model_variant=m_variant,
         device=dev,
     )
-    return {"ok": ok, "cam_id": req.cam_id}
+    return {"ok": ok, "cam_id": safe_cam_id}
 
 
 @app.post("/api/cameras/remove")
@@ -214,7 +225,11 @@ async def set_model_engine_endpoint(req: ModelEngineRequest):
 
 @app.post("/api/calibration/load")
 def load_calibration_endpoint(req: CalibrationRequest):
-    ok = triangulator.load_calibration(req.path)
+    try:
+        safe_path = validate_calibration_path(req.path, live_recorder.base_dir)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    ok = triangulator.load_calibration(str(safe_path))
     if not ok:
         raise HTTPException(status_code=400, detail="Failed to load calibration file")
     return {"ok": True, "calibrated": True}
@@ -392,6 +407,11 @@ def get_gui_style():
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     global current_model_type, current_model_variant, current_device, filter_enabled
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        logger.warning(f"Rejected WebSocket connection from unauthorized origin: {origin}")
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
     await websocket.accept()
     logger.info("WebSocket client connected. Preparing initial setup packet...")
 

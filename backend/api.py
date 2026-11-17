@@ -63,6 +63,7 @@ from live_stream import (
     start_live_broadcast,
     shutdown_live_stream,
 )
+from live_stream.security import is_allowed_origin, is_valid_session, validate_safe_id
 
 try:
     from python_multipart.multipart import MultipartParser, parse_options_header
@@ -319,11 +320,27 @@ app.include_router(live_router)
 
 @app.websocket("/ws/live")
 async def websocket_live_endpoint(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
     await handle_desktop_ws(websocket)
 
 
 @app.websocket("/ws/live/ingest/{session_id}/{cam_id}")
 async def websocket_live_ingest_endpoint(websocket: WebSocket, session_id: str, cam_id: str):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    if not is_valid_session(session_id):
+        await websocket.close(code=1008, reason="Invalid or inactive session_id")
+        return
+    try:
+        validate_safe_id(cam_id, field_name="cam_id")
+    except ValueError:
+        await websocket.close(code=1008, reason="Invalid cam_id")
+        return
     name = websocket.query_params.get("name")
     await handle_phone_ingest_ws(websocket, session_id, cam_id, name=name)
 
