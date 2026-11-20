@@ -4,7 +4,8 @@ The web app, grown from a React prototype of the screens in `refs/Hybrid-Mocap-S
 and Motion Library screens were dropped). Cameras, rig parts
 and saved devices are mocked in `src/lib/data.ts`. Login, projects, motions, their versions
 and recordings come from the Django API (`src/lib/auth.ts`, `projects.ts`, `motions.ts`,
-`recordings.ts`), at `VITE_DJANGO_URL` or http://localhost:8000. The Supabase upload code
+`recordings.ts`), at `VITE_DJANGO_URL` or http://localhost:8000. The live-stream pages
+talk to the FastAPI server (`src/lib/api.ts`), at `VITE_API_URL` or http://localhost:8000. The Supabase upload code
 (`src/lib/clips.ts`) is still in the tree but nothing imports it.
 
 ## Run it
@@ -16,7 +17,8 @@ npm run dev      # http://localhost:5173
 ```
 
 Every page but the landing and sign-in ones needs the Django backend running first
-([mac-setup.md](../docs/procedures/mac-setup.md) step 5). On Windows, in PowerShell
+([mac-setup.md](../docs/procedures/mac-setup.md) step 5). `/streaming` and `/stream/cam` also need
+`backend/api.py`, on another port than Django's, with `VITE_API_URL` pointing at it. On Windows, in PowerShell
 ([windows-setup.md](../docs/procedures/windows-setup.md) step 5):
 
 ```
@@ -34,7 +36,8 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | --- | --- | --- |
 | `/` | — | Landing page for visitors; a logged-in user skips it. |
 | `/login`, `/register`, `/forgot-password`, `/reset-password/:uid/:token` | — | Auth pages, against the Django accounts API. |
-| `/streaming` | 4 | Capture setup, camera monitor grid, connection alert. `Cameras` tab lists the rig. |
+| `/streaming` | 4 | Live capture through the FastAPI server: setup, camera monitor grid or 3D view, a fewer-than-two-cameras alert. `Cameras` tab lists the connected cameras. |
+| `/stream/cam` | — | The phone camera page the QR code opens; it streams the phone's camera to the FastAPI server. |
 | `/projects` | 5 | Project cards and a New project dialog. |
 | `/projects/:projectId` | — | One project's motions and a New motion dialog. |
 | `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Rig / Cameras / Streaming / Export inspector. |
@@ -42,7 +45,7 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/recordings` | — | The user's recordings, with upload. `/recordings/new` mocks recording from one camera (a timer, no camera access); `/recordings/:recordingId` plays one. `/record` redirects to `/recordings/new`. |
 | `/settings/:section` | 8 | Settings. `accessibility` is the screen in the deck; `devices`, `calibration` and `api` are the other three sections in the sidebar. |
 
-Every route except `/` and the auth pages needs a logged-in user. Anything not routed falls through to a friendly not-found page.
+Every route except `/`, `/stream/cam` and the auth pages needs a logged-in user. Anything not routed falls through to a friendly not-found page.
 
 ## 3D viewer (motion workspace)
 
@@ -62,8 +65,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 ## What is interactive
 
 - Every nav link, card, breadcrumb and back link routes for real.
-- **Streaming** — start/stop a take (the timer runs), switch Quad / Split / Single layouts, reconnect
-  camera 3, dismiss the alert.
+- **Streaming** — add and remove cameras (browser, server USB, phone by QR code, stream address), record
+  and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
   stay in sync), toggle the legend to dim a motion source, scrub and play the transport, add a recording,
   switch to the Cameras, Streaming and Export tabs.
@@ -94,6 +97,6 @@ and `public/favicon.svg`.
 
 ## Not built yet
 
-Live video in the camera tiles; recording on `/recordings/new` (a timer only); the Cameras tab,
-Start streaming, Export take and Manual edit on the motion page, which are placeholders; start/stop
-on the Streaming page (a timer only); the keyboard shortcuts the help menu lists.
+Recording on `/recordings/new` (a timer only); the Cameras tab,
+Start streaming, Export take and Manual edit on the motion page, which are placeholders; the keyboard
+shortcuts the help menu lists.

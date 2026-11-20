@@ -119,7 +119,7 @@ def test_websocket_ingest_accepts_valid_session(client):
     "/api/live/recenter",
 ])
 def test_post_endpoints_reject_form_posts(client, endpoint):
-    """Plain cross-site HTML form posts (url-encoded or multipart) must be rejected."""
+    """Plain cross-site HTML form posts (url-encoded or plain text) must be rejected."""
     # 1. URL encoded form post
     res_form = client.post(
         endpoint,
