@@ -37,6 +37,7 @@ const runsTable = $<HTMLTableElement>('runs')
 const rerunButton = $<HTMLButtonElement>('rerun-smoother')
 const RERUN_LABEL = rerunButton.textContent ?? ''
 const READ_FAILED = "Could not read the take's folder (see the message at the top)."
+const THRESHOLD_RANGE = 'The clap threshold must be above 0 and at most 10.'
 
 if (!inElectron) $('python-note').textContent = 'browser preview with a mocked pipeline'
 
@@ -301,7 +302,9 @@ $('choose').addEventListener('click', async () => {
   const seq = ++chooseSeq
   folderError.textContent = ''
   // the pointer to the top message goes with it: whatever shows there next is about this choice
-  if (setupError.textContent === READ_FAILED) setupError.textContent = ''
+  // with fewer than two ticked, "Pick at least two videos." comes back: it says why Run is off, and a
+  // choice that fails or finds no videos does not redraw the list to put it back
+  if (setupError.textContent === READ_FAILED) setupError.textContent = picked.length && chosenVideos().length < 2 ? 'Pick at least two videos.' : ''
   if (checkError.textContent === READ_FAILED) checkError.textContent = ''
   choosing = true
   // a Run or Check still reading the old folder gives up: its answer is dropped (seq) and the buttons
@@ -382,6 +385,9 @@ $('clap-times').addEventListener('input', () => {
 $('clap-threshold').addEventListener('input', () => {
   // a check result was made with the old threshold
   checkBox.hidden = true
+  // the range message was about the old value; the next Check press says it again if it still applies
+  // ("check again" stays: the dropped result is still not shown)
+  if (checkError.textContent === THRESHOLD_RANGE) checkError.textContent = ''
 })
 
 function updateHeightNote(): void {
@@ -392,7 +398,7 @@ updateHeightNote()
 
 function readClapThreshold(): number | string {
   const t = Number($<HTMLInputElement>('clap-threshold').value)
-  return t > 0 && t <= 10 ? t : 'The clap threshold must be above 0 and at most 10.'
+  return t > 0 && t <= 10 ? t : THRESHOLD_RANGE
 }
 
 function readOptions(): RunOptions | string {
