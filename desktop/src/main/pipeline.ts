@@ -178,19 +178,28 @@ export function runCheck(videos: string[], clapThreshold: number, onLine: (line:
   })
 }
 
+/** A running comparison: its result, and a way to stop it. */
+export interface CompareHandle {
+  done: Promise<CompareResult>
+  cancel(): void
+}
+
 /**
  * D-004: redoes only the 3D step of the finished run in outDir with today's
- * method and C, then reads the report it saved next to out3d.json. Takes
- * seconds. Everything it prints also goes to onLine. On failure the error is
- * the comparison's own last message (a missing file, a damaged one), or why
- * Python could not start.
+ * method and C, then reads the report it saved next to out3d.json. About 20 s
+ * per minute of video. Everything it prints also goes to onLine. On failure
+ * the error is the comparison's own last message (a missing file, a damaged
+ * one), why Python could not start, or "Cancelled" after cancel(). It starts
+ * no worker processes, so stopping the child is enough.
  */
-export function runCompare(outDir: string, smoother: Smoother, onLine: (line: string) => void): Promise<CompareResult> {
+export function runCompare(outDir: string, smoother: Smoother, onLine: (line: string) => void): CompareHandle {
   const python = resolvePython()
   const args = compareArgs(outDir, smoother)
   onLine(commandLine(python, args))
   const errLines: string[] = []
-  return new Promise((resolve) => {
+  let child: ChildProcess | null = null
+  let cancelled = false
+  const done = new Promise<CompareResult>((resolve) => {
     let settled = false
     const finish = (r: CompareResult) => {
       if (!settled) {
@@ -198,18 +207,23 @@ export function runCompare(outDir: string, smoother: Smoother, onLine: (line: st
         resolve(r)
       }
     }
-    const child = spawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
-    child.on('error', (e) => {
+    const proc = spawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
+    child = proc
+    proc.on('error', (e) => {
       onLine(`Could not start ${python}: ${e.message}`)
       finish({ ok: false, error: `Could not start ${python}: ${e.message}` })
     })
-    if (child.stdout) createInterface({ input: child.stdout }).on('line', onLine)
-    if (child.stderr)
-      createInterface({ input: child.stderr }).on('line', (line) => {
+    if (proc.stdout) createInterface({ input: proc.stdout }).on('line', onLine)
+    if (proc.stderr)
+      createInterface({ input: proc.stderr }).on('line', (line) => {
         onLine(line)
         if (line.trim()) errLines.push(line)
       })
-    child.on('close', async (code) => {
+    proc.on('close', async (code) => {
+      if (cancelled) {
+        finish({ ok: false, error: 'Cancelled' })
+        return
+      }
       if (code !== 0) {
         finish({ ok: false, error: errLines.slice(-1)[0] ?? `The comparison stopped with exit code ${code}` })
         return
@@ -223,4 +237,12 @@ export function runCompare(outDir: string, smoother: Smoother, onLine: (line: st
       }
     })
   })
+  return {
+    done,
+    cancel() {
+      cancelled = true
+      const c = child as ChildProcess | null
+      if (c && c.exitCode === null) c.kill()
+    },
+  }
 }

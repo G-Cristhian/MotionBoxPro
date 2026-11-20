@@ -493,7 +493,7 @@ function renderComparison(report: ComparisonReport): void {
   const caption = document.createElement('caption')
   caption.className = 'muted small'
   caption.textContent = `Today’s method against C, ${report.cameras.length} phones, ${report.frames} frames`
-  compareTable.append(caption, headRow(['Score', 'Today', 'C', 'C − today', 'Range (95%)', 'Result']))
+  compareTable.append(caption, headRow(['Score', 'Today', 'C', 'C − today', 'Range across the take (95%)', 'Result']))
   for (const row of comparisonRows(report)) {
     const tr = document.createElement('tr')
     const label = cell('td', `${row.label} (${row.unit})`)
@@ -535,25 +535,38 @@ function showCompareError(message: string): void {
   compareStatus.textContent = `The comparison could not run: ${message}`
 }
 
+let comparingNow = false
+
 compareButton.addEventListener('click', async () => {
+  if (comparingNow) {
+    // the same button cancels; it stays enabled so the keyboard focus stays on it
+    if (compareButton.textContent === 'Cancelling…') return
+    compareButton.textContent = 'Cancelling…'
+    void backend.cancelComparison()
+    return
+  }
   if (!lastOptions) return
   const { outDir: dir, smoother } = lastOptions
+  comparingNow = true
   clearComparison()
   compareBox.hidden = false
-  compareStatus.textContent = 'Comparing… (a few seconds; the log above shows each step)'
-  compareButton.disabled = true
+  compareStatus.textContent = 'Comparing… (about 20 seconds per minute of video; the log above shows each step)'
   rerunButton.disabled = true
   againButton.disabled = true
-  compareButton.textContent = 'Comparing…'
+  compareButton.textContent = 'Cancel comparison'
   const offLog = backend.onLog(appendLog)
   try {
     const result = await backend.compareTriangulation(dir, smoother)
     if (result.ok && result.report) renderComparison(result.report)
-    else showCompareError(result.error ?? 'no reason given; the log above has the details')
+    else if (result.error === 'Cancelled') {
+      compareStatus.className = 'compare-status'
+      compareStatus.textContent = 'Comparison cancelled. Nothing was changed; press the button to run it again.'
+    } else showCompareError(result.error ?? 'no reason given; the log above has the details')
   } catch (e) {
     showCompareError(e instanceof Error ? e.message : String(e))
   } finally {
     offLog()
+    comparingNow = false
     compareButton.textContent = 'Compare triangulation methods'
     compareButton.disabled = false
     rerunButton.disabled = false

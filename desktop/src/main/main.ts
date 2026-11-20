@@ -7,11 +7,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runCompare, runPipeline, type RunHandle } from './pipeline'
+import { BACKEND_DIR, runCheck, runCompare, runPipeline, type CompareHandle, type RunHandle } from './pipeline'
 import type { RunOptions, Smoother, VideoFile } from '../shared/types'
 
 let running: RunHandle | null = null
-let comparing = false
+let comparing: CompareHandle | null = null
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -53,7 +53,7 @@ ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: nu
 
 ipcMain.handle('run', async (event, options: RunOptions) => {
   if (running) throw new Error('A run is already in progress')
-  if (comparing) throw new Error('A comparison is in progress; wait a few seconds')
+  if (comparing) throw new Error('A comparison is in progress; wait for it or cancel it')
   await fs.mkdir(options.outDir, { recursive: true })
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
@@ -73,15 +73,19 @@ ipcMain.handle('run', async (event, options: RunOptions) => {
 ipcMain.handle('compare-triangulation', async (event, outDir: string, smoother: Smoother) => {
   if (running) throw new Error('A run is in progress')
   if (comparing) throw new Error('A comparison is already in progress')
-  comparing = true
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
+  comparing = runCompare(outDir, smoother, (line) => send('log', line))
   try {
-    return await runCompare(outDir, smoother, (line) => send('log', line))
+    return await comparing.done
   } finally {
-    comparing = false
+    comparing = null
   }
+})
+
+ipcMain.handle('cancel-comparison', async () => {
+  comparing?.cancel()
 })
 
 ipcMain.handle('cancel', async () => {
@@ -106,5 +110,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   running?.cancel()
+  comparing?.cancel()
   if (process.platform !== 'darwin') app.quit()
 })

@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from mocap_pipeline import compare_triangulation as ct
-from mocap_pipeline import io, run_pipeline
+from mocap_pipeline import config, io, run_pipeline
 from mocap_pipeline.schemas import SyncResult
 from mocap_pipeline.stage1_keypoints import detect
 from mocap_pipeline.stage2_reconstruct.weighted_triangulation import ARMS
@@ -29,11 +29,18 @@ REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 
 # ---- helpers ---------------------------------------------------------------------------------------
 
-def write_run(directory, keypoints, rig, clap_times, detector="mediapipe"):
-    """The files a finished run leaves, written directly. Returns (out3d.json path, calibration path)."""
+def write_run(directory, keypoints, rig, clap_times, detector="mediapipe", videos=None, status="done"):
+    """
+    The files a finished run leaves, written directly. Returns (out3d.json path, calibration path).
+    videos: the run's video paths for out3d.metrics.json (default: one per camera, named after it);
+    pass False to write no metrics file.
+    """
     out = directory / "out3d.json"
     ids = [c.camera_id for c in rig.cameras]
     paths = io.stage_paths(str(out), ids)
+    if videos is not False:
+        videos = videos or [str(directory / f"{cid}.mp4") for cid in ids]
+        paths["metrics"].write_text(json.dumps({"run": {"status": status, "videos": videos}}))
     for kp, cid in zip(keypoints, ids):
         io.save_keypoints(kp, str(paths["keypoints"][cid]), fingerprint={"size": 0, "mtime_ns": 0, "detector": detector})
     io.save_sync(SyncResult(clap_time_s=dict(zip(ids, clap_times)), common_timestamps=np.arange(3.0)), str(paths["sync"]))
@@ -75,13 +82,26 @@ def finished_run(tmp_path_factory):
     return out, calib, metrics
 
 
-def test_todays_column_is_the_runs_own_numbers(finished_run):
+def test_the_kept_run_numbers_are_the_runs_own(finished_run):
     out, calib, metrics = finished_run
     report = ct.compare(str(out), str(calib), "savgol")
-    s = report["scores"]
-    assert s["jitter_mm"]["A"] == pytest.approx(metrics["pose_raw"]["jitter_mm"], rel=1e-4)
-    assert s["bone_spread_mm"]["A"] == pytest.approx(metrics["rig"]["bone_lengths"]["mean_std_m"] * 1000, rel=1e-4)
-    assert s["missing_percent"]["A"] == pytest.approx(metrics["pose_raw"]["missing_fraction"] * 100, abs=1e-6)
+    r = report["run_numbers"]
+    assert r["jitter_mm"] == pytest.approx(metrics["pose_raw"]["jitter_mm"], rel=1e-4)
+    assert r["bone_spread_mm"] == pytest.approx(metrics["rig"]["bone_lengths"]["mean_std_m"] * 1000, rel=1e-4)
+    assert r["missing_percent"] == pytest.approx(metrics["pose_raw"]["missing_fraction"] * 100, abs=1e-6)
+    assert report["scores"]["missing_percent"]["A"] == pytest.approx(r["missing_percent"])
+
+
+def test_jitter_is_scored_on_the_joints_both_methods_have(finished_run):
+    out, calib, _ = finished_run
+    keypoints, rig, detector = ct.load_run(str(out), str(calib))
+    counted = [ct.MEDIAPIPE_JOINTS.index(j) for j in ct.joints_provided(detector)]
+    v = {m: ct.method_values(keypoints, rig, ARMS[m], counted, "savgol") for m in "AC"}
+    common = np.isfinite(v["A"]["jitter"]) & np.isfinite(v["C"]["jitter"])
+    s = ct.compare(str(out), str(calib))["scores"]["jitter_mm"]
+    assert s["A"] == pytest.approx(v["A"]["jitter"][common].mean())
+    assert s["C"] == pytest.approx(v["C"]["jitter"][common].mean())
+    assert s["points"] == int(common.sum())
 
 
 def test_the_command_writes_the_report_and_leaves_the_run_alone(finished_run, capsys):
@@ -97,10 +117,14 @@ def test_the_command_writes_the_report_and_leaves_the_run_alone(finished_run, ca
     assert report["held_out"]["available"] and set(report["held_out"]["per_camera"]) == {"cam0", "cam1", "cam2"}
     assert not report["held_out"]["robust_ran"]                    # 3 phones: two left, nothing to vote with
     assert any("hiding one leaves two" in n for n in report["notes"])
-    for key in ct.SCORES:
+    for key in ("held_out_px", "jitter_mm", "bone_spread_mm"):
         s = report["scores"][key]
         assert s["low"] is not None and s["low"] <= s["high"]
-        assert s["verdict"] in ("better", "worse", "unclear")
+        assert s["verdict"] in ("better", "worse", "slightly_better", "slightly_worse", "unclear")
+    missing = report["scores"]["missing_percent"]
+    assert missing["info_only"] and missing["verdict"] is None and missing["low"] is None
+    assert missing["c_adds"] >= 0 and missing["c_drops"] >= 0
+    assert report["notes"][-1].startswith("One take is not enough")
     after = {p.name: p.stat().st_mtime_ns for p in out.parent.iterdir() if p.name in before}
     assert after == before                                         # nothing the run wrote was touched
     printed = capsys.readouterr().out
@@ -146,8 +170,9 @@ def test_c_comes_out_better_when_one_phone_has_moderate_errors(tmp_path):
     out, calib = write_run(tmp_path, kps, scene.rig(), scene.clap_times())
     report = ct.compare(str(out), str(calib))
     s = report["scores"]
-    assert s["jitter_mm"]["verdict"] == "better", s["jitter_mm"]
-    assert s["jitter_mm"]["difference"] < 0
+    # the direction is the point here; the 3% bar is test_verdicts' job
+    assert s["jitter_mm"]["verdict"] in ("better", "slightly_better"), s["jitter_mm"]
+    assert s["jitter_mm"]["high"] < 0
     assert not report["methods"]["C"]["robust_skipped"]
     assert report["methods"]["C"]["noise_px"]["cam1"] > report["methods"]["C"]["noise_px"]["cam0"]
 
@@ -159,7 +184,8 @@ def test_with_four_phones_the_left_out_score_tests_the_reweighting_too(tmp_path)
     report = ct.compare(str(out), str(calib))
     assert report["held_out"]["robust_ran"]
     assert not any("hiding one leaves two" in n for n in report["notes"])
-    assert report["scores"]["held_out_px"]["verdict"] == "better", report["scores"]["held_out_px"]
+    assert report["scores"]["held_out_px"]["verdict"] in ("better", "slightly_better"), report["scores"]["held_out_px"]
+    assert report["scores"]["held_out_px"]["high"] < 0
 
 
 # ---- small takes and two phones --------------------------------------------------------------------
@@ -176,13 +202,14 @@ def test_two_phones_have_no_left_out_score_and_say_why(tmp_path):
     assert report["scores"]["jitter_mm"]["A"] is not None
 
 
-def test_a_take_under_five_blocks_gets_numbers_but_no_ranges(tmp_path):
+def test_a_take_under_ten_seconds_gets_numbers_but_no_ranges(tmp_path):
     scene = Scene(routine=Routine(stand_s=1.0, walk_s=1.5, perform_s=1.0), noise=Noise(pixel_sigma=1.5))
     out, calib = write_run(tmp_path, scene.recorded_keypoints(str(tmp_path)), scene.rig(), scene.clap_times())
     report = ct.compare(str(out), str(calib))
     assert report["resamples"] == 0
     assert report["scores"]["jitter_mm"]["A"] is not None
     assert all(report["scores"][k]["low"] is None and report["scores"][k]["verdict"] is None for k in ct.SCORES)
+    assert report["scores"]["jitter_mm"]["range_reason"] == "short"
     assert any("no ranges" in n for n in report["notes"])
 
 
@@ -270,3 +297,137 @@ def test_bootstrap_draws_as_many_blocks_as_the_take_has():
     assert w.shape == (200, 11)
     assert (w.sum(axis=1) == 11).all()
     assert np.array_equal(w, ct._bootstrap_weights(11, 200, seed=1))
+
+
+# ---- the run's record must match the calibration ------------------------------------------------------
+
+def test_a_calibration_with_the_cameras_in_another_order_is_refused(written):
+    out, calib = written
+    meta = json.loads(io.stage_paths(str(out))["metrics"].read_text())
+    meta["run"]["videos"] = list(reversed(meta["run"]["videos"]))
+    io.stage_paths(str(out))["metrics"].write_text(json.dumps(meta))
+    text = message(out, calib)
+    assert "different order" in text and "Recalibrate" in text
+
+
+def test_a_calibration_for_other_cameras_is_refused(written):
+    out, calib = written
+    io.stage_paths(str(out))["metrics"].write_text(json.dumps({"run": {"status": "done", "videos": ["a.mp4", "b.mp4", "c.mp4"]}}))
+    text = message(out, calib)
+    assert "is for other cameras" in text and "Recalibrate" in text
+
+
+def test_an_unfinished_last_run_is_refused(tmp_path):
+    scene = Scene(routine=Routine(stand_s=1.0, walk_s=1.0, perform_s=1.0))
+    out, calib = write_run(tmp_path, scene.recorded_keypoints(str(tmp_path)), scene.rig(), scene.clap_times(),
+                           status="failed")
+    assert "did not finish" in message(out, calib)
+
+
+def test_no_run_record_is_not_an_error(tmp_path):
+    scene = Scene(routine=Routine(stand_s=1.0, walk_s=1.0, perform_s=1.0))
+    out, calib = write_run(tmp_path, scene.recorded_keypoints(str(tmp_path)), scene.rig(), scene.clap_times(),
+                           videos=False)
+    assert ct.compare(str(out), str(calib))["frames"] > 0
+
+
+def test_sync_for_other_cameras_says_recalibrate(written):
+    out, calib = written
+    sync_path = io.stage_paths(str(out))["sync"]
+    io.save_sync(SyncResult(clap_time_s={"x": 1.0, "y": 1.0, "z": 1.0}, common_timestamps=np.arange(3.0)), str(sync_path))
+    assert "Recalibrate" in message(out, calib)
+
+
+# ---- bone spread leaves out frames drawn across long gaps ------------------------------------------------
+
+def test_bone_spread_leaves_out_frames_with_a_long_gap(tmp_path):
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.5), seed=5)
+    kps = scene.recorded_keypoints(str(tmp_path))
+    wrist = ct.MEDIAPIPE_JOINTS.index("LEFT_WRIST")
+    for kp in kps:                                                  # 2 s gap in every phone: no 3D there
+        gap = (kp.timestamps > 4.0) & (kp.timestamps < 6.0)
+        kp.points[gap, wrist] = np.nan
+        kp.confidence[gap, wrist] = 0.0
+    out, calib = write_run(tmp_path, kps, scene.rig(), scene.clap_times())
+    report = ct.compare(str(out), str(calib))
+    used = report["scores"]["bone_spread_mm"]["frames"]
+    assert 0 < used <= report["frames"] - 2 * 30 + 2 * config.MAX_GAP_FILL_FRAMES
+    assert any("Bone length wobble uses the" in n for n in report["notes"])
+    # the all-frames number (what the run reports) includes the gap and is larger
+    assert report["run_numbers"]["bone_spread_mm"] > report["scores"]["bone_spread_mm"]["A"]
+
+
+# ---- RTMPose joints ---------------------------------------------------------------------------------------
+
+def test_missing_joints_count_only_the_joints_rtmpose_finds(tmp_path):
+    scene = Scene(routine=Routine(stand_s=1.0, walk_s=1.0, perform_s=1.0), noise=Noise(pixel_sigma=1.0))
+    kps = scene.recorded_keypoints(str(tmp_path))
+    rtm = set(ct.joints_provided("rtmpose"))
+    for kp in kps:                                                  # what RTMPose leaves out is never there
+        for j, name in enumerate(ct.MEDIAPIPE_JOINTS):
+            if name not in rtm:
+                kp.points[:, j] = np.nan
+                kp.confidence[:, j] = 0.0
+    out, calib = write_run(tmp_path, kps, scene.rig(), scene.clap_times(), detector="rtmpose")
+    report = ct.compare(str(out), str(calib))
+    assert report["detector"] == "rtmpose"
+    assert report["scores"]["missing_percent"]["A"] < 5.0           # counting all 33 would give about 36%
+
+
+# ---- the verdict rule ---------------------------------------------------------------------------------------
+
+def fixed(value):
+    return lambda w: np.full(len(w), float(value))
+
+
+def spread(centre, half):
+    """A statistic that is `centre` on the full take and spread evenly over +-half across the resamples."""
+    return lambda w: np.full(1, float(centre)) if len(w) == 1 else centre + np.linspace(-half, half, len(w))
+
+
+@pytest.mark.parametrize("c_centre, half, verdict", [
+    (9.0, 0.5, "better"),             # -10%, range below zero
+    (9.9, 0.05, "slightly_better"),   # -1%, range below zero, under the 3% bar
+    (11.0, 0.5, "worse"),
+    (10.1, 0.05, "slightly_worse"),
+    (9.9, 0.5, "unclear"),            # range includes zero
+])
+def test_verdicts(c_centre, half, verdict):
+    full, boot = np.ones((1, 12)), np.ones((400, 12))
+    s = ct._difference(fixed(10.0), spread(c_centre, half), full, boot)
+    assert s["verdict"] == verdict, s
+    assert s["low"] <= s["difference"] <= s["high"]
+
+
+def test_no_resamples_means_short_and_too_few_values_means_sparse():
+    full = np.ones((1, 12))
+    short = ct._difference(fixed(10.0), fixed(9.0), full, None)
+    assert short["verdict"] is None and short["range_reason"] == "short" and short["difference"] == -1.0
+
+    def holes(w):                                                   # missing in a fifth of the resamples
+        out = np.full(len(w), 9.0)
+        out[::5] = np.nan
+        return out
+    sparse = ct._difference(fixed(10.0), lambda w: np.full(1, 9.0) if len(w) == 1 else holes(w), full,
+                            np.ones((400, 12)))
+    assert sparse["verdict"] is None and sparse["range_reason"] == "sparse"
+
+
+def test_with_no_real_difference_a_coloured_verdict_is_rare():
+    """Per-frame noise, the same for A and C on average: better or worse must come up under 5% of the time."""
+    rng = np.random.default_rng(11)
+    F, block = 660, 30
+    block_of = ct._blocks(F, block)
+    n_blocks = int(block_of[-1]) + 1
+    boot = ct._bootstrap_weights(n_blocks, 300, seed=0)
+    full = np.ones((1, n_blocks))
+    coloured = ranged = 0
+    trials = 300
+    for _ in range(trials):
+        a = rng.normal(10.0, 2.0, size=(F, 12))
+        c = rng.normal(10.0, 2.0, size=(F, 12))
+        sa, sc = ct._mean_sums(a, block_of, n_blocks), ct._mean_sums(c, block_of, n_blocks)
+        s = ct._difference(lambda w: ct._mean_from(sa, w), lambda w: ct._mean_from(sc, w), full, boot)
+        coloured += s["verdict"] in ("better", "worse")
+        ranged += s["verdict"] != "unclear"
+    assert coloured / trials < 0.05, (coloured, ranged)

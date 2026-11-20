@@ -98,7 +98,7 @@
         </div>
         <div id="compare-box" class="compare" hidden>
           <h3>Triangulation methods (decision D-004)</h3>
-          <p class="muted small">Redoes only the 3D step of this run, once with today’s method and once with C (which plays down a phone that disagrees with the others), on the same saved joints, clap times and calibration. No new detection, no change to the run’s files. Lower is better on every row. The range is where the real difference most likely lies (95%); a row says “C better” or “C worse” only when the whole range is on one side of zero.</p>
+          <p class="muted small">Redoes only the 3D step of this run, once with today’s method and once with C (which plays down a phone that disagrees with the others), on the same saved joints, clap times and calibration. No new detection, no change to the run’s files. Lower is better on every row. The range shows how the difference varies across this take’s seconds (the middle 95%). A row says “C better” or “C worse” only when the whole range is on one side of zero and the difference is at least 3%, the bar the D-004 experiment set in advance; smaller one-sided differences say “slightly”. These measure consistency, not accuracy, and one take is not enough to decide.</p>
           <p id="compare-status" class="compare-status" role="status" aria-live="polite"></p>
           <div class="table-scroll">
             <table id="compare-table" class="runs compare-table" hidden></table>

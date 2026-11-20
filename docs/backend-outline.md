@@ -828,17 +828,25 @@ run wrote changes.
 
 - **`compare(out_path, calibration_path, smoother)`**. A real take has no
   true 3D, so it scores consistency, lower being better: the pixel error
-  when one phone at a time is left out and the 3D from the others is drawn
+  when one phone at a time is hidden and the 3D from the others is drawn
   into it (only where both methods have a point; needs 3 or more phones;
   with 3 it tests only C's depth correction, since two phones leave C
-  nothing to vote with), and, with all phones, jitter before smoothing,
-  bone length spread after the run's smoothing and rig steps, and joints
-  missing, computed as `metrics.py` computes them, so A's numbers are the
-  run's own. Each score gets C minus A with a 95% range from a block
-  bootstrap (1-second blocks, 1000 draws) and a verdict: C better, C worse
-  or no clear difference.
-- **`load_run(out_path, calibration_path)`**. The saved files, checked: a
-  missing, damaged or mismatched file stops it with a plain message.
+  nothing to vote with); jitter before smoothing, on the joint-frames both
+  methods have; and bone length spread after the run's smoothing and rig
+  steps, on the frames where every joint the rig uses was measured by both
+  (frames drawn across a long gap are left out, because the fill itself
+  changes bone lengths). Joints missing is reported for information, with
+  how many joint-frames C adds and drops. Each scored row gets C minus A
+  with the middle 95% of a block bootstrap (1-second blocks, 1000 draws,
+  at least 10 blocks) and a verdict: better or worse only when the range is
+  on one side of zero and the difference is at least 3% (the experiment's
+  bar), "slightly" when it is one-sided but smaller, otherwise unclear.
+  `run_numbers` keeps A's numbers exactly as the run computes them.
+- **`load_run(out_path, calibration_path)`** and **`check_run_matches`**.
+  The saved files, checked: a missing, damaged or mismatched file, a last
+  run that did not finish, or a calibration whose cameras are not the
+  run's videos in the run's order stops it with a plain message (the last
+  two say to recalibrate).
 
 ---
 
@@ -1350,9 +1358,12 @@ synthetic videos in which it finds nobody).
   joints and joints with an outlier or swapped view, and shows how many
   calibrated scenes each row really used.
 - `test_compare_triangulation.py`: the desktop tester's comparison on a
-  real pipeline run of the synthetic scene (A must equal the run's own
-  numbers), left-out-phone cases with a known answer, a phone with moderate
-  errors where C must come out better, and the messages for missing files.
+  real pipeline run of the synthetic scene (the kept run numbers must equal
+  the run's own), hide-one-phone cases with a known answer, a phone with
+  moderate errors where C must come out ahead, the verdict rule and its 3%
+  bar (including how rarely data with no real difference gets a verdict),
+  frames left out of the bone score, RTMPose's joint set, and the messages
+  for missing, unfinished or mismatched runs.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that

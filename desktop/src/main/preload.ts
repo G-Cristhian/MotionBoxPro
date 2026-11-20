@@ -16,6 +16,7 @@ const backend: Backend = {
   checkVideos: (videos, clapThreshold) => ipcRenderer.invoke('check-videos', videos, clapThreshold),
   run: (options: RunOptions) => ipcRenderer.invoke('run', options),
   compareTriangulation: (outDir, smoother) => ipcRenderer.invoke('compare-triangulation', outDir, smoother),
+  cancelComparison: () => ipcRenderer.invoke('cancel-comparison'),
   cancel: () => ipcRenderer.invoke('cancel'),
   onLog: (callback) => subscribe<string>('log', callback),
   onProgress: (callback) => subscribe<Progress>('progress', callback),

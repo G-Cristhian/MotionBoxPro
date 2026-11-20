@@ -100,9 +100,9 @@ const METRICS = {
   timing: { total_s: 184.2, detect: { cam0_s: 40, cam1_s: 43, cam2_s: 46 } },
 }
 
-// what compare_triangulation.py wrote for a real three-iPhone take (MediaPipe, 2026-11-16), camera names changed
+// what compare_triangulation.py (report version 2) wrote for a real three-iPhone take (MediaPipe, 2026-11-16), camera names changed
 const COMPARISON = {
-  "schema": 1,
+  "schema": 2,
   "detector": "mediapipe",
   "smoother": "savgol",
   "cameras": [
@@ -114,18 +114,22 @@ const COMPARISON = {
   "fps": 30.0,
   "block_frames": 30,
   "resamples": 1000,
+  "min_effect_percent": 3.0,
+  "run_numbers": {
+    "jitter_mm": 11.3795,
+    "bone_spread_mm": 36.5063,
+    "missing_percent": 8.1578
+  },
   "methods": {
     "A": {
       "label": "Today's method",
       "reprojection_px": 9.0419,
-      "views_dropped": 3182,
       "robust_skipped": false,
       "noise_px": null
     },
     "C": {
       "label": "C: plays down a phone that disagrees",
       "reprojection_px": 8.5191,
-      "views_dropped": 3657,
       "robust_skipped": false,
       "noise_px": {
         "take01_cam0_iphone16pro": 5.8508,
@@ -142,34 +146,44 @@ const COMPARISON = {
       "percent": -0.0348,
       "low": -0.0317,
       "high": 0.0192,
-      "verdict": "unclear"
+      "verdict": "unclear",
+      "range_reason": null,
+      "points": 52497
     },
     "jitter_mm": {
-      "A": 11.3795,
-      "C": 11.4612,
-      "difference": 0.0817,
-      "percent": 0.7179,
-      "low": -0.4775,
-      "high": 0.6028,
-      "verdict": "unclear"
+      "A": 11.2308,
+      "C": 11.2302,
+      "difference": -0.0006,
+      "percent": -0.0052,
+      "low": -0.4959,
+      "high": 0.4105,
+      "verdict": "unclear",
+      "range_reason": null,
+      "points": 19863
     },
     "bone_spread_mm": {
-      "A": 36.5063,
-      "C": 26.7621,
-      "difference": -9.7442,
-      "percent": -26.6917,
-      "low": -18.1826,
-      "high": -0.326,
-      "verdict": "better"
+      "A": 15.7082,
+      "C": 15.2199,
+      "difference": -0.4883,
+      "percent": -3.1087,
+      "low": -0.9222,
+      "high": -0.0435,
+      "verdict": "better",
+      "range_reason": null,
+      "frames": 339
     },
     "missing_percent": {
       "A": 8.1578,
       "C": 7.7819,
       "difference": -0.376,
       "percent": -4.6086,
-      "low": -0.8257,
-      "high": -0.0654,
-      "verdict": "better"
+      "low": null,
+      "high": null,
+      "verdict": null,
+      "range_reason": null,
+      "info_only": true,
+      "c_adds": 112,
+      "c_drops": 29
     }
   },
   "held_out": {
@@ -196,7 +210,9 @@ const COMPARISON = {
     "robust_ran": false
   },
   "notes": [
-    "With 3 phones, leaving one out leaves two, and C cannot tell which of two phones is the odd one out: the left-out-phone score tests only C's depth correction. The other scores use all 3 phones and so reflect all of C."
+    "With 3 phones, hiding one leaves two, and C cannot tell which of two phones is the odd one out: the hide-one-phone score tests only C's depth (distance) correction. The other scores use all 3 phones and so reflect all of C.",
+    "Bone length wobble uses the 339 of 669 frames where every joint was measured (or filled across a short gap) by both methods; on the others a joint is drawn across a gap, which changes bone lengths by itself.",
+    "One take is not enough to decide D-004: compare several takes, with each detector."
   ]
 }
 
@@ -207,6 +223,7 @@ const logListeners = new Set<(line: string) => void>()
 const progressListeners = new Set<(p: Progress) => void>()
 let cancelled = false
 let lastSmoother = 'savgol'
+let compareCancelled = false
 
 export const mock: Backend = {
   async chooseDirectory() {
@@ -238,6 +255,7 @@ export const mock: Backend = {
     return tracker.result(0)
   },
   async compareTriangulation(outDir, smoother) {
+    compareCancelled = false
     const say = (line: string) => logListeners.forEach((cb) => cb(line))
     say(`$ python -u -m mocap_pipeline.compare_triangulation --out ${outDir}/out3d.json --calibration ${outDir}/calibration.json --smoother ${smoother}`)
     await new Promise((r) => setTimeout(r, 400))
@@ -249,10 +267,14 @@ export const mock: Backend = {
     for (const line of ['Comparing today\'s method with C on 3 phones, 669 frames (mediapipe joints)', 'Triangulating with Today\'s method',
       'Triangulating with C: plays down a phone that disagrees', 'Leaving one phone out at a time (Today\'s method)',
       'Leaving one phone out at a time (C: plays down a phone that disagrees)', `Saved triangulation comparison to ${outDir}/out3d.triangulation_comparison.json`]) {
-      await new Promise((r) => setTimeout(r, 250))
+      await new Promise((r) => setTimeout(r, 400))
+      if (compareCancelled) return { ok: false, error: 'Cancelled' }
       say(line)
     }
     return { ok: true, report: parseComparison(JSON.stringify(COMPARISON)) }
+  },
+  async cancelComparison() {
+    compareCancelled = true
   },
   async cancel() {
     cancelled = true

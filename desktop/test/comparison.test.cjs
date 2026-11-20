@@ -7,13 +7,13 @@ const { comparisonRows, comparisonSummary, parseComparison, COMPARISON_FILE } = 
 const { compareArgs } = require('../dist/main/main/pipeline.js')
 
 function score(over = {}) {
-  return { A: 10, C: 9, difference: -1, percent: -10, low: -1.5, high: -0.5, verdict: 'better', ...over }
+  return { A: 10, C: 9, difference: -1, percent: -10, low: -1.5, high: -0.5, verdict: 'better', range_reason: null, ...over }
 }
 
-// the shape compare_triangulation.py writes (schema 1)
+// the shape compare_triangulation.py writes (schema 2)
 function report(over = {}) {
   return {
-    schema: 1,
+    schema: 2,
     created: '2026-11-16T15:00:00-08:00',
     out: '/o/out3d.json',
     calibration: '/o/calibration.json',
@@ -24,15 +24,17 @@ function report(over = {}) {
     fps: 30,
     block_frames: 30,
     resamples: 1000,
+    min_effect_percent: 3,
+    run_numbers: { jitter_mm: 11.38, bone_spread_mm: 36.51, missing_percent: 8.16 },
     methods: {
       A: { label: "Today's method", reprojection_px: 9.04, robust_skipped: false, noise_px: null },
       C: { label: 'C: plays down a phone that disagrees', reprojection_px: 8.52, robust_skipped: false, noise_px: { cam0: 5.9 } },
     },
     scores: {
-      held_out_px: score({ A: 17.55, C: 17.55, difference: -0.01, percent: -0.05, low: -0.03, high: 0.02, verdict: 'unclear' }),
-      jitter_mm: score({ A: 11.38, C: 11.46, difference: 0.08, percent: 0.7, low: 0.02, high: 0.6, verdict: 'worse' }),
-      bone_spread_mm: score({ A: 36.51, C: 26.76, difference: -9.74, percent: -26.7, low: -18.18, high: -0.33 }),
-      missing_percent: score({ A: 8.16, C: 7.78, difference: -0.38, percent: -4.6, low: -0.83, high: -0.07 }),
+      held_out_px: score({ A: 17.55, C: 17.55, difference: -0.01, percent: -0.05, low: -0.03, high: 0.02, verdict: 'unclear', points: 52497 }),
+      jitter_mm: score({ A: 11.23, C: 11.53, difference: 0.3, percent: 2.7, low: 0.02, high: 0.6, verdict: 'slightly_worse', points: 19863 }),
+      bone_spread_mm: score({ A: 15.71, C: 15.22, difference: -0.49, percent: -3.1, low: -0.92, high: -0.04, frames: 339 }),
+      missing_percent: score({ A: 8.16, C: 7.78, difference: -0.38, percent: -4.6, low: null, high: null, verdict: null, info_only: true, c_adds: 112, c_drops: 29 }),
     },
     held_out: {
       available: true,
@@ -41,7 +43,7 @@ function report(over = {}) {
       robust_ran: false,
       per_camera: { cam0: { A: 13.36, C: 13.49, points: 17574 }, cam1: { A: 29.25, C: 29.25, points: 17878 }, cam2: { A: 9.61, C: 9.45, points: 17045 } },
     },
-    notes: ['With 3 phones, hiding one leaves two.'],
+    notes: ['With 3 phones, hiding one leaves two.', 'One take is not enough to decide D-004: compare several takes, with each detector.'],
     ...over,
   }
 }
@@ -50,35 +52,64 @@ test('a report is read with every score, the per-phone scores and the notes', ()
   const r = parseComparison(JSON.stringify(report()))
   assert.equal(r.frames, 669)
   assert.deepEqual(r.cameras, ['cam0', 'cam1', 'cam2'])
-  assert.equal(r.scores.bone_spread_mm.C, 26.76)
+  assert.equal(r.scores.bone_spread_mm.C, 15.22)
+  assert.equal(r.scores.bone_spread_mm.frames, 339)
+  assert.equal(r.scores.missing_percent.infoOnly, true)
+  assert.equal(r.scores.missing_percent.cAdds, 112)
+  assert.equal(r.minEffectPercent, 3)
   assert.equal(r.scores.held_out_px.verdict, 'unclear')
   assert.equal(r.heldOut.available, true)
   assert.deepEqual(r.heldOut.perCamera.map((p) => p.camera), ['cam0', 'cam1', 'cam2'])
   assert.equal(r.heldOut.perCamera[1].points, 17878)
   assert.equal(r.methods.C.label, 'C: plays down a phone that disagrees')
-  assert.deepEqual(r.notes, ['With 3 phones, hiding one leaves two.'])
+  assert.equal(r.notes.length, 2)
 })
 
 test('rows follow the table order and put the verdict in words', () => {
   const rows = comparisonRows(parseComparison(JSON.stringify(report())))
   assert.deepEqual(rows.map((r) => r.key), ['held_out_px', 'jitter_mm', 'bone_spread_mm', 'missing_percent'])
-  assert.deepEqual(rows.map((r) => r.verdict), ['No clear difference', 'C worse', 'C better', 'C better'])
-  assert.deepEqual(rows.map((r) => r.tone), ['muted', 'bad', 'good', 'good'])
+  assert.deepEqual(rows.map((r) => r.verdict), [
+    'No clear difference',
+    'C slightly worse (under the 3% bar)',
+    'C better',
+    'For information: C has 112 joint-frames today’s method lacks, and lacks 29 it has',
+  ])
+  assert.deepEqual(rows.map((r) => r.tone), ['muted', 'muted', 'good', 'muted'])
   const bone = rows[2]
-  assert.equal(bone.today, '36.5')
-  assert.equal(bone.c, '26.8')
-  assert.equal(bone.difference, '-9.7 (-27%)')
-  assert.equal(bone.range, '-18.2 to -0.3')
-  assert.equal(rows[1].difference, '+0.08 (+1%)')
+  assert.equal(bone.today, '15.7')
+  assert.equal(bone.c, '15.2')
+  assert.equal(bone.difference, '-0.5 (-3%)')
+  assert.equal(bone.range, '-0.92 to -0.04')               // two decimals: a range just short of zero shows it
+  assert.match(bone.hint, /\(339 of 669 frames\)$/)
+  assert.equal(rows[1].difference, '+0.30 (+3%)')
   assert.equal(rows[0].difference, '-0.01 (0%)')            // -0.05% rounds to zero: no "-0%"
+  assert.equal(rows[3].range, '')
 })
 
-test('the summary names what C is better and worse on', () => {
+test('every verdict has its words, and only the full-size ones are coloured', () => {
+  const words = {}
+  for (const v of ['better', 'worse', 'slightly_better', 'slightly_worse', 'unclear']) {
+    const r = report()
+    r.scores.jitter_mm.verdict = v
+    const row = comparisonRows(parseComparison(JSON.stringify(r)))[1]
+    words[v] = [row.verdict, row.tone]
+  }
+  assert.deepEqual(words, {
+    better: ['C better', 'good'],
+    worse: ['C worse', 'bad'],
+    slightly_better: ['C slightly better (under the 3% bar)', 'muted'],
+    slightly_worse: ['C slightly worse (under the 3% bar)', 'muted'],
+    unclear: ['No clear difference', 'muted'],
+  })
+})
+
+test('the summary names every scored row with its size and ends with the caveat', () => {
   const s = comparisonSummary(parseComparison(JSON.stringify(report())))
-  assert.match(s, /^C is better on bone length wobble, joints missing; C is worse on shakiness before smoothing \(3 phones, 669 frames, mediapipe\)\.$/)
-  const flat = report()
-  for (const k of Object.keys(flat.scores)) flat.scores[k].verdict = 'unclear'
-  assert.match(comparisonSummary(parseComparison(JSON.stringify(flat))), /^No clear difference between today’s method and C/)
+  assert.equal(
+    s,
+    'On this take (3 phones, 669 frames, mediapipe): hide one phone: no clear difference (0%); shakiness before smoothing: ' +
+      'C slightly worse (under the 3% bar) (+3%); bone length wobble: C better (-3%). One take is not enough to decide D-004; compare several.',
+  )
 })
 
 test('with two phones the left-out row gives the reason instead of a verdict', () => {
@@ -94,17 +125,21 @@ test('with two phones the left-out row gives the reason instead of a verdict', (
   assert.equal(row.range, '')
 })
 
-test('a take too short for ranges says so rather than giving a verdict', () => {
+test('a take too short for ranges, or a score missing in too much of it, says which', () => {
   const short = report({ resamples: 0 })
-  for (const k of Object.keys(short.scores)) Object.assign(short.scores[k], { low: null, high: null, verdict: null })
+  for (const k of ['held_out_px', 'jitter_mm', 'bone_spread_mm']) Object.assign(short.scores[k], { low: null, high: null, verdict: null, range_reason: 'short' })
   const rows = comparisonRows(parseComparison(JSON.stringify(short)))
-  assert.ok(rows.every((r) => r.verdict === 'No range (take too short)' && r.range === ''))
+  assert.ok(rows.slice(0, 3).every((r) => r.verdict === 'No range (take too short)' && r.range === ''))
+  const sparse = report()
+  Object.assign(sparse.scores.jitter_mm, { low: null, high: null, verdict: null, range_reason: 'sparse' })
+  assert.equal(comparisonRows(parseComparison(JSON.stringify(sparse)))[1].verdict, 'No range (the score is missing in too much of the take)')
+  assert.match(comparisonSummary(parseComparison(JSON.stringify(sparse))), /shakiness before smoothing: no range \(\+3%\)/)
 })
 
 test('files that are not a comparison report are refused with a plain reason', () => {
   assert.throws(() => parseComparison('{not json'), /not valid JSON/)
   assert.throws(() => parseComparison('[1, 2]'), /not a JSON object/)
-  assert.throws(() => parseComparison(JSON.stringify(report({ schema: 2 }))), /version 2, this app reads version 1/)
+  assert.throws(() => parseComparison(JSON.stringify(report({ schema: 1 }))), /version 1, this app reads version 2/)
   assert.throws(() => parseComparison(JSON.stringify(report({ scores: undefined }))), /has no scores/)
   const noJitter = report()
   delete noJitter.scores.jitter_mm

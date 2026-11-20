@@ -92,6 +92,8 @@ export interface CheckResult {
   error?: string
 }
 
+export type ComparisonVerdict = 'better' | 'worse' | 'slightly_better' | 'slightly_worse' | 'unclear'
+
 /** One score of the triangulation comparison (backend/mocap_pipeline/compare_triangulation.py); lower is better. */
 export interface ComparisonScore {
   A: number | null
@@ -99,10 +101,19 @@ export interface ComparisonScore {
   /** C minus A */
   difference: number | null
   percent: number | null
-  /** 95% range of C minus A from the block bootstrap; null when the take is too short */
+  /** the middle 95% of C minus A over the block bootstrap; null when there is no range */
   low: number | null
   high: number | null
-  verdict: 'better' | 'worse' | 'unclear' | null
+  verdict: ComparisonVerdict | null
+  /** why there is no range: the take is too short, or the score was missing in too many resamples */
+  rangeReason: 'short' | 'sparse' | null
+  /** shown for information, never with a verdict (joints missing) */
+  infoOnly: boolean
+  /** joints missing: joint-frames C has and today's method lacks, and the reverse */
+  cAdds: number | null
+  cDrops: number | null
+  /** bone length wobble: frames used */
+  frames: number | null
 }
 
 export type ComparisonScoreKey = 'held_out_px' | 'jitter_mm' | 'bone_spread_mm' | 'missing_percent'
@@ -115,11 +126,13 @@ export interface ComparisonReport {
   cameras: string[]
   frames: number
   resamples: number
+  /** the size a difference needs for "C better" or "C worse", in percent */
+  minEffectPercent: number
   scores: Record<ComparisonScoreKey, ComparisonScore>
   heldOut: {
     available: boolean
     reason: string | null
-    /** per left-out phone: mean pixel error with each method */
+    /** per hidden phone: mean pixel error with each method */
     perCamera: { camera: string; A: number | null; C: number | null; points: number }[]
   }
   methods: Record<'A' | 'C', { label: string; reprojectionPx: number | null; robustSkipped: boolean }>
@@ -129,7 +142,7 @@ export interface ComparisonReport {
 export interface CompareResult {
   ok: boolean
   report?: ComparisonReport
-  /** the comparison's own message when it could not run (a missing file, no Python) */
+  /** the comparison's own message when it could not run (a missing file, no Python), or "Cancelled" */
   error?: string
 }
 
@@ -143,6 +156,8 @@ export interface Backend {
   run(options: RunOptions): Promise<RunResult>
   /** D-004: redo only the 3D step of the finished run in outDir with today's method and C, and compare */
   compareTriangulation(outDir: string, smoother: Smoother): Promise<CompareResult>
+  /** stops a running comparison; it then resolves with error "Cancelled" */
+  cancelComparison(): Promise<void>
   cancel(): Promise<void>
   onLog(callback: (line: string) => void): () => void
   onProgress(callback: (progress: Progress) => void): () => void

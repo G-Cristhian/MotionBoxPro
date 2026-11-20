@@ -5,12 +5,14 @@
  * the rows of the table in the result panel. Used by the main process (to
  * check the file) and by the page (to draw the table).
  */
-import type { ComparisonReport, ComparisonScore, ComparisonScoreKey } from './types'
+import type { ComparisonReport, ComparisonScore, ComparisonScoreKey, ComparisonVerdict } from './types'
 
-export const COMPARISON_SCHEMA = 1
+export const COMPARISON_SCHEMA = 2
 export const COMPARISON_FILE = 'out3d.triangulation_comparison.json'
 
 export const SCORE_ORDER: ComparisonScoreKey[] = ['held_out_px', 'jitter_mm', 'bone_spread_mm', 'missing_percent']
+
+const VERDICTS: ComparisonVerdict[] = ['better', 'worse', 'slightly_better', 'slightly_worse', 'unclear']
 
 /** Label, a one-line explanation, and decimals for each score. Lower is better for all of them. */
 export const SCORE_INFO: Record<ComparisonScoreKey, { label: string; hint: string; unit: string; digits: number }> = {
@@ -22,19 +24,19 @@ export const SCORE_INFO: Record<ComparisonScoreKey, { label: string; hint: strin
   },
   jitter_mm: {
     label: 'Shakiness before smoothing',
-    hint: 'how much each joint jumps from frame to frame (real movement counts too)',
+    hint: 'how much each joint jumps from frame to frame, on the joints both methods have (real movement counts too)',
     unit: 'mm/frame²',
     digits: 2,
   },
   bone_spread_mm: {
     label: 'Bone length wobble',
-    hint: 'how much each bone’s length changes over the take; a real bone does not change',
+    hint: 'how much each bone’s length changes, on frames where every joint was measured; a real bone does not change',
     unit: 'mm',
     digits: 1,
   },
   missing_percent: {
     label: 'Joints missing',
-    hint: 'joints with no 3D point before smoothing',
+    hint: 'joints with no 3D point before smoothing; for information, not a sign of better 3D on its own',
     unit: '%',
     digits: 1,
   },
@@ -71,10 +73,11 @@ function obj(v: unknown): Record<string, unknown> | null {
 function score(v: unknown, key: string): ComparisonScore {
   const s = obj(v)
   if (!s) throw new Error(`the comparison file has no "${key}" score`)
-  const verdict = s.verdict
-  if (verdict !== null && verdict !== 'better' && verdict !== 'worse' && verdict !== 'unclear') {
+  const verdict = s.verdict ?? null
+  if (verdict !== null && !VERDICTS.includes(verdict as ComparisonVerdict)) {
     throw new Error(`the "${key}" score has an unknown verdict ${JSON.stringify(verdict)}`)
   }
+  const reason = s.range_reason ?? null
   return {
     A: num(s.A),
     C: num(s.C),
@@ -82,7 +85,12 @@ function score(v: unknown, key: string): ComparisonScore {
     percent: num(s.percent),
     low: num(s.low),
     high: num(s.high),
-    verdict: verdict ?? null,
+    verdict: verdict as ComparisonVerdict | null,
+    rangeReason: reason === 'short' || reason === 'sparse' ? reason : null,
+    infoOnly: s.info_only === true,
+    cAdds: num(s.c_adds),
+    cDrops: num(s.c_drops),
+    frames: num(s.frames),
   }
 }
 
@@ -122,6 +130,7 @@ export function parseComparison(text: string): ComparisonReport {
     cameras: Array.isArray(d.cameras) ? d.cameras.filter((c): c is string => typeof c === 'string') : [],
     frames: num(d.frames) ?? 0,
     resamples: num(d.resamples) ?? 0,
+    minEffectPercent: num(d.min_effect_percent) ?? 3,
     scores,
     heldOut: { available: held.available === true, reason: str(held.reason), perCamera },
     methods: { A: method('A', 'Today’s method'), C: method('C', 'C') },
@@ -129,8 +138,11 @@ export function parseComparison(text: string): ComparisonReport {
   }
 }
 
+/** A value that rounds to zero is shown as plain 0, never "-0.0". */
 function fix(v: number | null, digits: number): string {
-  return v === null ? '–' : v.toFixed(digits)
+  if (v === null) return '–'
+  const s = v.toFixed(digits)
+  return Number(s) === 0 ? (0).toFixed(digits) : s
 }
 
 /** With a + for a rise; a value that rounds to zero is shown as plain 0 (never "-0" or "+0"). */
@@ -138,6 +150,30 @@ function signed(v: number, digits: number): string {
   const s = v.toFixed(digits)
   if (Number(s) === 0) return (0).toFixed(digits)
   return v > 0 ? `+${s}` : s
+}
+
+function verdictWords(report: ComparisonReport, key: ComparisonScoreKey, s: ComparisonScore): { verdict: string; tone: ComparisonRow['tone'] } {
+  const bar = `${report.minEffectPercent}%`
+  if (key === 'held_out_px' && !report.heldOut.available) return { verdict: `Not available: ${report.heldOut.reason ?? 'needs 3 or more phones'}`, tone: 'muted' }
+  if (s.infoOnly) {
+    const parts = s.cAdds !== null && s.cDrops !== null ? `: C has ${s.cAdds} joint-frames today’s method lacks, and lacks ${s.cDrops} it has` : ''
+    return { verdict: `For information${parts}`, tone: 'muted' }
+  }
+  switch (s.verdict) {
+    case 'better':
+      return { verdict: 'C better', tone: 'good' }
+    case 'worse':
+      return { verdict: 'C worse', tone: 'bad' }
+    case 'slightly_better':
+      return { verdict: `C slightly better (under the ${bar} bar)`, tone: 'muted' }
+    case 'slightly_worse':
+      return { verdict: `C slightly worse (under the ${bar} bar)`, tone: 'muted' }
+    case 'unclear':
+      return { verdict: 'No clear difference', tone: 'muted' }
+  }
+  if (s.A === null || s.C === null) return { verdict: 'No value for this take', tone: 'muted' }
+  if (s.rangeReason === 'sparse') return { verdict: 'No range (the score is missing in too much of the take)', tone: 'muted' }
+  return { verdict: 'No range (take too short)', tone: 'muted' }
 }
 
 /** One row per score, in table order, with the words for the verdict. */
@@ -150,37 +186,29 @@ export function comparisonRows(report: ComparisonReport): ComparisonRow[] {
       difference = signed(s.difference, info.digits)
       if (s.percent !== null) difference += ` (${signed(s.percent, 0)}%)`
     }
-    const range = s.low !== null && s.high !== null ? `${fix(s.low, info.digits)} to ${fix(s.high, info.digits)}` : ''
-    let verdict: string
-    let tone: ComparisonRow['tone'] = 'muted'
-    if (key === 'held_out_px' && !report.heldOut.available) {
-      verdict = `Not available: ${report.heldOut.reason ?? 'needs 3 or more phones'}`
-    } else if (s.verdict === 'better') {
-      verdict = 'C better'
-      tone = 'good'
-    } else if (s.verdict === 'worse') {
-      verdict = 'C worse'
-      tone = 'bad'
-    } else if (s.verdict === 'unclear') {
-      verdict = 'No clear difference'
-    } else if (s.A === null || s.C === null) {
-      verdict = 'No value for this take'
-    } else {
-      verdict = 'No range (take too short)'
-    }
-    return { key, label: info.label, hint: info.hint, unit: info.unit, today: fix(s.A, info.digits), c: fix(s.C, info.digits), difference, range, verdict, tone }
+    // at least two decimals, so a range that stops just short of zero does not print as touching it
+    const rd = Math.max(info.digits, 2)
+    const range = s.low !== null && s.high !== null ? `${fix(s.low, rd)} to ${fix(s.high, rd)}` : ''
+    let hint = info.hint
+    if (key === 'bone_spread_mm' && s.frames !== null && s.frames < report.frames) hint += ` (${s.frames} of ${report.frames} frames)`
+    return { key, label: info.label, hint, unit: info.unit, today: fix(s.A, info.digits), c: fix(s.C, info.digits), difference, range, ...verdictWords(report, key, s) }
   })
 }
 
-/** A one-line plain summary of the table, for the top of the box. */
+/**
+ * The line above the table: every scored row with its result and size, then the caveat. A single
+ * take cannot decide D-004, so it never says "C is better" without it.
+ */
 export function comparisonSummary(report: ComparisonReport): string {
-  const rows = comparisonRows(report)
-  const better = rows.filter((r) => r.tone === 'good').map((r) => r.label.toLowerCase())
-  const worse = rows.filter((r) => r.tone === 'bad').map((r) => r.label.toLowerCase())
-  const phones = `${report.cameras.length} phones, ${report.frames} frames, ${report.detector || 'unknown detector'}`
-  if (!better.length && !worse.length) return `No clear difference between today’s method and C on this take (${phones}).`
-  const parts = []
-  if (better.length) parts.push(`C is better on ${better.join(', ')}`)
-  if (worse.length) parts.push(`C is worse on ${worse.join(', ')}`)
-  return `${parts.join('; ')} (${phones}).`
+  const phrases: string[] = []
+  for (const row of comparisonRows(report)) {
+    const s = report.scores[row.key]
+    if (s.infoOnly || s.A === null || s.C === null) continue
+    const size = s.percent !== null ? ` (${signed(s.percent, 0)}%)` : ''
+    const word = row.verdict.startsWith('No clear') ? 'no clear difference' : row.verdict.startsWith('No range') ? 'no range' : row.verdict
+    phrases.push(`${row.label.split(':')[0].toLowerCase()}: ${word}${size}`)
+  }
+  const head = `On this take (${report.cameras.length} phones, ${report.frames} frames, ${report.detector || 'unknown detector'})`
+  const body = phrases.length ? `${head}: ${phrases.join('; ')}.` : `${head}: no score could be computed.`
+  return `${body} One take is not enough to decide D-004; compare several.`
 }
