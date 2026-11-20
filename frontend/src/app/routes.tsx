@@ -12,6 +12,7 @@ import { RecordingsPage } from '@/features/library/RecordingsPage'
 import { RecordingPage } from '@/features/recordings/RecordingPage'
 import { StreamingPage } from '@/features/streaming/StreamingPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
+import { MobileCameraPage } from '@/features/streaming/MobileCameraPage'
 import { NotFoundPage } from '@/features/home/NotFoundPage'
 
 const standaloneCrash = <CrashScreen standalone />
@@ -23,6 +24,7 @@ export const router = createBrowserRouter([
   { path: '/register', element: <RegisterPage />, errorElement: standaloneCrash },
   { path: '/forgot-password', element: <ForgotPasswordPage />, errorElement: standaloneCrash },
   { path: '/reset-password/:uid/:token', element: <ResetPasswordPage />, errorElement: standaloneCrash },
+  { path: '/stream/cam', element: <MobileCameraPage />, errorElement: standaloneCrash },
   {
     // Everything below needs a logged-in user
     element: (
