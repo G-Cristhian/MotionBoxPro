@@ -385,9 +385,9 @@ $('clap-times').addEventListener('input', () => {
 $('clap-threshold').addEventListener('input', () => {
   // a check result was made with the old threshold
   checkBox.hidden = true
-  // the range message was about the old value; the next Check press says it again if it still applies
-  // ("check again" stays: the dropped result is still not shown)
-  if (checkError.textContent === THRESHOLD_RANGE) checkError.textContent = ''
+  // the range message goes, beside Run and under Check, once the value is in range; while it is still out
+  // of range it stays ("check again" stays either way: the dropped result is still not shown)
+  if (typeof readClapThreshold() === 'number') for (const line of [checkError, setupError]) if (line.textContent === THRESHOLD_RANGE) line.textContent = ''
 })
 
 function updateHeightNote(): void {
