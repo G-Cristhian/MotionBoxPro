@@ -68,7 +68,7 @@ jobs:
       - name: Continue the pending review branch, if there is one
         run: |
           git config user.name "design-decisions workflow"
-          git config user.email "workflow@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin design-decisions/pending >/dev/null 2>&1; then
             git fetch origin design-decisions/pending
             if ! git merge --no-edit origin/design-decisions/pending; then
