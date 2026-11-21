@@ -348,6 +348,7 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
       ))}
       {motion.joints.map((name, j) => {
         const part = jointPart[j]
+        const isHidden = Boolean(part && hidden.includes(part.status))
         return (
           <mesh
             key={`joint-${j}`}
@@ -372,8 +373,9 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
             name={name}
           >
             <sphereGeometry args={[jointRadius, 24, 16]} />
-            {/* dark rim: a slightly larger sphere drawn from the inside, so only its edge shows */}
-            <mesh material={rimMaterial} scale={1.22} raycast={() => null}>
+            {/* dark rim: a slightly larger sphere drawn from the inside, so only its edge shows. The rim is
+                opaque, so it goes away with a hidden joint; otherwise the faded joint would show as a dark disc */}
+            <mesh material={rimMaterial} scale={1.22} raycast={() => null} visible={!isHidden}>
               <sphereGeometry args={[jointRadius, 24, 16]} />
             </mesh>
           </mesh>
