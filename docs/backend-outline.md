@@ -35,7 +35,7 @@ re-run on its own.
 | 2c, clean-up | Fill short holes and remove jitter | `stage2_reconstruct/smooth.py` | 3D points | cleaner 3D points |
 | 3 | Turn loose 3D points into a skeleton with fixed bone lengths, work out each joint's rotation, write the animation file | `mocap_pipeline/stage3_rig/` | 3D points | a `.bvh` file |
 
-**Four ways to start a run.** All four end up calling the same function,
+**Five ways to start a run.** All five end up calling the same function,
 `run()` in `run_pipeline.py`:
 
 - the command line: `python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75`
@@ -44,6 +44,8 @@ re-run on its own.
 - the Django backend in `backend/motionboxpro`, which stores projects, performers and
   recordings in a database and runs the pipeline for one "motion version" at a time
   (section 11, second half)
+- the live-stream recorder in `backend/live_stream/live_recorder.py`, whose `process_take`
+  runs a recorded take with two or more cameras
 
 **Five data shapes.** Steps hand each other five kinds of object, defined in
 `schemas.py` and described in section 1. Everything else is internal to a step.
@@ -393,6 +395,26 @@ produce stay NaN with confidence 0.
 - **`check_rtmpose_device(device)`**. Raises, saying what to install, if
   RTMPose cannot run on the device: for "cuda", if ONNX Runtime does not
   offer its CUDA provider. Called before any video is read.
+- **`rtmpose_cache_dir()`**. The folder rtmlib keeps its downloaded models in:
+  `~/.cache/rtmlib/hub/checkpoints`, unless `TORCH_HOME` or `XDG_CACHE_HOME`
+  moves it, by the same rule as rtmlib 0.0.16.
+- **`rtmpose_model_files(mode)`**. The four files rtmlib keeps there for a
+  mode: the person detector's and the pose model's `.onnx`, and each one's
+  `.zip`, there only while a download is unpacked or after one was cut off.
+- **`rtmpose_damaged_model_advice(mode)`**. The sentence that says which files
+  to delete when a cached model is damaged: the mode's own files and rtmlib's
+  `tmp` folder, never the whole cache folder.
+- **`RTMPOSE_LOCK_FILE`**: `mocap-model-download.lock`, the file in the cache
+  folder that a run locks while it fetches models.
+- **`rtmpose_cache_lock()`**. A context manager that holds that file locked,
+  waiting (and saying so) while another process holds it, so only one process
+  on the machine fetches models at a time.
+- **`prefetch_rtmpose_models(mode)`**. Downloads the mode's person detector
+  and pose model in the calling process, before detection processes start,
+  so they do not all download the same files at once. Models already in place
+  are not fetched again and take no lock; otherwise it holds the lock, first
+  deletes a `tmp` folder left by a killed run, then fetches. Returns the two
+  model files.
 - **`RTMPoseBackend`** (class). The RTMPose model through the rtmlib package,
   which downloads its own files on first use. Built with a `mode`, a `device`
   and `detect_every`. A person detector finds everyone, `pick_person`
@@ -1036,6 +1058,13 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   `_run_stages` inside a total timer, and closes the run as done, stopped
   early, or failed with the error text. The metrics and log files are written
   even when the run fails.
+- **`_looks_like_broken_model(error)`**. True if an error text reads like a
+  damaged or wrong cached model: ONNX Runtime's words for a file it cannot
+  parse or find, or a model with the wrong input size, or a zip that is not one.
+- **`_prefetch_advice(e, mode)`**. The last line of the message when RTMPose's
+  models cannot be fetched, the line the desktop tester shows: by cause, it
+  says to install the requirements, delete the damaged files, try again later,
+  fix the certificates, check the connection, or free disk space.
 - **`_run_stages(...)`**. The steps in order.
   1. Decide the camera ids, file paths and camera types.
   2. Step 1. With resume, reuse a video's saved landmarks if the video's
@@ -1044,10 +1073,14 @@ The one file that knows the order of the steps. Everything else calls `run()`.
      still to detect go to `_detect_videos`, several at a time, each in its
      own process when more than one is detected at once (`_detect_worker`,
      which also saves the landmark file and sends what it prints back through
-     a queue so it lands in the main log).
+     a queue so it lands in the main log). With RTMPose, the mode's models are
+     fetched first, once (`prefetch_rtmpose_models`); if that fails, the run
+     stops with a last line chosen by the cause (`_prefetch_advice`).
      Every video is attempted even if one fails; then each failure is
      printed with its file and reason, and the run stops with a summary
-     naming the failed files. The landmarks of the videos that worked stay
+     naming the failed files. With RTMPose, when every failure reads like a
+     damaged model file (`_looks_like_broken_model`), the summary names the
+     files to delete. The landmarks of the videos that worked stay
      saved, so a resumed run only redoes the bad ones. Record the time per
      video and the per-camera summary.
   3. Step 2a. With resume and a saved sync file for these cameras, take the
@@ -1126,14 +1159,17 @@ dispatcher thread feeds the pool one at a time.
   the pose model can hang.
 - **`mark_interrupted()`**. On start-up, any take left queued or running by a
   previous server is marked failed.
-- **`dispatch(state)`**. The dispatcher thread's loop: take the next item,
-  skip it if it was cancelled while waiting, submit it to the pool, and pass
-  the result or error to its future. If the pool's worker died hard, that
-  take is marked failed and a new pool is made for the next one.
+- **`dispatch(state, jobs)`**. The dispatcher thread's loop: take the next
+  item, skip it if it was cancelled while waiting, submit it to the pool, and
+  pass the result or error to its future. If the pool's worker died hard, that
+  take is marked failed and a new pool is made for the next one. It reads
+  only the queue it was started with, so a dispatcher that outlives its
+  server (the tests start one server per test) never runs a later server's
+  takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
-  the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
-  kill a running worker).
+  the dispatcher thread, start the live-stream broadcast) and stops (stop the
+  live stream, cancel waiting jobs, stop the dispatcher, kill a running worker).
 - **`stop_workers(executor)`**. Terminate the worker processes, with a path
   for newer Python versions and one for older.
 - **`submit(take_id, video_paths, height_m)`**. Put a take on the queue with a
@@ -1176,6 +1212,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the session id and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1195,17 +1233,35 @@ framework. Where `api.py` only knows about takes, this one keeps a database of
 **motions** (a set of recordings of one performance) and **motion versions**
 (one processing of a motion, with its settings and outputs). The frontend's
 sign-in, project, motion and recording pages talk to it, and the viewer loads
-each version's `.bvh` from it. No routed page calls `api.py` any more (its
-client code is still in the tree). Both servers default to port 8000, so run
+each version's `.bvh` from it. Only the live-stream pages (`/streaming`,
+`/stream/cam`) call `api.py`. Both servers default to port 8000, so run
 `api.py` on another port when both are needed.
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
 
+- **`start_next_renders()`**. A new render waits in line
+  (`waiting_for_slot`). This starts the oldest waiting renders for as long as
+  the machine has memory for the next one: its expected use
+  (`render_memory`, by pose model and camera count), after 1 GB of headroom
+  and after the memory of renders started in the last minute, which are
+  still loading their models. It also stops at a hard limit of one render
+  per 4 cores (`MAX_RENDERS_RUNNING`), and with no render running it starts
+  one whatever the memory. A render that doesn't fit holds back the ones
+  behind it. It runs when a render is asked for, when a render process
+  exits, and on every motion list or detail request, which also picks the
+  line up again after the server restarts or once memory frees up.
+- **`fail_stale_renders(queryset)`**. A running render writes a heartbeat
+  every 10 s; one with no sign of life for a minute is marked failed, so it
+  gives its slot back. A render waiting in line has no process yet and is
+  left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
-  memory is freed when it ends.
+  memory is freed when it ends. A thread in the web server waits for the
+  process to exit, marks the version failed if it is still queued or running
+  then, and starts the next render in line.
 - **`render_version(version_pk)`**. Sets Django up in the fresh process, marks
-  the version running, makes a temporary folder for the outputs, calls
+  the version running, starts its heartbeat thread, makes a temporary folder
+  for the outputs, calls
   `_run_pipeline` with the recordings' stored video files, keeps the outputs
   and the captured log, and marks the version done or failed with the error
   text.
@@ -1246,7 +1302,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
 | `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
-| `motions/<uuid>/versions/` | POST | start a render; one at a time across the whole server |
+| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
 | `recordings/` | GET, POST | the user's recordings; upload one video |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
@@ -1390,6 +1446,8 @@ synthetic videos in which it finds nobody).
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
+- `test_live_security.py`: the live-stream endpoints' origin, session and
+  camera id checks, form-post rejection, path checks and camera sources.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 

@@ -9,9 +9,9 @@ import { ProgressTracker } from '../shared/progress'
 import type { Backend, Progress, RunOptions, VideoFile } from '../shared/types'
 
 const VIDEOS: VideoFile[] = [
-  { path: '/mock/take01/take01_cam0_iphone16pro.MOV', name: 'take01_cam0_iphone16pro.MOV', sizeMb: 412.3 },
-  { path: '/mock/take01/take01_cam1_iphone15.MOV', name: 'take01_cam1_iphone15.MOV', sizeMb: 398.0 },
-  { path: '/mock/take01/take01_cam2_fold.mp4', name: 'take01_cam2_fold.mp4', sizeMb: 350.6 },
+  { path: '/mock/take01/take01_cam0_iphone16pro.MOV', name: 'take01_cam0_iphone16pro.MOV', sizeMb: 412.3, bytes: 432_330_342, modifiedMs: 1760640000000 },
+  { path: '/mock/take01/take01_cam1_iphone15.MOV', name: 'take01_cam1_iphone15.MOV', sizeMb: 398.0, bytes: 417_333_248, modifiedMs: 1760640000000 },
+  { path: '/mock/take01/take01_cam2_fold.mp4', name: 'take01_cam2_fold.mp4', sizeMb: 350.6, bytes: 367_630_745, modifiedMs: 1760640000000 },
 ]
 
 function script(options: RunOptions): string[] {

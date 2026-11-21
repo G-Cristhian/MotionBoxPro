@@ -50,6 +50,8 @@ def fakes(monkeypatch, fake_videos):
     monkeypatch.setattr(sync, "synchronise", fake_synchronise)
     monkeypatch.setattr(triangulate, "triangulate_sequence", fake_triangulate)
     monkeypatch.setattr(run_pipeline, "camera_types", lambda videos, choices: ["webcam"] * len(videos))
+    # detection is faked, so RTMPose's models are not needed: never download them or lock the real cache
+    monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: [])
     return calls
 
 
