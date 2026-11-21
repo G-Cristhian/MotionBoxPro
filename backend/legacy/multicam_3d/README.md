@@ -16,10 +16,6 @@ Calibration uses the person's own landmarks by default. A printed ChArUco board 
 
 ---
 # Requirements
-```
-$ python -m pip install -r requirements.txt
-```
-On Linux without a desktop, MediaPipe also needs `libegl1` (`sudo apt install libegl1`).
 
 The MediaPipe model defaults to the one the repo ships in `backend/landmarks_from_image_test/models/`. To use another, put `MODEL_FILEPATH=...pose_landmarker_heavy.task` in a `.env` file, or pass `--model`.
 

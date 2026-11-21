@@ -9,17 +9,18 @@ Our project aims to create a cheaper, more affordable MoCap system for indie tea
 ```
 debian@debian:~$ sudo apt install build-essential pkg-config
 debian@debian:~$ sudo apt install python3-dev python3-venv
-debian@debian:~$ sudo apt install libpq-dev                 # PostgreSQL client/build libs (psycopg2)
+debian@debian:~$ sudo apt install libpq-dev          # PostgreSQL client/build libs (psycopg2)
 debian@debian:~$ sudo apt install nginx
 debian@debian:~$ sudo apt install python3-certbot-nginx libaugeas0
-debian@debian:~$ sudo apt install postgresql                # PostgreSQL
+debian@debian:~$ sudo apt install postgresql         # PostgreSQL
+debian@debian:~$ sudo apt install libegl1            # On Linux without a desktop, MediaPipe also needs `libegl1`
 ```
 
 ### System Packages (macOS)
 Requires [Homebrew](https://brew.sh).
 ```
 macos@macos:~$ brew install pkg-config
-macos@macos:~$ brew install python@3.11
+macos@macos:~$ brew install python@3.12
 macos@macos:~$ brew install libpq          # PostgreSQL client/build libs (psycopg2)
 macos@macos:~$ brew install nginx
 macos@macos:~$ brew install certbot
@@ -60,21 +61,21 @@ Adjust settings as per your setup
 ### Project Setup
 ```
 debian@debian:~$ cd ./
-debian@debian:~$ python3 -m venv ./venv
-debian@debian:~$ source ./venv/bin/activate
-(venv) debian@debian:~$ pip install -r ./backend/requirements.txt
+debian@debian:~$ python3 -m venv ./backend/.venv
+debian@debian:~$ source ./backend/.venv/bin/activate
+(.venv) debian@debian:~$ pip install -r ./backend/requirements.txt
 ```
 
 #### Migrate initial migrations
 ```
-(venv) debian@debian:~$ cd ./backend
-(venv) debian@debian:~$ python manage.py migrate
+(.venv) debian@debian:~$ cd ./backend
+(.venv) debian@debian:~$ python manage.py migrate
 ```
 
 #### Create superuser
 ```
-(venv) debian@debian:~$ cd ./backend
-(venv) debian@debian:~$ python manage.py createsuperuser
+(.venv) debian@debian:~$ cd ./backend
+(.venv) debian@debian:~$ python manage.py createsuperuser
 ```
 
 ## Local Development
@@ -83,15 +84,15 @@ debian@debian:~$ source ./venv/bin/activate
 
 #### Backend Server
 ```
-(venv) debian@debian:~$ cd ./backend
-(venv) debian@debian:~$ python manage.py runserver
+(.venv) debian@debian:~$ cd ./backend
+(.venv) debian@debian:~$ python manage.py runserver
 ```
 
 ### Production App Server (gunicorn + uvicorn)
 The production stack serves Django over ASGI with gunicorn managing uvicorn workers
 (`motionboxpro/asgi.py` is the entrypoint). gunicorn and uvicorn are installed via `requirements.txt`.
 ```
-(venv) debian@debian:~$ gunicorn motionboxpro.asgi:application \
+(.venv) debian@debian:~$ gunicorn motionboxpro.asgi:application \
     -k uvicorn.workers.UvicornWorker \
     --bind unix:/run/motionboxpro.sock \
     --workers 3 --timeout 60
@@ -118,9 +119,9 @@ debian@debian:~$ psql 'postgresql://username:password@host:5432/database_name' <
 
 #### Restart services
 ```
-(venv) debian@debian:~$ sudo systemctl restart nginx
-(venv) debian@debian:~$ sudo systemctl restart postgresql
-(venv) debian@debian:~$ sudo systemctl restart motionboxpro        # gunicorn + uvicorn (app server)
+(.venv) debian@debian:~$ sudo systemctl restart nginx
+(.venv) debian@debian:~$ sudo systemctl restart postgresql
+(.venv) debian@debian:~$ sudo systemctl restart motionboxpro        # gunicorn + uvicorn (app server)
 ```
 
 ## Contributing
@@ -168,6 +169,6 @@ debian@debian:~$ git push
 
 #### Upgrading requirements.txt after installing/updating python package
 ```
-(venv) debian@debian:~$ cd ./backend
-(venv) debian@debian:~$ pip freeze > requirements.txt
+(.venv) debian@debian:~$ cd ./backend
+(.venv) debian@debian:~$ pip freeze > requirements.txt
 ```
