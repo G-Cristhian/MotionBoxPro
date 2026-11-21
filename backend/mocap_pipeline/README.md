@@ -95,7 +95,7 @@ Every run writes `out3d.metrics.json` (next to `--out`, also when the run fails 
 |---|---|
 | `stage1.<camera>` | frames, fraction with no person, mean confidence overall and per joint |
 | `sync` | clap time per camera, where the times came from, the sync signal (clap or chirp), the clap threshold; under `cross_check`, keyed by the video file name (a dot in the name splits the key), each camera's shift against camera 0 in ms and whether it was applied. Only when the claps were searched for, not with `--sync` or saved clap times |
-| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types. When a saved calibration is reused only `reused_file` is recorded |
+| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types, whether the mean error is over `--max-error` (`over_max_error`). When a saved calibration is reused, `reused_file` is recorded instead of the starting pair and correspondences, and `over_max_error` is checked from the saved errors (null when the file has none) |
 | `scale`, `floor` | upright frames, metres per unit, floor fit residual and spread, tilt from the body's up direction, whether the fitted plane was trusted. Absent when a saved calibration is reused |
 | `triangulate` | mean reprojection error overall and per joint, views dropped as outliers, joints failed, joints with fewer than 2 views. Absent when `--resume` reuses the saved 3D joints; after `--stop-after calibrate` it holds the rough pass used to set the scale |
 | `smooth.gaps` | gaps filled and gaps left missing |
