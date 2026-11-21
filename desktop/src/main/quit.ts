@@ -6,8 +6,8 @@
  * Quit, or the window closing, while that stop is still going waits on the same stop: exiting then would
  * cut `taskkill` short on Windows and leave the detection workers running.
  *
- * When the stop reports that the workers may be left (taskkill would not start), `warn` shows that
- * before the app exits: the window, where the log would have said it, may already be gone.
+ * When the stop reports that the workers may be left (taskkill would not start, or ran and failed), `warn`
+ * shows that before the app exits: the window, where the log would have said it, may already be gone.
  */
 export interface QuitGuard {
   /** For `before-quit`: true when the quit must wait (the caller then calls preventDefault). */

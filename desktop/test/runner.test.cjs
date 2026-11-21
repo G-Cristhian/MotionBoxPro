@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { BACKEND_DIR, runPipeline, stopAndWait, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
+const { BACKEND_DIR, runPipeline, stopAndWait, taskkillFailed, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const hasVenv = ['Scripts/python.exe', 'bin/python'].some((p) => fs.existsSync(path.join(BACKEND_DIR, '.venv', p)))
 const skip = process.platform === 'win32' ? 'needs a POSIX shell and process groups' : hasVenv ? 'backend/.venv would be run instead of the stand-in' : false
@@ -193,5 +193,38 @@ test('on Windows, when taskkill cannot start, the run is still stopped and the r
     assert.equal(result.cancelled, true)
     assert.equal(result.stopWarning, WORKERS_MAY_BE_LEFT)
     assert.ok(lines.some((l) => l.startsWith('Could not start taskkill')), 'the log has no line with the system error')
+  })
+})
+
+// ---- fix commit 8 ----------------------------------------------------------------------------------
+
+test('on Windows, a second Cancel (or a Quit after a Cancel) runs no second taskkill', { skip }, async () => {
+  const count = path.join(bin, 'taskkill-calls')
+  fs.rmSync(count, { force: true })
+  await asWindows(`#!/bin/sh\necho x >> "${count}"\nsleep 0.3\nkill -9 "$2"\nexit 0\n`, async () => {
+    const handle = await started('running')
+    const first = handle.cancel()
+    assert.equal(handle.cancel(), first, 'a second Cancel started a second stop')
+    await stopAndWait(handle, 5000)
+    await handle.done
+  })
+  assert.equal(fs.readFileSync(count, 'utf8').trim().split('\n').length, 1)
+})
+
+test('on Windows, when taskkill is refused, the pipeline itself is still stopped and the result says the workers may be left', { skip }, async () => {
+  const said = 'ERROR: The process with PID 7 could not be terminated. Reason: Access is denied.'
+  await asWindows(`#!/bin/sh\necho "${said}" >&2\nexit 1\n`, async () => {
+    const lines = []
+    process.env.SCENARIO = 'running'
+    const handle = await new Promise((resolve) => {
+      const h = runPipeline(OPTIONS, (line) => { lines.push(line); if (line.startsWith('Detecting')) resolve(h) }, () => {})
+    })
+    const t0 = Date.now()
+    assert.equal(await handle.cancel(), taskkillFailed(1, said))
+    const result = await handle.done
+    assert.ok(Date.now() - t0 < 3000, 'the pipeline itself was not stopped')
+    assert.equal(result.cancelled, true)
+    assert.equal(result.stopWarning, taskkillFailed(1, said))
+    assert.ok(lines.includes(`taskkill ended with exit code 1: ${said}`), 'the log has no line with what taskkill said')
   })
 })

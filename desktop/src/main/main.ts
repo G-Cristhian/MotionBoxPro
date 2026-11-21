@@ -7,19 +7,18 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runPipeline, stopAndWait, type RunHandle } from './pipeline'
+import { BACKEND_DIR, runCheck, runPipeline } from './pipeline'
 import { createQuitGuard } from './quit'
+import { createRunKeeper } from './runs'
 import type { RunOptions, VideoFile } from '../shared/types'
 
-let running: RunHandle | null = null
-// a Cancel's stop that has not finished yet (on Windows, taskkill can outlast the run's end): Quit waits
-// on it, as exiting would cut taskkill short
-let cancelling: Promise<string | undefined> | null = null
 const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
-// stops a run, waiting for it to end (see stopAndWait), before the app exits; one stop at a time
+// the run going now and the stops still finishing (on Windows, taskkill can outlast its run): see runs.ts
+const runs = createRunKeeper(STOP_WAIT_MS)
+// stops a run, waiting for it and every unfinished stop (see stopAndWait), before the app exits
 const quitGuard = createQuitGuard({
-  isRunning: () => running !== null || cancelling !== null,
-  stop: () => stopAndWait(running, STOP_WAIT_MS, cancelling),
+  isRunning: () => runs.busy(),
+  stop: () => runs.stopForQuit(),
   // the window may be gone (closing it is one way to quit), so the warning cannot go in its log
   warn: async (text) => {
     await dialog.showMessageBox({
@@ -32,16 +31,6 @@ const quitGuard = createQuitGuard({
   },
   quit: () => app.quit(),
 })
-
-/** Cancel: stops the run, keeping the stop until it has finished. A Cancel while one is finishing adds nothing. */
-function cancelRun(): void {
-  if (!running || cancelling) return
-  const stop = running.cancel().catch(() => undefined)
-  cancelling = stop
-  void stop.finally(() => {
-    if (cancelling === stop) cancelling = null
-  })
-}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -74,7 +63,7 @@ ipcMain.handle('list-videos', (_event, dir: string): Promise<VideoFile[]> => lis
 ipcMain.handle('default-out-dir', async (_event, videoDir: string): Promise<string> => defaultOutDir(BACKEND_DIR, videoDir))
 
 ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: number) => {
-  if (running) throw new Error('A run is already in progress')
+  runs.refuseNewWork()
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
@@ -82,25 +71,22 @@ ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: nu
 })
 
 ipcMain.handle('run', async (event, options: RunOptions) => {
-  if (running) throw new Error('A run is already in progress')
+  runs.refuseNewWork()
   await fs.mkdir(options.outDir, { recursive: true })
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
-  running = runPipeline(
-    options,
-    (line) => send('log', line),
-    (progress) => send('progress', progress),
+  return runs.track(() =>
+    runPipeline(
+      options,
+      (line) => send('log', line),
+      (progress) => send('progress', progress),
+    ),
   )
-  try {
-    return await running.done
-  } finally {
-    running = null
-  }
 })
 
 ipcMain.handle('cancel', async () => {
-  cancelRun()
+  runs.cancel()
 })
 
 ipcMain.handle('read-text', async (_event, file: string): Promise<string> => {
@@ -128,6 +114,6 @@ app.on('before-quit', (event) => {
 
 app.on('window-all-closed', () => {
   // macOS keeps the app open without a window: cancel the run, nothing exits
-  if (process.platform === 'darwin') cancelRun()
+  if (process.platform === 'darwin') runs.cancel()
   else quitGuard.stopThenQuit()
 })

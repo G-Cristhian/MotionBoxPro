@@ -74,7 +74,7 @@ export interface RunResult {
   cancelled?: boolean
   /** a plain-words note shown with a good result (a Cancel that came after the skeleton was saved) */
   note?: string
-  /** Cancel could not reach the detection workers (Windows, taskkill would not start): what to do about it */
+  /** Cancel may not have reached the detection workers (Windows: taskkill would not start, or failed): what to do */
   stopWarning?: string
 }
 

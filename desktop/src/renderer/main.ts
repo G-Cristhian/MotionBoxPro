@@ -618,9 +618,10 @@ async function startRun(options: RunOptions): Promise<void> {
     showProgress({ ...currentProgress(), videos, stage: 'cancelled', detail: 'Cancelled' })
     preview.hidden = false
     resultError.classList.add('note')
+    // workers left running come first: they must be ended before the "run again" below
     resultError.textContent =
-      'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.' +
-      (result.stopWarning ? `\n\n${result.stopWarning}` : '')
+      (result.stopWarning ? `${result.stopWarning}\n\n` : '') +
+      'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.'
     metricsBox.replaceChildren()
     rerunButton.disabled = true
     return
@@ -639,7 +640,7 @@ async function startRun(options: RunOptions): Promise<void> {
   }
   showProgress({ ...currentProgress(), stage: 'done', fraction: 1, detail: 'Finished' })
   // a Cancel that came after the skeleton was saved keeps the result, but may still have left the workers
-  const note = [result.note, result.stopWarning].filter(Boolean).join(' ') || undefined
+  const note = [result.stopWarning, result.note].filter(Boolean).join(' ') || undefined
   await showResult(result.bvhPath, result.metricsPath, note)
 }
 
