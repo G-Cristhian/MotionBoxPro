@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { stopAndWait, taskkillFailed, taskkillPath, taskkillTree, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
+const { readTaskkillErrors, stopAndWait, taskkillFailed, taskkillPath, taskkillTree, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const ENV = { SystemRoot: 'C:\\Windows' }
 
@@ -233,4 +233,43 @@ test('the wait covers every unfinished stop as well as the run going now, and gi
 test('a cancel that throws at once, or an old stop that fails, still lets the wait finish', async () => {
   const run = { done: Promise.resolve({ ok: false }), cancel: () => { throw new Error('no handle') } }
   assert.equal(await stopAndWait(run, 5000, [Promise.reject(new Error('x'))]), undefined)
+})
+
+// ---- fix commit 9 ----------------------------------------------------------------------------------
+
+const NO_INSTANCE = 'ERROR: The process with PID 9 (child process of PID 7) could not be terminated.\r\nReason: There is no running instance of the task.\r\n'
+
+test('taskkill errors are read one by one: gone, harmless, or a real failure', () => {
+  assert.equal(readTaskkillErrors('ERROR: The process "7" not found.\r\n'), 'gone')
+  assert.equal(readTaskkillErrors(NO_INSTANCE), 'harmless')
+  assert.equal(readTaskkillErrors(`SUCCESS: The process with PID 8 has been terminated.\r\n${NO_INSTANCE}`), 'harmless')
+  assert.equal(readTaskkillErrors(DENIED), 'failed')
+  // one real failure among harmless ones is a failure; so is a "not found" beside an access denied
+  assert.equal(readTaskkillErrors(NO_INSTANCE + DENIED), 'failed')
+  assert.equal(readTaskkillErrors('ERROR: The process "8" not found.\r\n' + DENIED), 'failed')
+  // output it cannot read (another language, or nothing): the person is told
+  assert.equal(readTaskkillErrors('FEHLER: Der Prozess mit PID 7 konnte nicht beendet werden.\r\nGrund: Zugriff verweigert.'), 'failed')
+  assert.equal(readTaskkillErrors(''), 'failed')
+})
+
+test('a worker that ended by itself while taskkill worked gets a log line but no warning', async () => {
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: NO_INSTANCE })
+  const lines = []
+  let parentKilled = false
+  assert.equal(await taskkillTree(7, () => (parentKilled = true), (l) => lines.push(l), spawn, ENV), undefined)
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /^taskkill ended with exit code 1: .*no running instance/)
+  assert.equal(parentKilled, false)
+})
+
+test('an access denied beside a "not found" is still reported', async () => {
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: 'ERROR: The process "8" not found.\r\n' + DENIED })
+  assert.match(await taskkillTree(7, () => {}, () => {}, spawn, ENV), /^The detection workers may still be running/)
+})
+
+test('"not found" with an exit code other than 128 is still nothing to report', async () => {
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: 'ERROR: The process "7" not found.\r\n' })
+  const lines = []
+  assert.equal(await taskkillTree(7, () => assert.fail('the parent was killed for nothing'), (l) => lines.push(l), spawn, ENV), undefined)
+  assert.deepEqual(lines, [])
 })

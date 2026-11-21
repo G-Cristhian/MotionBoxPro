@@ -24,7 +24,7 @@ const quitGuard = createQuitGuard({
     await dialog.showMessageBox({
       type: 'warning',
       title: 'Mocap backend tester',
-      message: 'The detection workers may still be running',
+      message: 'Cancel may not have stopped everything',
       detail: text,
       buttons: ['OK'],
     })
@@ -71,17 +71,18 @@ ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: nu
 })
 
 ipcMain.handle('run', async (event, options: RunOptions) => {
-  runs.refuseNewWork()
-  await fs.mkdir(options.outDir, { recursive: true })
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
-  return runs.track(() =>
-    runPipeline(
-      options,
-      (line) => send('log', line),
-      (progress) => send('progress', progress),
-    ),
+  // reserved before the output folder is made, so a Cancel or Quit meanwhile stops it before it starts
+  return runs.track(
+    () =>
+      runPipeline(
+        options,
+        (line) => send('log', line),
+        (progress) => send('progress', progress),
+      ),
+    () => fs.mkdir(options.outDir, { recursive: true }),
   )
 })
 

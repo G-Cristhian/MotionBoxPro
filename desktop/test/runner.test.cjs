@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { BACKEND_DIR, runPipeline, stopAndWait, taskkillFailed, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
+const { BACKEND_DIR, runPipeline, stopAndWait, STOP_RESULT_WAIT_MS, taskkillFailed, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const hasVenv = ['Scripts/python.exe', 'bin/python'].some((p) => fs.existsSync(path.join(BACKEND_DIR, '.venv', p)))
 const skip = process.platform === 'win32' ? 'needs a POSIX shell and process groups' : hasVenv ? 'backend/.venv would be run instead of the stand-in' : false
@@ -226,5 +226,37 @@ test('on Windows, when taskkill is refused, the pipeline itself is still stopped
     assert.equal(result.cancelled, true)
     assert.equal(result.stopWarning, taskkillFailed(1, said))
     assert.ok(lines.includes(`taskkill ended with exit code 1: ${said}`), 'the log has no line with what taskkill said')
+  })
+})
+
+// ---- fix commit 9 ----------------------------------------------------------------------------------
+
+test('on Windows, taskkill that ends the pipeline and then is refused on a worker still warns the run', { skip }, async () => {
+  // as taskkill /T /F does: the parent goes first, the error for a worker comes when taskkill exits
+  const said = 'ERROR: The process with PID 9 (child process of PID 7) could not be terminated. Reason: Access is denied.'
+  await asWindows(`#!/bin/sh\nkill -9 "$2"\nsleep 0.4\necho "${said}" >&2\nexit 1\n`, async () => {
+    const lines = []
+    process.env.SCENARIO = 'running'
+    const handle = await new Promise((resolve) => {
+      const h = runPipeline(OPTIONS, (line) => { lines.push(line); if (line.startsWith('Detecting')) resolve(h) }, () => {})
+    })
+    void handle.cancel()
+    const result = await handle.done
+    assert.equal(result.cancelled, true)
+    assert.equal(result.stopWarning, taskkillFailed(1, said), 'the result went out before taskkill reported')
+    // the log line came before the result, while the window still listens
+    assert.ok(lines.includes(`taskkill ended with exit code 1: ${said}`))
+  })
+})
+
+test('on Windows, a taskkill that never exits holds the result back only for a while', { skip }, async () => {
+  await asWindows('#!/bin/sh\nkill -9 "$2"\nexec sleep 20\n', async () => {
+    const handle = await started('running')
+    void handle.cancel()
+    const t0 = Date.now()
+    const result = await handle.done
+    const ms = Date.now() - t0
+    assert.equal(result.cancelled, true)
+    assert.ok(ms >= STOP_RESULT_WAIT_MS - 200 && ms < STOP_RESULT_WAIT_MS + 2000, `waited ${ms} ms`)
   })
 })

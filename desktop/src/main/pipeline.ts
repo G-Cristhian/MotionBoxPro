@@ -93,6 +93,9 @@ export function taskkillFailed(code: number | null, said: string): string {
   )
 }
 
+/** How long a cancelled run's result waits for its stop command (taskkill) to report, after the run has ended. */
+export const STOP_RESULT_WAIT_MS = 5000
+
 export interface RunHandle {
   done: Promise<RunResult>
   /**
@@ -144,7 +147,19 @@ export function runPipeline(
     })
     child.on('close', (code, signal) => {
       const result = tracker.result(code, cancelled, signal)
-      resolve(stopWarning ? { ...result, stopWarning } : result)
+      const finish = () => resolve(stopWarning ? { ...result, stopWarning } : result)
+      if (!stopping) return finish()
+      // a Cancel's taskkill ends the pipeline first and reports a worker it could not stop only when it
+      // exits itself, after this: wait for it (at most STOP_RESULT_WAIT_MS), so its warning is in the
+      // result and its log line reaches the window while the window still listens
+      let timer: NodeJS.Timeout | undefined
+      void Promise.race([
+        stopping.catch(() => undefined),
+        new Promise<void>((done) => (timer = setTimeout(done, STOP_RESULT_WAIT_MS))),
+      ]).then(() => {
+        clearTimeout(timer)
+        finish()
+      })
     })
   })
 
@@ -235,6 +250,21 @@ export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
 const TASKKILL_NOT_FOUND = 128
 
 /**
+ * What a taskkill that exited with an error said, read per error it printed (each starts with "ERROR:"):
+ * 'gone' when every error is a process that was not there ("not found"); 'harmless' when every error is
+ * that or a process that ended by itself while taskkill was working ("There is no running instance of the
+ * task", common with /T); otherwise 'failed' (access denied, for one), which also covers output it cannot
+ * read, such as a Windows in another language: when in doubt, the person is told.
+ */
+export function readTaskkillErrors(output: string): 'gone' | 'harmless' | 'failed' {
+  const errors = output.split(/(?=ERROR:)/).filter((block) => block.startsWith('ERROR:'))
+  if (!errors.length) return 'failed'
+  if (errors.every((e) => /not found/i.test(e))) return 'gone'
+  if (errors.every((e) => /not found|no running instance/i.test(e))) return 'harmless'
+  return 'failed'
+}
+
+/**
  * Windows: ends the pipeline and every process it started (`taskkill /T /F`), resolving once taskkill
  * has exited (its 'close', after its output). taskkill is tried by its full path, then as plain
  * `taskkill` from the PATH. If neither starts (an 'error' event, or spawn throwing at once, as Node does
@@ -243,7 +273,9 @@ const TASKKILL_NOT_FOUND = 128
  * WORKERS_MAY_BE_LEFT. A taskkill that ran but failed (access denied, for one) may have left some of
  * them too: the log gets its exit code and what it printed, the pipeline itself is ended as well (it may
  * be the process taskkill could not stop), and the promise resolves with taskkillFailed. "Not found"
- * (exit code 128) is left out: it only means the pipeline had already ended.
+ * (exit code 128, or every error it printed) is left out: it only means the pipeline had already ended.
+ * Errors that are only processes ending by themselves mid-stop get the log line but no warning
+ * (readTaskkillErrors).
  */
 export function taskkillTree(
   pid: number,
@@ -292,13 +324,14 @@ export function taskkillTree(
       // 'close' (after its output) can also follow a failed start; only a taskkill that ran counts
       killer.on('close', (code: number | null) => {
         if (failed) return
-        if (code !== 0 && code !== TASKKILL_NOT_FOUND && !/not found/i.test(output)) {
-          const said = output.replace(/\s+/g, ' ').trim().slice(0, 500)
-          onLine(`taskkill ended with exit code ${code}${said ? `: ${said}` : ''}`)
-          endParent()
-          return resolve(taskkillFailed(code, said))
-        }
-        resolve(undefined)
+        if (code === 0 || code === TASKKILL_NOT_FOUND) return resolve(undefined)
+        const errors = readTaskkillErrors(output)
+        if (errors === 'gone') return resolve(undefined)
+        const said = output.replace(/\s+/g, ' ').trim().slice(0, 500)
+        onLine(`taskkill ended with exit code ${code}${said ? `: ${said}` : ''}`)
+        if (errors === 'harmless') return resolve(undefined) // only processes that had ended by themselves
+        endParent()
+        resolve(taskkillFailed(code, said))
       })
     }
     attempt(0)

@@ -1,7 +1,8 @@
 // The run going now and the stops still finishing (src/main/runs.ts, wired in main.ts).
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createRunKeeper, ALREADY_RUNNING, CLOSING } = require('../dist/main/main/runs.js')
+const { createRunKeeper, ALREADY_RUNNING, CANCELLED_BEFORE_START, CLOSING } = require('../dist/main/main/runs.js')
+const { createQuitGuard } = require('../dist/main/main/quit.js')
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -109,4 +110,90 @@ test('Cancel with no run does nothing', () => {
   const runs = createRunKeeper(5000)
   runs.cancel()
   assert.equal(runs.busy(), false)
+})
+
+// ---- fix commit 9: a run is reserved while its output folder is made ------------------------------------
+
+/** A stand-in for making the output folder: `ready()` ends it, `fail(e)` makes it fail. */
+function folder() {
+  const f = {}
+  f.made = new Promise((resolve, reject) => ((f.ready = resolve), (f.fail = reject)))
+  return f
+}
+
+test('Cancel while the output folder is being made: the run never starts and reads as cancelled', async () => {
+  const runs = createRunKeeper(5000)
+  const f = folder()
+  const result = runs.track(() => assert.fail('the run started after its Cancel'), () => f.made)
+  assert.equal(runs.busy(), true)
+  runs.cancel()
+  f.ready()
+  assert.deepEqual(await result, CANCELLED_BEFORE_START)
+  assert.equal(runs.busy(), false)
+})
+
+test('a second run or a check while the first one is making its folder is refused', async () => {
+  const runs = createRunKeeper(5000)
+  const f = folder()
+  const a = fakeRun('a')
+  const result = runs.track(() => a, () => f.made)
+  assert.throws(() => runs.refuseNewWork(), { message: ALREADY_RUNNING })
+  f.ready()
+  await tick()
+  a.end()
+  await result
+})
+
+test('a folder that cannot be made frees the reservation and reports its own error', async () => {
+  const runs = createRunKeeper(5000)
+  const f = folder()
+  const result = runs.track(() => assert.fail('started without a folder'), () => f.made)
+  f.fail(new Error('EACCES: permission denied'))
+  await assert.rejects(result, { message: 'EACCES: permission denied' })
+  assert.equal(runs.busy(), false)
+  runs.refuseNewWork()
+})
+
+test('Quit while a run is making its folder waits for nothing, quits, and the run never starts', async () => {
+  const runs = createRunKeeper(5000)
+  let quits = 0
+  const guard = createQuitGuard({
+    isRunning: () => runs.busy(),
+    stop: () => runs.stopForQuit(),
+    warn: async () => assert.fail('warned with no warning'),
+    quit: () => quits++,
+  })
+  const f = folder()
+  const result = runs.track(() => assert.fail('the run started after Quit'), () => f.made)
+  assert.equal(guard.holdQuit(), true, 'Quit went through without closing the door')
+  await tick()
+  assert.equal(quits, 1)
+  f.ready()
+  assert.deepEqual(await result, CANCELLED_BEFORE_START)
+  assert.throws(() => runs.refuseNewWork(), { message: CLOSING })
+})
+
+test('the keeper and the quit guard together: a Quit after a Cancel waits for its taskkill', async () => {
+  const runs = createRunKeeper(5000)
+  let quits = 0
+  const warned = []
+  const guard = createQuitGuard({
+    isRunning: () => runs.busy(),
+    stop: () => runs.stopForQuit(),
+    warn: async (text) => void warned.push(text),
+    quit: () => quits++,
+  })
+  const a = fakeRun('a')
+  void runs.track(() => a)
+  runs.cancel()
+  a.end()
+  await tick()
+  assert.equal(guard.holdQuit(), true)
+  await tick()
+  assert.equal(quits, 0, 'quit before the taskkill was over')
+  a.stopped('left')
+  await tick()
+  await tick()
+  assert.deepEqual(warned, ['left'])
+  assert.equal(quits, 1)
 })

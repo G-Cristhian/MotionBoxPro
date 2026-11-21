@@ -9,18 +9,28 @@
  *
  * Once the app has started to quit, no new run or check starts: nothing would stop it, and the app
  * would exit with it still running.
+ *
+ * A run is reserved from the moment it is asked for, before its output folder is made: a Cancel or a Quit
+ * in that moment stops it before it starts, and a second run is refused.
  */
 import { stopAndWait, type RunHandle } from './pipeline'
 import type { RunResult } from '../shared/types'
 
 export const ALREADY_RUNNING = 'A run is already in progress'
-export const CLOSING = 'The app is closing, so no new run can start.'
+export const CLOSING = 'The app is closing, so nothing new can start.'
+
+/** The result of a run cancelled (by Cancel or Quit) while its output folder was still being made. */
+export const CANCELLED_BEFORE_START: RunResult = { ok: false, exitCode: null, cancelled: true }
 
 export interface RunKeeper {
   /** Throws when a new run or check may not start now (one is going, or the app is quitting). */
   refuseNewWork(): void
-  /** Starts tracking a run (after refuseNewWork's checks, again); resolves with its result once it has ended. */
-  track(start: () => RunHandle): Promise<RunResult>
+  /**
+   * Reserves a run (after refuseNewWork's checks), awaits `prepare` (making the output folder), then
+   * starts it and resolves with its result once it has ended. A Cancel or Quit during `prepare` means it
+   * never starts: the result is CANCELLED_BEFORE_START.
+   */
+  track(start: () => RunHandle, prepare?: () => Promise<unknown>): Promise<RunResult>
   /** Cancel: stops the run going now, if any, keeping its stop until it has finished. */
   cancel(): void
   /** Whether a run is going or a stop is still finishing: the app must wait before it exits. */
@@ -31,6 +41,7 @@ export interface RunKeeper {
 
 export function createRunKeeper(stopWaitMs: number): RunKeeper {
   let running: RunHandle | null = null
+  let reserved: { cancelled: boolean } | null = null // a run asked for, still making its output folder
   const stops = new Set<Promise<string | undefined>>()
   let closing = false
 
@@ -43,13 +54,23 @@ export function createRunKeeper(stopWaitMs: number): RunKeeper {
 
   function refuseNewWork(): void {
     if (closing) throw new Error(CLOSING)
-    if (running) throw new Error(ALREADY_RUNNING)
+    if (running || reserved) throw new Error(ALREADY_RUNNING)
   }
 
   return {
     refuseNewWork,
-    async track(start) {
-      refuseNewWork() // again: the app may have started to quit while the output folder was being made
+    async track(start, prepare) {
+      refuseNewWork()
+      if (prepare) {
+        const slot = { cancelled: false }
+        reserved = slot
+        try {
+          await prepare()
+        } finally {
+          reserved = null
+        }
+        if (slot.cancelled) return CANCELLED_BEFORE_START
+      }
       const run = start()
       running = run
       try {
@@ -59,6 +80,7 @@ export function createRunKeeper(stopWaitMs: number): RunKeeper {
       }
     },
     cancel() {
+      if (reserved) reserved.cancelled = true
       if (!running) return
       let stop: Promise<string | undefined>
       try {
@@ -68,9 +90,10 @@ export function createRunKeeper(stopWaitMs: number): RunKeeper {
       }
       keep(stop)
     },
-    busy: () => running !== null || stops.size > 0,
+    busy: () => running !== null || reserved !== null || stops.size > 0,
     stopForQuit() {
       closing = true
+      if (reserved) reserved.cancelled = true
       return stopAndWait(running, stopWaitMs, [...stops])
     },
   }
