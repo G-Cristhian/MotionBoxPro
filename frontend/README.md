@@ -58,7 +58,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   `public/samples/sample_take.bvh` (made by `backend/mocap_pipeline` from simulated cameras).
 - The transport bar plays, pauses and scrubs the file; joints are coloured by rig part, the legend dims a
   source, and clicking a joint selects its rig part.
-- The old 2D `SkeletonViewport.tsx` is kept, though nothing imports it any more.
+- Joint and legend colours live in `JOINT_COLORS` (`src/features/viewer/viewerState.ts`); joints outside every
+  rig part are grey. The old 2D `SkeletonViewport.tsx` is still in the tree but nothing imports it.
 - Needs WebGL; without it the viewport shows a message instead of the scene.
 
 ## What is interactive
