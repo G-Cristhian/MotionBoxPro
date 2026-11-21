@@ -35,7 +35,7 @@ re-run on its own.
 | 2c, clean-up | Fill short holes and remove jitter | `stage2_reconstruct/smooth.py` | 3D points | cleaner 3D points |
 | 3 | Turn loose 3D points into a skeleton with fixed bone lengths, work out each joint's rotation, write the animation file | `mocap_pipeline/stage3_rig/` | 3D points | a `.bvh` file |
 
-**Four ways to start a run.** All four end up calling the same function,
+**Five ways to start a run.** All five end up calling the same function,
 `run()` in `run_pipeline.py`:
 
 - the command line: `python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75`
@@ -44,6 +44,8 @@ re-run on its own.
 - the Django backend in `backend/motionboxpro`, which stores projects, performers and
   recordings in a database and runs the pipeline for one "motion version" at a time
   (section 11, second half)
+- the live-stream recorder in `backend/live_stream/live_recorder.py`, whose `process_take`
+  runs a recorded take with two or more cameras
 
 **Five data shapes.** Steps hand each other five kinds of object, defined in
 `schemas.py` and described in section 1. Everything else is internal to a step.
@@ -1091,8 +1093,8 @@ dispatcher thread feeds the pool one at a time.
   takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
-  the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
-  kill a running worker).
+  the dispatcher thread, start the live-stream broadcast) and stops (stop the
+  live stream, cancel waiting jobs, stop the dispatcher, kill a running worker).
 - **`stop_workers(executor)`**. Terminate the worker processes, with a path
   for newer Python versions and one for older.
 - **`submit(take_id, video_paths, height_m)`**. Put a take on the queue with a
@@ -1135,6 +1137,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the session id and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1154,8 +1158,8 @@ framework. Where `api.py` only knows about takes, this one keeps a database of
 **motions** (a set of recordings of one performance) and **motion versions**
 (one processing of a motion, with its settings and outputs). The frontend's
 sign-in, project, motion and recording pages talk to it, and the viewer loads
-each version's `.bvh` from it. No routed page calls `api.py` any more (its
-client code is still in the tree). Both servers default to port 8000, so run
+each version's `.bvh` from it. Only the live-stream pages (`/streaming`,
+`/stream/cam`) call `api.py`. Both servers default to port 8000, so run
 `api.py` on another port when both are needed.
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
@@ -1350,6 +1354,8 @@ synthetic videos in which it finds nobody).
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
+- `test_live_security.py`: the live-stream endpoints' origin, session and
+  camera id checks, form-post rejection, path checks and camera sources.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 
