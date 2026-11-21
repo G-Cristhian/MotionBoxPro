@@ -116,9 +116,10 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
         email: draft.email.trim(),
         phone: draft.phone.trim(),
       })
+      // the details are saved: let the page reload before refreshing this list, which can fail on its own
+      onDetailsSaved?.()
       setPerformers(await listPerformers())
       setEditing(false)
-      onDetailsSaved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer details.')
     } finally {

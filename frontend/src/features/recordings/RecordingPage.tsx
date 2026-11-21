@@ -29,20 +29,25 @@ export function RecordingPage() {
   const { recordings, recordingsLoading, recordingsError, refreshRecordings, motions } = useStudio()
   const isNew = recordingId === 'new'
   const found = isNew ? undefined : recordings.find((r) => r.id === recordingId)
-  // Fetch directly if the studio list is pending, failed, or missing a recent upload.
+  // Always fetch the recording itself: the studio list may be pending, failed, missing a recent upload,
+  // or out of date (a performer set from a motion's dialog, or on this page before a trip away and back).
+  // The list's copy fills the page while the fetch runs.
   const [fetched, setFetched] = useState<Recording | null>(null)
   const [fetchFailed, setFetchFailed] = useState(false)
   useEffect(() => {
     setFetched(null)
     setFetchFailed(false)
-    if (isNew || found || !recordingId) return
+    if (isNew || !recordingId) return
     let cancelled = false
     getRecording(recordingId)
       .then((result) => { if (!cancelled) setFetched(result) })
       .catch(() => { if (!cancelled) setFetchFailed(true) })
     return () => { cancelled = true }
-  }, [isNew, found, recordingId, user])
-  const recording = (fetched?.id === recordingId ? fetched : undefined) ?? found
+  }, [isNew, recordingId, user])
+  const fresh = fetched?.id === recordingId ? fetched : undefined
+  const recording = fresh ?? found
+  // The performer form reads its values once, so it waits for the fresh copy (the list's copy if the fetch failed)
+  const performerSource = fresh ?? (fetchFailed ? found : undefined)
   const motion = motions.find((m) => m.id === recording?.motionId)
   const camera = cameras[0]
   const accountName = user ? displayName(user) : ''
@@ -152,15 +157,17 @@ export function RecordingPage() {
             <dd>{motion ? <Link to={`/motions/${motion.id}`}>{motion.name}</Link> : 'Not in a motion yet'}</dd>
           </dl>
 
-          {recording && (
+          {performerSource ? (
             <PerformerPanel
-              key={recording.id}
-              recordingId={recording.id}
-              performerId={recording.performerId ?? null}
-              performerHeight={recording.performerHeight ?? null}
+              key={performerSource.id}
+              recordingId={performerSource.id}
+              performerId={performerSource.performerId ?? null}
+              performerHeight={performerSource.performerHeight ?? null}
               accountName={accountName}
               onSaved={setFetched}
             />
+          ) : (
+            recording && <p style={{ color: 'var(--muted)', fontSize: 14 }}>Loading performer…</p>
           )}
 
           {isNew && (
