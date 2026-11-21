@@ -23,10 +23,12 @@ interface Props {
   /** The logged-in user's name, used to pre-fill the name of a new performer */
   accountName: string
   onSaved: (recording: Recording) => void
+  /** Called after the chosen performer's own details (name, height, contact) are saved, so a page that shows them can reload */
+  onDetailsSaved?: () => void
 }
 
 /** Who is in this recording: pick someone from your list, or add a new performer, then save. */
-export function PerformerPanel({ recordingId, performerId, performerHeight, accountName, onSaved }: Props) {
+export function PerformerPanel({ recordingId, performerId, performerHeight, accountName, onSaved, onDetailsSaved }: Props) {
   const [performers, setPerformers] = useState<Performer[] | null>(null)
   const [choice, setChoice] = useState<string>(performerId != null ? String(performerId) : NONE)
   const [savedId, setSavedId] = useState<number | null>(performerId)
@@ -116,6 +118,7 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
       })
       setPerformers(await listPerformers())
       setEditing(false)
+      onDetailsSaved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer details.')
     } finally {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/app/AuthProvider'
+import { useStudio } from '@/app/StudioProvider'
 import { Modal } from '@/components/ui/Modal'
 import { displayName } from '@/lib/auth'
 import { getRecording } from '@/lib/recordings'
@@ -24,6 +25,7 @@ interface Props {
  */
 export function PerformerDialog({ recordingId, cameraLabel, onSaved, onClose }: Props) {
   const { user } = useAuth()
+  const { refreshRecordings } = useStudio()
   const [recording, setRecording] = useState<Recording | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -40,6 +42,13 @@ export function PerformerDialog({ recordingId, cameraLabel, onSaved, onClose }: 
       cancelled = true
     }
   }, [recordingId])
+
+  // A save here changes what the motion shows (its rows, the height warning, Start rendering) and what
+  // the recording page shows, which reads the app's cached recordings list, so both are reloaded
+  function afterSave() {
+    onSaved()
+    void refreshRecordings()
+  }
 
   return (
     <Modal
@@ -61,8 +70,9 @@ export function PerformerDialog({ recordingId, cameraLabel, onSaved, onClose }: 
           accountName={user ? displayName(user) : ''}
           onSaved={(saved) => {
             setRecording(saved)
-            onSaved()
+            afterSave()
           }}
+          onDetailsSaved={afterSave}
         />
       )}
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>

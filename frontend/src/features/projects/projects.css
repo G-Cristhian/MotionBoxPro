@@ -95,6 +95,9 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.takelist button.takelist__action:hover {
+  background: var(--surface-2);
+}
 .takelist__specs {
   margin: 0;
   color: var(--muted);
@@ -145,7 +148,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px #2b2b33;
+  /* the outline colour is MARKER_RIM, set inline so it matches the 3D markers */
   display: block;
 }
 .viewport__frozen {

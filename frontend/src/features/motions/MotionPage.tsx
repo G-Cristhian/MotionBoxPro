@@ -23,7 +23,7 @@ import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
 import type { Source } from '@/types'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
-import { JOINT_COLORS, type ViewerState } from '@/features/viewer/viewerState'
+import { JOINT_COLORS, MARKER_RIM, type ViewerState } from '@/features/viewer/viewerState'
 import '@/features/projects/projects.css'
 
 // the 3D viewer pulls in three.js, so it loads only when a motion is opened
@@ -437,9 +437,9 @@ export function MotionPage() {
 
           <section className="ws__performers">
             <p className="eyebrow">Performer height</p>
-            {renderHeight === null && (
+            {renderHeight === null && detail.recordings.length > 0 && (
               <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
-                No height yet. Use Set performer on a camera below to pick a performer or set a height.
+                No height yet. Use a camera's button below to pick a performer or set a height.
               </p>
             )}
             <div className="takelist">
@@ -562,7 +562,7 @@ export function MotionPage() {
                     )
                   }
                 >
-                  <i style={{ background: JOINT_COLORS[l.source] }} />
+                  <i style={{ background: JOINT_COLORS[l.source], boxShadow: `0 0 0 1.5px ${MARKER_RIM}` }} />
                   {l.label}
                 </button>
               ))}
