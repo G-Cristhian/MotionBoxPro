@@ -38,6 +38,7 @@ A failed run shows the last line the pipeline wrote to stderr and opens the log.
 
 - `npm run preview` serves the page in a browser at http://localhost:5174 with a mocked pipeline (`src/renderer/mock.ts`) that replays a real run's lines, for UI work without Electron. The sample BVH comes from `frontend/public/samples`.
 - `npm test` compiles the main process and runs the tests in `test/`: the progress parser, the check-output parser, the metrics panel, the command line it builds, the folder listing, the read-back whitelist and the clap-times box. No Python needed.
+- `npm run test:coverage` runs the same tests and prints Node's coverage table: which lines of the compiled code they run (no minimum).
 - `npm run typecheck` checks both the page and the main process.
 - The backend's suite checks this app against the real pipeline: `cd backend && python -m pytest tests/test_desktop_tester.py` replays what a run prints through the progress tracker and lets the app's own runner spawn the pipeline on synthetic videos (`test/harness.cjs` drives the compiled code). It needs Node and `npm install` here, and skips otherwise; `pytest -m "not desktop"` leaves it out. See [docs/procedures/testing-the-backend.md](../docs/procedures/testing-the-backend.md).
 
