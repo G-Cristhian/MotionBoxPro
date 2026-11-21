@@ -101,6 +101,7 @@ def test_run_writes_metrics_that_describe_a_good_take(tmp_path, monkeypatch):
     assert m["sync"]["clap_times_from"] == "given" and m["sync"]["common_fps"] == config.TARGET_FPS
     assert m["calibrate"]["start_pair"] and len(m["calibrate"]["distinct_correspondences"]) == 3
     assert max(m["calibrate"]["reprojection_error_px"].values()) < 3.0
+    assert m["calibrate"]["over_max_error"] is False
     assert m["scale"]["upright_frames"] >= config.MIN_UPRIGHT_FRAMES
     assert m["floor"]["plane_used"] is True and m["floor"]["tilt_from_body_up_deg"] < 2.0
     assert m["triangulate"]["mean_reprojection_px"] < 3.0
@@ -112,6 +113,38 @@ def test_run_writes_metrics_that_describe_a_good_take(tmp_path, monkeypatch):
 
     log = (out.parent / "take.log").read_text()
     assert "Saved" in log and "frames of 3D joints" in log
+
+
+def test_a_calibration_above_the_error_limit_is_kept_and_flagged_also_when_reused(tmp_path, monkeypatch, capsys):
+    """
+    D-128: a calibration over --max-error is kept (a rough animation is more use
+    than none), with a warning line and calibrate.over_max_error. A rerun that
+    reuses the saved calibration file is checked and flagged again.
+    """
+    out = run_synthetic(tmp_path, monkeypatch, max_error_px=0.01)      # any real calibration is over this
+    m = metrics.load(str(out))
+    assert m["run"]["status"] == "done"
+    assert m["calibrate"]["over_max_error"] is True
+    assert out.with_suffix(".bvh").exists()
+    first = capsys.readouterr().out
+    assert "Warning: calibration error" in first and "above --max-error 0.01" in first
+
+    out = run_synthetic(tmp_path, monkeypatch, max_error_px=0.01)      # calibration.json is there now
+    m = metrics.load(str(out))
+    assert "reused_file" in m["calibrate"] and m["calibrate"]["over_max_error"] is True
+    assert "Warning: calibration error" in capsys.readouterr().out
+
+
+def test_a_reused_calibration_without_saved_errors_is_flagged_unknown(tmp_path, monkeypatch):
+    """An old or hand-made calibration.json with no errors cannot be checked: the flag says unknown, not fine."""
+    run_synthetic(tmp_path, monkeypatch)
+    calib = tmp_path / "output" / "calibration.json"
+    data = json.loads(calib.read_text())
+    data.pop("reprojection_error_px")
+    calib.write_text(json.dumps(data))
+    out = run_synthetic(tmp_path, monkeypatch, max_error_px=0.01)
+    m = metrics.load(str(out))
+    assert "reused_file" in m["calibrate"] and m["calibrate"]["over_max_error"] is None
 
 
 def test_failed_run_still_writes_metrics(tmp_path, monkeypatch):

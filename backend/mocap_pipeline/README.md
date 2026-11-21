@@ -152,7 +152,7 @@ iPhone settings, the same on every phone: same resolution and frame rate; Auto F
 
 If a clap can't be found (no audio track, or no sharp loud sound in the first 10 s), it stops and says so, and the message reports the sharpest sound it did find: when it happened, how many times louder than the room it was and how many times louder than the moment before, against the thresholds (`CLAP_MIN_PROMINENCE` and `CLAP_MIN_RISE` in `config.py`). If that sound is the clap, rerun with `--clap-threshold 0.5` (it multiplies both thresholds; `check_videos` takes the same flag). Otherwise give the clap time in each video by hand, in seconds: `--sync 1.25 0.80 1.10`.
 
-If calibration from the performer fails (too little movement, or error above `--max-error`), it stops and says why. Film the calibration walk again (step 3: longer, covering the whole space, with every camera seeing the performer); there is no other way to calibrate.
+If no calibration can be made from the performer (too little movement), it stops and says why: film the calibration walk again (step 3: longer, covering the whole space, with every camera seeing the performer). If a calibration is made but its mean error is above `--max-error`, the run carries on and prints a warning, and `out3d.metrics.json` records `calibrate.over_max_error`: the animation is written but may be wrong. Check the causes in filming.md section 11 (a phone moved, the lens switched, a wrong `--fov`), then rerun with `--recalibrate`, or film the walk again. There is no board fallback.
 
 ---
 # Output

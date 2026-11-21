@@ -205,7 +205,7 @@ groups:
 | step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, the score, joint count and box growth used to follow the performer between detector frames; whether its ONNX Runtime threads may busy-wait |
 | cameras | the minimum number of cameras, 2 |
 | step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges; the chirp's frequencies, length and fades, and the match score, second-match and echo limits for finding it |
-| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which the board fallback is used |
+| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which a calibration is flagged with a warning |
 | step 2b, scale and floor | the skull-above-ears and heel-above-floor offsets; the upright test tolerance; the minimum upright frames; the fraction of lowest foot points used for the floor |
 | step 2c, triangulation | the minimum confidence per camera; the minimum cameras per landmark; the longest gap filled; the reprojection error that drops a camera's view |
 | step 2c, smoothing | the Savitzky-Golay window and polynomial order; which smoother is the default; the Butterworth cutoff and order |
@@ -918,10 +918,15 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   per camera: from the metadata for iPhones, printing the model and focal
   length, falling back to the field of view if the metadata is missing; from
   the field of view for everything else.
-- **`calibrate_cameras(keypoints, video_paths, types, fovs, max_error_px)`**.
-  Calibrate from the performer. If it raises, or its mean error is above
-  the limit, stop with one line: what failed, and that the calibration walk
-  has to be filmed again (filming.md section 11). There is no fallback.
+- **`calibrate_cameras(keypoints, video_paths, types, fovs)`**. Calibrate
+  from the performer and print each camera's error. If no calibration can be
+  made (`CalibrationError`), stop with one line: what failed, and that the
+  calibration walk has to be filmed again (filming.md section 11). There is
+  no fallback method.
+- **`calibration_warning(rig, max_error_px)`**. The warning line when the
+  rig's mean error is above the limit, else nothing. Such a rig is kept, since
+  a rough animation is more use than none (D-128); the line names the likely
+  causes (a phone moved, the lens switched, a wrong field of view).
 - **`camera_ids_for(video_paths)`**. A stable id per video: the file name
   stem, prefixed with `camN_` when two videos share a stem, which happens
   when two phones both save `IMG_0001.MOV`. Decided before detection so a
@@ -980,8 +985,10 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   4. Step 2b. Reuse an existing calibration file unless told to recalibrate,
      checking it has the right number of cameras. Otherwise require the
      height, calibrate, triangulate a rough pose with the new rig, convert to
-     metres and find the floor, and
-     save. Record the errors and camera types.
+     metres and find the floor, and save. Record the errors and camera
+     types. For a new or a reused calibration alike, if the mean error is
+     above the limit, print the warning and record
+     `calibrate.over_max_error`.
   5. Step 2c. With resume, reuse the saved 3D points if the file is newer than
      the calibration, sync and landmark files; otherwise triangulate and
      save. Record the raw summary.

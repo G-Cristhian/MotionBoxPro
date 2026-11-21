@@ -103,36 +103,49 @@ def camera_intrinsics(keypoints, video_paths, types, fovs):
     return intrinsics
 
 
-def calibrate_cameras(keypoints, video_paths, types, fovs, max_error_px):
+def calibrate_cameras(keypoints, video_paths, types, fovs):
     """
-    Our calibration from the performer. Stops the run (SystemExit) if it fails
-    or its mean reprojection error is above max_error_px: there is no fallback,
-    the calibration walk has to be filmed again (filming.md, section 11).
+    Our calibration from the performer. Stops the run (SystemExit) when no
+    calibration can be made (the performer moved too little, or a camera saw
+    too little): then the calibration walk has to be filmed again (filming.md,
+    section 11). A calibration with a large error is returned, not refused;
+    calibration_warning() flags it.
     """
     try:
         rig = calibrate.calibrate_rig(
             keypoints, camera_intrinsics(keypoints, video_paths, types, fovs)
         )
-        error = float(np.mean(list(rig.reprojection_error_px.values())))
-        print(
-            "Calibration from the performer: "
-            + ", ".join(
-                f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items()
-            )
+    except calibrate.CalibrationError as e:
+        # one line: the desktop tester shows the last line the pipeline prints
+        raise SystemExit(
+            f"Calibration from the performer failed ({e}). Film the calibration walk "
+            "again: longer, covering the whole space, with every camera seeing the performer "
+            "(docs/procedures/filming.md, section 11)."
         )
 
-        if error <= max_error_px:
-            return rig
+    print(
+        "Calibration from the performer: "
+        + ", ".join(f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items())
+    )
+    return rig
 
-        reason = f"error {error:.2f} px is above --max-error {max_error_px}"
-    except calibrate.CalibrationError as e:
-        reason = str(e)
 
-    # one line: the desktop tester shows the last line the pipeline prints
-    raise SystemExit(
-        f"Calibration from the performer failed ({reason}). Film the calibration walk "
-        "again: longer, covering the whole space, with every camera seeing the performer "
-        "(docs/procedures/filming.md, section 11)."
+def calibration_warning(rig, max_error_px) -> str | None:
+    """
+    The warning line for a rig whose mean reprojection error is above
+    max_error_px, or None. Such a rig is kept, not refused: a rough animation is
+    more use than none (D-128), but every joint may be off, so the run says so.
+    """
+    errors = list(rig.reprojection_error_px.values())
+    if not errors:
+        return None
+    error = float(np.mean(errors))
+    if error <= max_error_px:
+        return None
+    return (
+        f"Warning: calibration error {error:.2f} px is above --max-error {max_error_px}, so the "
+        "3D joints and the animation may be wrong. Likely causes: a phone moved, the lens "
+        "switched, or the field of view is wrong (docs/procedures/filming.md, section 11)."
     )
 
 
@@ -690,7 +703,7 @@ def _run_stages(
             )
 
         with metrics.time("calibrate"):
-            rig = calibrate_cameras(keypoints, video_paths, types, fov, max_error_px)
+            rig = calibrate_cameras(keypoints, video_paths, types, fov)
             rough_pose = triangulate.triangulate_sequence(keypoints, rig)
             rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
         io.save_rig(rig, str(calib_path))
@@ -698,6 +711,11 @@ def _run_stages(
         print(f"Saved calibration to {calib_path}")
 
     metrics.record("calibrate.reprojection_error_px", rig.reprojection_error_px)
+    # a reused file is checked too: its errors are saved with it (None: a file without them, unknown)
+    warning = calibration_warning(rig, max_error_px)
+    metrics.record("calibrate.over_max_error", (warning is not None) if rig.reprojection_error_px else None)
+    if warning:
+        print(warning, flush=True)
     metrics.record("calibrate.camera_types", dict(zip(ids, types)))
 
     if _stop("calibrate", stop_after):
@@ -880,7 +898,7 @@ def main() -> None:
         "--max-error",
         type=float,
         default=config.CALIB_MAX_ERROR_PX,
-        help="Calibration above this mean reprojection error (px) stops the run.",
+        help="Calibration above this mean reprojection error (px) is kept but flagged with a warning.",
     )
     parser.add_argument(
         "--smoother",

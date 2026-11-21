@@ -122,7 +122,8 @@ DEFAULT_HFOV_DEG = 65.0
 CALIB_MIN_CORRESPONDENCES = 200
 # (ours) 3D points a further camera must see to be placed (solvePnP).
 CALIB_MIN_PNP_POINTS = 50
-# (ours) calibration above this mean reprojection error (px) stops the run.
+# (ours) calibration above this mean reprojection error (px) is kept but flagged
+# with a warning and the metric calibrate.over_max_error (D-128).
 CALIB_MAX_ERROR_PX = 10.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------

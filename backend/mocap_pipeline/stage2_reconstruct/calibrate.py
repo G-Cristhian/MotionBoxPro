@@ -12,8 +12,9 @@ cameras like this:
   4. Re-express everything with camera 0 at the origin.
 Liu et al.'s intrinsic refinement is not used: each lens stays fixed (iPhone
 metadata or field of view).
-If this calibration fails, run_pipeline.py stops and asks for the calibration
-walk to be filmed again; there is no fallback.
+If no calibration can be made (CalibrationError), run_pipeline.py stops and asks
+for the calibration walk to be filmed again; a calibration with a large error is
+kept and flagged. There is no fallback method.
 
 Input : synced Keypoints2D for every camera (frame i = same instant).
 Output: CameraRig. Units are arbitrary and the world frame is camera 0's
@@ -33,7 +34,7 @@ from ..schemas import Camera, CameraRig, Keypoints2D
 
 
 class CalibrationError(Exception):
-    """Calibration from the performer failed; record more movement or use the board."""
+    """Calibration from the performer failed; the performer has to move around more."""
 
 
 # ---- conversion between schemas.Camera and aniposelib's cameras ----------------

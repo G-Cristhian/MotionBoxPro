@@ -179,7 +179,7 @@ def test_a_resumed_run_is_followed_through_its_reuse_lines(harness, scene_take, 
 
 
 def test_a_failed_calibration_shows_the_pipelines_own_message(harness, tmp_path, monkeypatch, capsys):
-    """Standing still only: run_pipeline raises SystemExit with the two-line message filming.md lists."""
+    """Standing still only: run_pipeline raises SystemExit with the one-line message filming.md lists."""
     scene = Scene(routine=Routine(stand_s=4.0, walk_s=0.0, perform_s=0.0), noise=Noise(pixel_sigma=1.0))
     recorded = {k.video_path: k for k in scene.recorded_keypoints(str(tmp_path))}
     for path in recorded:
