@@ -5,9 +5,13 @@
 # desktop/README.md, frontend/README.md):
 #   backend   pytest in backend/, including the `desktop` tests that drive the
 #             desktop tester's compiled code with Node against the real pipeline,
-#             then the Django app tests (manage.py test) on a throwaway SQLite DB
-#   desktop  the tester's own unit tests and typecheck
+#             then the Django app tests (manage.py test) on a throwaway SQLite DB,
+#             both under coverage (backend/.coveragerc); the table goes in the run's summary
+#   desktop  the tester's own unit tests (with Node's coverage table) and typecheck
 #   frontend  typecheck and production build
+#
+# Coverage is a map of the code no test runs, not a score: there is no minimum
+# percentage, so a low number never fails a job.
 name: CI
 
 on:
@@ -48,7 +52,8 @@ jobs:
       # MediaPipe needs these OpenGL/EGL libraries on Linux without a desktop
       # (backend/mocap_pipeline/README.md, Running).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2 libgl1
-      - run: python -m pip install -r mocap_pipeline/requirements.txt -r requirements-api.txt pytest
+      # coverage: pinned to the version the settings were tested with (patch = subprocess needs 7.10 or later)
+      - run: python -m pip install -r mocap_pipeline/requirements.txt -r requirements-api.txt pytest coverage==7.17.4
       # Node and desktop/node_modules let tests/test_desktop_tester.py run instead of skipping.
       - uses: actions/setup-node@v4
         with:
@@ -57,7 +62,10 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
         working-directory: desktop
-      - run: python -m pytest tests -q -rs
+      - run: python -m coverage run -m pytest tests -q -rs --ignore tests/test_live_security.py
+      # Without coverage for now: under coverage's slowdown this file crashes inside MediaPipe
+      # when the test app shuts down (#ISSUE). Put it back in the line above once that is fixed.
+      - run: python -m pytest tests/test_live_security.py -q -rs
       # The Django apps' tests (motionboxpro/apps/*/tests.py) use Django's own
       # runner, not pytest, so they need their own step. Only the Django
       # packages and psutil (the render queue reads free memory with it) are
@@ -75,7 +83,18 @@ jobs:
           DATABASE_PASSWORD: ""
           DATABASE_HOST: ""
           DATABASE_PORT: ""
-        run: python manage.py test motionboxpro -v 2
+        run: python -m coverage run manage.py test motionboxpro -v 2
+      - name: Coverage report
+        run: |
+          python -m coverage combine -q
+          python -m coverage report
+          {
+            echo '### Backend coverage'
+            echo
+            echo 'Lines and branches the tests run: a map of untested code, not a target (no minimum).'
+            echo
+            python -m coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
 
   desktop:
     name: Desktop tester (unit tests + typecheck)
@@ -92,7 +111,20 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
-      - run: npm test
+      # shell: bash turns on pipefail, so a failing test still fails the job through tee
+      - run: npm run test:coverage 2>&1 | tee test-output.txt
+        shell: bash
+      - name: Coverage report
+        run: |
+          {
+            echo '### Desktop coverage'
+            echo
+            echo 'Only the files the unit tests load (not the Electron window code); no minimum.'
+            echo
+            echo '```'
+            sed -n '/start of coverage report/,/end of coverage report/p' test-output.txt | sed -E 's/^(ℹ|#) ?//'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: npm run typecheck
 
   frontend:

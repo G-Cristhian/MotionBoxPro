@@ -1,0 +1,25 @@
+# Coverage settings for the backend tests (coverage.py). Coverage shows which lines and branches the
+# tests run: a map of untested code, not a score, so there is no minimum and it never fails a check.
+# CI prints the table in each run's summary. To run it yourself, see
+# docs/procedures/testing-the-backend.md, section 1.
+[run]
+branch = true
+source = .
+omit =
+    tests/*
+    legacy/*
+    */migrations/*
+    motionboxpro/apps/*/tests.py
+    .venv/*
+# One data file per process, merged by `coverage combine`. The pipeline's detection workers and the
+# API's take worker are spawned processes, and the desktop tests start the pipeline through Node:
+# these three settings count the code those processes run too.
+parallel = true
+concurrency = multiprocessing, thread
+patch = subprocess
+# the desktop tests cancel runs with SIGTERM; save what that process measured before it exits
+sigterm = true
+
+[report]
+skip_empty = true
+sort = cover

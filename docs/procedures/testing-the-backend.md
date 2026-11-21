@@ -28,6 +28,16 @@ npm test
 npm run typecheck
 ```
 
+To see which lines the tests run (coverage), install coverage once in the venv (`python -m pip install coverage==7.17.4`), then from `backend/`:
+
+```
+python -m coverage run -m pytest tests -q
+python -m coverage combine
+python -m coverage report
+```
+
+`python -m coverage html` writes a page per file to `backend/htmlcov/`, with the lines no test ran highlighted. The settings are in `backend/.coveragerc`; they also count the code run by the detection workers and by the pipeline runs the desktop tests start. Read the table as a map of untested code, not a score: there is no minimum, and a line counts as covered when a test runs it, even if no test checks what it does. If `tests/test_live_security.py` crashes under coverage, that is #ISSUE: add `--ignore tests/test_live_security.py` and run that file without coverage. CI shows the same table in each run's summary. In `desktop/`, `npm run test:coverage` gives the table for the tester's unit tests.
+
 ## 2. A run on real footage
 
 The suite never sees a person, so one real take goes through the tester before a pull request that touches a stage. Any take folder from a session will do; the shortest one is fine. Follow [desktop-tester.md](desktop-tester.md): check the videos, run with the defaults, then read the glance numbers before you watch.[^4]
