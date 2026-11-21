@@ -615,16 +615,6 @@ reference; the next module fixes both.
      cameras.
   The translation comes out with length 1: the scale is unknown at this stage
   by design.
-- **`refine_intrinsics(...)`**. Not used. A placeholder for a published method
-  that also adjusts the lens numbers; the team's calibration keeps them fixed.
-- **`reprojection_error(pts_2d, pts_3d, K, R, t)`**. Project 3D points into a
-  camera and measure the mean pixel distance to the detected 2D points.
-- **`calibrate_pair(a, b, K_a_fixed, K_b_fixed)`**. Two-camera calibration:
-  lens numbers from the given values or the first guess, correspondences,
-  relative pose, then one refinement of both cameras together with
-  aniposelib's bundle adjustment (adjusting the camera positions to minimise
-  reprojection error over all points at once), with camera a moved to the
-  origin.
 - **`_place_camera(placed_group, flat_placed, flat_new, K_new, name)`**. Add
   one more camera to cameras already placed. Triangulate the 3D positions of
   the calibration landmarks from the placed cameras, keep the ones the new
@@ -644,9 +634,6 @@ reference; the next module fixes both.
   5. With three or more cameras, refine all of them together once more.
   6. Move camera 0 to the origin and compute each camera's error.
   Gives back the `CameraRig`, not yet in metres.
-- **`add_camera(rig, existing, new, K_new)`**. Add one phone to an already
-  calibrated rig without redoing everything: place it from the landmarks the
-  existing cameras see, refine the whole rig once, re-centre on camera 0.
 
 ### `mocap_pipeline/stage2_reconstruct/iphone_camera.py`: real lens numbers from an iPhone file
 
@@ -879,10 +866,6 @@ the pose.
   used as the secondary instead.
 - **`_hold(matrices, solved)`**. Replaces every frame that was not solved by
   the last solved frame before it, or by the identity when there is none.
-- **`bone_rotation(rest_direction, current_direction)`**. The smallest rotation
-  taking one unit vector onto another, by Rodrigues' formula: the axis is
-  their cross product, the angle comes from their dot product. Handles the
-  parallel and opposite cases.
 - **`solve_rotations(rig_positions, rest_offsets)`**. The whole step.
   1. Measure the body's up (thorax to neck), left (right shoulder to left
      shoulder) and forward (their cross product) directions per frame.

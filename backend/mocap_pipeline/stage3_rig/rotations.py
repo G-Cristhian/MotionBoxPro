@@ -129,32 +129,6 @@ def _hold(matrices, solved):
     return np.where((last >= 0)[:, None, None], matrices[np.maximum(last, 0)], np.eye(3))
 
 
-def bone_rotation(rest_direction, current_direction):
-    """
-    Smallest rotation (3x3) taking one unit vector onto another: axis = cross
-    product, angle = arccos of the dot product; handles the parallel and
-    opposite cases.
-    """
-    a = _normalize(np.asarray(rest_direction, dtype=float))
-    b = _normalize(np.asarray(current_direction, dtype=float))
-    axis = np.cross(a, b)
-    s, c = np.linalg.norm(axis), float(np.dot(a, b))
-
-    if s < 1e-9:
-        if c > 0:
-            return np.eye(3)
-        
-        # opposite: half a turn about any axis perpendicular to a
-        perp = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
-        perp = _normalize(perp)
-
-        return 2 * np.outer(perp, perp) - np.eye(3)
-    
-    k = axis / s
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-    return np.eye(3) + s * K + (1 - c) * K @ K
-
-
 def solve_rotations(rig_positions, rest_offsets):
     """
       1. Root (Hip): orientation from the hip line and the spine; root
