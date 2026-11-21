@@ -1199,6 +1199,22 @@ class RenderFixTwoTests(RenderFailureTestCase):
         self.assertLessEqual(len(seen["error"]), ERROR_LIMIT)
         self.assertTrue(seen["error"].endswith("The render process stopped unexpectedly (exit code 1)."), seen["error"][-120:])
 
+    def test_the_longest_exit_line_still_fits_under_a_capped_setup_reason(self):
+        # a stop on the server (SIGTERM) adds two lines under the reason, the longest the watcher writes
+        import signal as signals
+
+        version = MotionVersion.objects.create(motion=self.make_take(), number=1, height_m=1.75,
+                                               status=MotionVersion.Status.RUNNING)
+        reason = rendering.cap("The render process could not load the server's settings or code.\nImportError: " + "x" * 5000,
+                     SETUP_REASON_LIMIT)
+        for number in (signals.SIGTERM, signals.SIGKILL):
+            version.status = MotionVersion.Status.RUNNING
+            version.save()
+            _after_render_exit(version.pk, -number, reason)
+            seen = self.api_versions(version.motion)[0][-1]
+            self.assertLessEqual(len(seen["error"]), ERROR_LIMIT)
+            self.assertTrue(seen["error"].endswith(rendering.exit_message(-number).split("\n")[-1]), seen["error"][-160:])
+
     def test_a_started_render_is_handed_the_writing_end_before_the_web_servers_copy_is_closed(self):
         # closing the writer before the process has started would leave the render process nothing to send on
         events = []

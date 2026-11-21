@@ -254,7 +254,7 @@ def test_a_worker_that_died_without_a_word_gets_hedged_advice(tmp_path, monkeypa
     assert "Every video failed the same way" not in last
     assert "neither the setup nor the videos" not in last
     assert "Most often the computer did not have enough memory" in last
-    assert "If it keeps happening with plenty of memory free, the cause is the setup" in last
+    assert "If it keeps happening with plenty of memory free, the cause is most likely the setup" in last
 
 
 def _two_videos_failing(tmp_path, monkeypatch, errors):
@@ -395,3 +395,25 @@ def test_an_error_naming_both_disk_and_memory_is_the_disk():
     assert run_pipeline._resource_kind("MemoryError: ") == "memory"
     assert run_pipeline._resource_kind("BrokenProcessPool: terminated abruptly") == "worker"
     assert run_pipeline._resource_kind("KeyError: 'x'") is None
+
+
+
+@pytest.mark.parametrize("error, kind", [
+    ("OSError: [WinError 1455] The paging file is too small for this operation to complete", "memory"),
+    ("OSError: [WinError 1455] Le fichier de pagination est insuffisant", "memory"),
+    ("RuntimeError: Failed to allocate memory for requested buffer of size 2073600", "memory"),
+    ("OSError: [WinError 112] Espace insuffisant sur le disque", "disk"),
+    ("OSError: There is not enough space on the disk", "disk"),
+])
+def test_windows_memory_and_disk_words_are_read_in_the_pipeline(error, kind):
+    assert run_pipeline._resource_kind(error) == kind
+
+
+def test_disk_and_a_lost_worker_say_both(tmp_path, monkeypatch):
+    from concurrent.futures.process import BrokenProcessPool
+
+    last = _two_videos_failing(tmp_path, monkeypatch, {
+        "cam0.mp4": OSError(28, "No space left on device"),
+        "cam1.mp4": BrokenProcessPool("A process in the process pool was terminated abruptly"),
+    })
+    assert "ran out of memory or disk space" in last

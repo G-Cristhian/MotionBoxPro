@@ -447,6 +447,9 @@ def _pipeline_stop(errors: list[str]) -> SystemExit:
     from mocap_pipeline import run_pipeline
 
     kinds = {run_pipeline._resource_kind(e) for e in errors}
+    # the pipeline writes this advice only when every error is the computer's own; anything else is a test
+    # of a message that cannot happen
+    assert None not in kinds, errors
     lines = [f"Detection failed for cam{i}.mp4: {e}" for i, e in enumerate(errors)]
     names = ", ".join(f"cam{i}.mp4" for i in range(len(errors)))
     lines.append(f"Detection failed for {len(errors)} of {len(errors)} video(s): {names}. "
@@ -465,7 +468,7 @@ def _pipeline_stop(errors: list[str]) -> SystemExit:
          "The server ran out of disk space during the render."),
         (["MemoryError: Unable to allocate 1.2 GiB for an array"] * 2,
          "The server ran out of memory during the render."),
-        # the hedged advice says "Most often the computer ran out of memory": the worker's own words decide
+        # a worker that died without a word: the hedged advice holds no memory sign, so the worker line
         (["BrokenProcessPool: A process in the process pool was terminated abruptly"] * 2,
          "A part of the render was stopped on the server, most often because the server ran out of memory."),
     ],
@@ -479,9 +482,10 @@ def test_the_pipelines_real_advice_gets_the_right_server_line(errors, first):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        # a folder with a space counts only when more of the path follows it; ordinary words stay
-        ("/home/x/out failed and/or retry", "out failed and/or retry"),
-        ("C:\\data\\renders frame 12/30", "renders frame 12/30"),
+        # privacy first: a folder with spaces is taken whole, even when ordinary words follow (they stay in the
+        # server's log); this keeps every server folder and account name out of the message
+        ("/home/x/out failed and/or retry", "or retry"),
+        ("C:\\data\\renders frame 12/30", "30"),
         # a file name followed by punctuation ends the path
         ("see /home/x/a.mp4) and/or b", "see a.mp4) and/or b"),
         ("C:\\x\\a.mp4. Try again/later", "a.mp4. Try again/later"),
@@ -506,7 +510,8 @@ def test_a_folder_with_spaces_does_not_swallow_the_words_after_a_path(text, expe
         # the folder under home or Users is an account name: it stays hidden whatever follows the path
         ("/home/john smith/output failed", "output failed"),
         ("C:\\Users\\John Smith\\Desktop failed", "Desktop failed"),
-        ("/Users/Jane Doe/out failed and/or retry", "out failed and/or retry"),
+        # privacy first: the words after the path go with it (they stay in the server's log)
+        ("/Users/Jane Doe/out failed and/or retry", "or retry"),
         ("~/my videos/out is full", "out is full"),
     ],
 )
@@ -540,4 +545,47 @@ def test_the_hedged_worker_advice_reads_as_no_certain_cause_on_the_website():
     advice = run_pipeline._resource_advice({"worker"})
     assert not any(sign in advice for sign in rendering._MEMORY_SIGNS + rendering._DISK_SIGNS)
     assert "--jobs 1, the cause is the setup" not in advice
-    assert "If it keeps happening with plenty of memory free, the cause is the setup" in advice
+    assert "If it keeps happening with plenty of memory free, the cause is most likely the setup" in advice
+    assert "not the videos" not in advice
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # every one of these showed a server folder or part of an account name under render fix 3's rule
+        ("Could not create C:\\Mocap Renders\\take1", "Could not create take1"),
+        ("D:\\John Smith\\take1", "take1"),
+        ("C:\\Mocap Data\\warm up take 2 cam1.mp4", "warm up take 2 cam1.mp4"),
+        ("C:/Mocap Renders/take1", "take1"),
+        ("c:\\users\\john smith\\desktop failed", "desktop failed"),
+        ("D:\\Backup\\Users\\John Smith\\Desktop", "Desktop"),
+        ("\\\\server\\c$\\Users\\John Smith\\Desktop", "Desktop"),
+        ("C:\\Users\\J.R. Smith\\Desktop\\a.mp4", "a.mp4"),
+        ("/Users/A.J. Lee/Movies/a.mov", "a.mov"),
+        ("/home/gianni/Mocap Data/take1", "take1"),
+        ("\\\\fileserver\\Mocap Share\\take1", "take1"),
+    ],
+)
+def test_no_server_folder_or_account_name_shows(text, expected):
+    assert remove_paths(text) == expected
+
+
+@pytest.mark.parametrize(
+    "error, first",
+    [
+        # Windows' memory words and onnxruntime's, through the pipeline's message
+        (SystemExit("Detection failed for cam0.mp4: OSError: [WinError 1455] The paging file is too small for this "
+                    "operation to complete"), "The server ran out of memory during the render."),
+        (SystemExit("Detection failed for cam0.mp4: OSError: [WinError 1455] Le fichier de pagination est insuffisant"),
+         "The server ran out of memory during the render."),
+        (SystemExit("Detection failed for cam0.mp4: RuntimeError: Failed to allocate memory for requested buffer"),
+         "The server ran out of memory during the render."),
+        # the Windows disk code alone (a Windows in another language) and the English words alone
+        (SystemExit("Detection failed for cam0.mp4: OSError: [WinError 112] Espace insuffisant sur le disque"),
+         "The server ran out of disk space during the render."),
+        (SystemExit("Detection failed for cam0.mp4: OSError: There is not enough space on the disk"),
+         "The server ran out of disk space during the render."),
+    ],
+)
+def test_windows_memory_and_disk_words_are_read_on_the_website(error, first):
+    assert explain_error(error).split("\n")[0] == first

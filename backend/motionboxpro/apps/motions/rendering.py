@@ -494,7 +494,8 @@ _WORKER_KILLED = "A part of the render was stopped on the server, most often bec
 # What the pipeline's own message (a SystemExit's text) or an error's text holds when the cause was the
 # server's memory or disk: the pipeline turns each video's detection error into text (run_pipeline.py), so
 # the error's class is gone by the time it reaches explain_error, and only its name and message are left
-_MEMORY_SIGNS = ("MemoryError", "Cannot allocate memory", "Unable to allocate", "out of memory")
+_MEMORY_SIGNS = ("MemoryError", "Cannot allocate memory", "Unable to allocate", "out of memory", "[WinError 1455]",
+                 "paging file is too small", "Failed to allocate")
 _WORKER_SIGNS = ("BrokenProcessPool", "terminated abruptly")
 _DISK_SIGNS = ("[Errno 28]", "No space left on device", "Disk quota exceeded", "[Errno 122]", "[WinError 112]",
                "There is not enough space on the disk")
@@ -543,21 +544,19 @@ def cap(text: str, limit: int, marker: str = " … (cut short; the full text is 
 # piece of a path stops at a space, a quote, ":" ";" or ",", so a list of paths keeps its separators.
 _SEP = r"(?:\\\\|\\|/)"
 _PIECE = r"[^\s'\"\\/:;,]+"
-# A folder in a path that may hold spaces ("John Smith", "Program Files"). At most four words, single spaces,
-# and no word but the last may read like a file name, also with punctuation after it, so "a.mp4 failed
-# and/or x" and "a.mp4) and/or x" are a file and text, not a folder called "a.mp4 failed and"
-_NOT_A_FILE_WORD = r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7}[)\]}.!?]* )"
-_WORDS = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
-# A file name: a piece ending in an extension, maybe followed by punctuation (".mp4)", ".json.")
-_FILE_NAME = r"[^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7}(?=[)\]}.!?]*(?:[\s'\"\\/:;,]|$))"
-# A folder with a space counts only when more of the path follows it: another folder, a file name (which may
-# hold spaces too: "my take.mp4"), or a closing separator. Otherwise "/home/x/out failed and/or retry" would
-# be one path ending in "or", and "out failed and" would vanish from the message
-_SPACED_FOLDER = (
-    rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{1,3}}{_PIECE}"
-    rf"(?={_SEP}(?:{_WORDS}{_SEP}|(?:{_PIECE} ){{0,3}}{_FILE_NAME}|(?=[\s'\"]|$)))"
+# A folder in a path that may hold spaces ("John Smith", "Program Files"): only ever taken as one when a
+# separator follows it. At most four words, single spaces, and no word but the last may read like a file
+# name, so "a.mp4 failed and/or x" is a file and text, not a folder called "a.mp4 failed and". A file name
+# followed by punctuation ("a.mp4)", "a.mp4.") ends the path too; its extension needs two characters or
+# more there, so initials such as "J.R." stay part of an account name ("C:\Users\J.R. Smith\...").
+# Privacy comes first: a folder with spaces is always taken whole, even when what follows it is ordinary
+# words ("/home/x/out failed and/or retry" shows "or retry"). Words lost that way are still in the server's
+# log; a server folder or an account name shown to a web user cannot be taken back.
+_NOT_A_FILE_WORD = (
+    r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7} "
+    r"|[^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{1,7}[)\]}.!?]+ )"
 )
-_FOLDER = rf"(?:{_SPACED_FOLDER}|{_PIECE})"
+_FOLDER = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
 
 # An absolute POSIX path, a home path (~/...), or a relative one that says so (./..., ../...). Not after a
 # letter, a digit, "." or a slash: "km/h" and "and/or" stay. A web address stays too: after "https:" comes
@@ -565,23 +564,17 @@ _FOLDER = rf"(?:{_SPACED_FOLDER}|{_PIECE})"
 _POSIX_PATH = re.compile(
     rf"(?:(?P<scheme>file://)|(?<=\.\.\.)|(?<![\w./\\~]))(?P<prefix>~|\.\.?)?/(?P<path>(?:{_PIECE}/)+{_PIECE}/?)"
 )
-# A drive-letter path; its folders may hold spaces (C:\Users\John Smith\AppData\a.mp4, C:/Program Files/x.py).
-# The folder right under Users is an account name: it may hold spaces whatever follows it ("C:\Users\John
-# Smith\Desktop failed" must not show "Smith"), as words after a path there are far less likely than a name
-_WINDOWS_PATH = re.compile(
-    rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:Users{_SEP}{_WORDS}{_SEP}(?:{_FOLDER}{_SEP})*|(?:{_FOLDER}{_SEP})+)"
-    rf"{_PIECE}(?:{_SEP})?)"
-)
+# A drive-letter path; its folders may hold spaces (C:\Users\John Smith\AppData\a.mp4, C:/Program Files/x.py)
+_WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:{_FOLDER}{_SEP})+{_PIECE}(?:{_SEP})?)")
 # A network path: \\server\share\a.mp4, the same with Python's doubled backslashes, or //server/share/a.mp4
 # (that one needs a third piece, so "a // b/c" stays text; and never after ":", which keeps "https://...")
 _UNC_PATH = re.compile(
     rf"(?<![\w\\/:])(?:(?:\\\\\\\\|\\\\)(?:{_FOLDER}{_SEP})+{_PIECE}|//{_PIECE}/(?:{_FOLDER}/)+{_PIECE})"
 )
 # A home folder's path, whose account name and folders may hold spaces ("/home/john smith/a.mp4", "/Users/Jane
-# Doe/Movies/a.mov", WSL's "/mnt/c/Users/John Smith/out.json", "~/my videos/a.mp4"). The first folder (the
-# account name, or a folder in the home folder) may hold spaces whatever follows it, as on Windows above
+# Doe/Movies/a.mov", WSL's "/mnt/c/Users/John Smith/out.json", "~/my videos/a.mp4")
 _HOME_PATH = re.compile(
-    rf"(?<![\w./\\~])(?:~|(?:/mnt/[A-Za-z])?/(?:home|Users))/{_WORDS}/(?:{_FOLDER}/)*{_PIECE}/?"
+    rf"(?<![\w./\\~])(?:~|(?:/mnt/[A-Za-z])?/(?:home|Users))/(?:{_FOLDER}/)+{_PIECE}/?"
 )
 # A whole quoted path, as Python prints file names in errors; it may hold spaces ('/home/john smith/a.mp4')
 _QUOTED_PATH = re.compile(r"""(?P<q>['"])(?P<path>(?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|~?/|\.\.?/|file://)[^'"\n;,]*)(?P=q)""")
