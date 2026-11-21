@@ -4,6 +4,9 @@ export interface VideoFile {
   path: string
   name: string
   sizeMb: number
+  /** Exact size and last change, so a file replaced under the same name counts as a different video. */
+  bytes: number
+  modifiedMs: number
 }
 
 export type Detector = 'mediapipe' | 'rtmpose'
