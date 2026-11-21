@@ -69,7 +69,7 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
   stay in sync), toggle the legend to dim a motion source, scrub and play the transport, add a recording,
-  switch to the Cameras, Streaming and Export tabs.
+  set each camera's performer or height, switch to the Cameras, Streaming and Export tabs.
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
   “Freeze the 3D viewport” changes how the workspace viewport starts.
