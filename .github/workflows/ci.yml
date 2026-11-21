@@ -47,13 +47,12 @@ jobs:
           python-version: "3.12"   # what the project pins (docs/procedures/mac-setup.md)
           cache: pip
           cache-dependency-path: |
-            backend/mocap_pipeline/requirements.txt
-            backend/requirements-api.txt
+            backend/requirements.txt
       # MediaPipe needs these OpenGL/EGL libraries on Linux without a desktop
       # (backend/mocap_pipeline/README.md, Running).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2 libgl1
       # coverage: pinned to the version the settings were tested with (patch = subprocess needs 7.10 or later)
-      - run: python -m pip install -r mocap_pipeline/requirements.txt -r requirements-api.txt pytest coverage==7.17.4
+      - run: python -m pip install -r requirements.txt pytest coverage==7.17.4
       # Node and desktop/node_modules let tests/test_desktop_tester.py run instead of skipping.
       - uses: actions/setup-node@v4
         with:

@@ -10,7 +10,6 @@ New to the code? [docs/backend-outline.md](../../docs/backend-outline.md) walks 
 # Running
 ```
 $ cd backend
-$ python -m pip install -r mocap_pipeline/requirements.txt
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -18,7 +17,6 @@ On Windows, in PowerShell, from `backend` and without activating the venv:
 
 ```
 cd $HOME\CS472_Mocap\backend
-.venv\Scripts\python.exe -m pip install -r mocap_pipeline\requirements.txt
 .venv\Scripts\python.exe -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -172,4 +170,3 @@ The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton: Hip (root), hips, knees
 - Twist along a limb can't be measured from joint positions, so arm twist follows the body's up direction and leg twist the hip line.
 
 Stage 3 is based on [video2bvh](https://github.com/KevinLTT/video2bvh) (`bvh_skeleton/h36m_skeleton.py`, `bvh_helper.py`, `math3d.py`), MIT License, Copyright (c) 2020 KevinLTT. Its skeleton, bone-length rules, per-joint orientation rules and BVH writer were adapted to our Y-up data, with the rotation maths done by scipy. The license text is in the header of each `stage3_rig` file.
-
