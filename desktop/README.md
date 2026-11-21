@@ -32,12 +32,13 @@ Use the folder you cloned into if it is not your home folder. `npm start` builds
 4. **Run the pipeline**. The bar follows detection frame by frame (the pipeline prints a progress line every 30 frames when `MOCAP_PROGRESS` is set, which this app sets), then the later stages. One line per video shows waiting, detecting, done, reused or failed with the reason; a failed file does not stop the others. The log is under the bar.
 5. The result plays with a time bar, then the numbers from `out3d.metrics.json` stage by stage (per camera, per joint, jitter before and after smoothing, gaps, timing), the glance numbers coloured by the thresholds in [processing-a-take.md](../docs/procedures/processing-a-take.md). "Rerun with the other smoother" repeats the run with Resume on and the smoother switched, and a table compares the runs of the take. "Open the output folder" shows the files.
 
-A failed run shows the last line the pipeline wrote to stderr and opens the log. For the two-line clap and calibration messages that line is the advice; the message filming.md section 11 lists is the line before it in the log.
+A failed run shows the last line the pipeline wrote to stderr and opens the log. For the two-line clap message that line is the advice; the message filming.md section 11 lists is the line before it in the log. The calibration message is one line with both.
 
 ## Working on it
 
 - `npm run preview` serves the page in a browser at http://localhost:5174 with a mocked pipeline (`src/renderer/mock.ts`) that replays a real run's lines, for UI work without Electron. The sample BVH comes from `frontend/public/samples`.
 - `npm test` compiles the main process and runs the tests in `test/`: the progress parser, the check-output parser, the metrics panel, the command line it builds, the folder listing, the read-back whitelist and the clap-times box. No Python needed.
+- `npm run test:coverage` runs the same tests and prints Node's coverage table: which lines of the compiled code they run (no minimum).
 - `npm run typecheck` checks both the page and the main process.
 - The backend's suite checks this app against the real pipeline: `cd backend && python -m pytest tests/test_desktop_tester.py` replays what a run prints through the progress tracker and lets the app's own runner spawn the pipeline on synthetic videos (`test/harness.cjs` drives the compiled code). It needs Node and `npm install` here, and skips otherwise; `pytest -m "not desktop"` leaves it out. See [docs/procedures/testing-the-backend.md](../docs/procedures/testing-the-backend.md).
 
