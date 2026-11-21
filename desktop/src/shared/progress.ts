@@ -148,6 +148,8 @@ export class ProgressTracker {
       this.after = Math.max(this.after, WEIGHTS.sync)
       this.stage = 'calibrating'
       this.detail = line
+      // a failed calibration is one stderr line (SystemExit): the diagnosis and the retake advice
+      if (fromStderr) this.lastError = line
       return
     }
     if (line.startsWith('Scale:')) {

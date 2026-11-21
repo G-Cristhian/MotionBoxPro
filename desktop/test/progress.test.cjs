@@ -96,15 +96,15 @@ test('a SystemExit message on stderr becomes the error', () => {
     [
       'Detecting joints in C:\\takes\\t1\\cam0.mp4 (mediapipe)',
       'Clap at cam0 1.000 s, cam1 0.850 s',
-      'Calibration from the performer failed (only 40 distinct joints seen by cam0 and cam1 together, need 200).',
-      'Record the ChArUco board with every camera and rerun with --charuco-videos cam0_board.mp4 cam1_board.mp4',
+      'Calibration from the performer failed (only 40 distinct joints seen by cam0 and cam1 together, need 200). Film the calibration walk again: longer, covering the whole space, with every camera seeing the performer (docs/procedures/filming.md, section 11).',
     ],
     2,
   )
   assert.equal(last.stage, 'calibrating')
   const r = t.result(1)
   assert.equal(r.ok, false)
-  assert.match(r.error, /charuco-videos/)
+  assert.match(r.error, /^Calibration from the performer failed \(only 40 distinct joints/)
+  assert.match(r.error, /Film the calibration walk again/)
 })
 
 test('cancel wins over the exit code', () => {
