@@ -16,7 +16,8 @@ export const JOINT_COLORS = {
   ai: '#a78bfa',
   review: '#fbbf24',
   selected: '#f472b6',
-  neutral: '#4ade80',
+  // joints outside every rig part: grey, so they don't read as a fourth source the legend doesn't list
+  neutral: '#8a8a99',
 } as const
 
 /** Dark rim around every joint marker and legend swatch. */
