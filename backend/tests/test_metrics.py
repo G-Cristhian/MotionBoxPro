@@ -101,7 +101,6 @@ def test_run_writes_metrics_that_describe_a_good_take(tmp_path, monkeypatch):
     assert m["sync"]["clap_times_from"] == "given" and m["sync"]["common_fps"] == config.TARGET_FPS
     assert m["calibrate"]["start_pair"] and len(m["calibrate"]["distinct_correspondences"]) == 3
     assert max(m["calibrate"]["reprojection_error_px"].values()) < 3.0
-    assert m["calibrate"]["from_board"] is False
     assert m["scale"]["upright_frames"] >= config.MIN_UPRIGHT_FRAMES
     assert m["floor"]["plane_used"] is True and m["floor"]["tilt_from_body_up_deg"] < 2.0
     assert m["triangulate"]["mean_reprojection_px"] < 3.0

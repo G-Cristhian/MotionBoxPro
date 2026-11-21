@@ -122,8 +122,7 @@ DEFAULT_HFOV_DEG = 65.0
 CALIB_MIN_CORRESPONDENCES = 200
 # (ours) 3D points a further camera must see to be placed (solvePnP).
 CALIB_MIN_PNP_POINTS = 50
-# (ours) calibration above this mean reprojection error (px) falls back to the
-# ChArUco board (stage2_reconstruct/board_calibration.py).
+# (ours) calibration above this mean reprojection error (px) stops the run.
 CALIB_MAX_ERROR_PX = 10.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------

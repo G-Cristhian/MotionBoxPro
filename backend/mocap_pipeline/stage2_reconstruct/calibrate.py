@@ -12,8 +12,8 @@ cameras like this:
   4. Re-express everything with camera 0 at the origin.
 Liu et al.'s intrinsic refinement is not used: each lens stays fixed (iPhone
 metadata or field of view).
-If this calibration fails, run_pipeline.py falls back to the ChArUco board
-(board_calibration.py).
+If this calibration fails, run_pipeline.py stops and asks for the calibration
+walk to be filmed again; there is no fallback.
 
 Input : synced Keypoints2D for every camera (frame i = same instant).
 Output: CameraRig. Units are arbitrary and the world frame is camera 0's

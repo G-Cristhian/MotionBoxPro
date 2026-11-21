@@ -199,7 +199,10 @@ def test_a_failed_calibration_shows_the_pipelines_own_message(harness, tmp_path,
     assert doc["progress"][-1]["detail"].startswith("Calibration from the performer failed")
     assert "move around more" in doc["progress"][-1]["detail"]
     assert doc["result"]["ok"] is False and doc["result"]["exitCode"] == 1
-    assert "--charuco-videos" in doc["result"]["error"]
+    # one line, so the error the tester shows has both the diagnosis and the retake advice
+    assert doc["result"]["error"].startswith("Calibration from the performer failed")
+    assert "Film the calibration walk again" in doc["result"]["error"]
+    assert "charuco" not in doc["result"]["error"].lower()
     assert "bvhPath" not in doc["result"]
 
 
@@ -257,7 +260,8 @@ def test_the_app_runs_the_real_pipeline_and_reports_its_failure(harness, synthet
     assert progress[-1]["fraction"] < 1
 
     assert result["ok"] is False and result["exitCode"] == 1
-    assert "--charuco-videos cam0_board.mp4 cam1_board.mp4" in result["error"]
+    assert result["error"].startswith("Calibration from the performer failed")
+    assert "Film the calibration walk again" in result["error"]
     assert "bvhPath" not in result
 
     # the output folder holds what a terminal run leaves behind, so --resume can pick it up
