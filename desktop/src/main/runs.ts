@@ -20,7 +20,7 @@ export const ALREADY_RUNNING = 'A run is already in progress'
 export const CLOSING = 'The app is closing, so nothing new can start.'
 
 /** The result of a run cancelled (by Cancel or Quit) while its output folder was still being made. */
-export const CANCELLED_BEFORE_START: RunResult = { ok: false, exitCode: null, cancelled: true }
+export const CANCELLED_BEFORE_START: RunResult = { ok: false, exitCode: null, cancelled: true, notStarted: true }
 
 export interface RunKeeper {
   /** Throws when a new run or check may not start now (one is going, or the app is quitting). */
@@ -66,10 +66,14 @@ export function createRunKeeper(stopWaitMs: number): RunKeeper {
         reserved = slot
         try {
           await prepare()
+        } catch (e) {
+          // the person had asked to stop: the folder that could not be made does not matter any more
+          if (slot.cancelled) return { ...CANCELLED_BEFORE_START }
+          throw e
         } finally {
           reserved = null
         }
-        if (slot.cancelled) return CANCELLED_BEFORE_START
+        if (slot.cancelled) return { ...CANCELLED_BEFORE_START }
       }
       const run = start()
       running = run

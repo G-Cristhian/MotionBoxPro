@@ -619,9 +619,10 @@ async function startRun(options: RunOptions): Promise<void> {
     preview.hidden = false
     resultError.classList.add('note')
     // workers left running come first: they must be ended before the "run again" below
-    resultError.textContent =
-      (result.stopWarning ? `${result.stopWarning}\n\n` : '') +
-      'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.'
+    resultError.textContent = result.notStarted
+      ? 'The run was cancelled before the pipeline started: nothing ran.'
+      : (result.stopWarning ? `${result.stopWarning}\n\n` : '') +
+        'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.'
     metricsBox.replaceChildren()
     rerunButton.disabled = true
     return

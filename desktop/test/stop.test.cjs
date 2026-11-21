@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { readTaskkillErrors, stopAndWait, taskkillFailed, taskkillPath, taskkillTree, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
+const { readTaskkillErrors, taskkillSaid, stopAndWait, taskkillFailed, taskkillPath, taskkillTree, WORKERS_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
 
 const ENV = { SystemRoot: 'C:\\Windows' }
 
@@ -13,7 +13,7 @@ const ENV = { SystemRoot: 'C:\\Windows' }
  * exits with `code` after printing `said`. With `closeAfter`, 'exit' comes first and the output and
  * 'close' that many ms later, as a real process's pipes can drain after it has exited.
  */
-function fakeSpawn(plan, ms = 50, { code = 0, said = '', closeAfter = 0 } = {}) {
+function fakeSpawn(plan, ms = 50, { code = 0, said = '', closeAfter = 0, lineByLine = false } = {}) {
   const calls = []
   const spawn = (command, args) => {
     const kind = plan[calls.length]
@@ -35,7 +35,8 @@ function fakeSpawn(plan, ms = 50, { code = 0, said = '', closeAfter = 0 } = {}) 
       }, ms + closeAfter)
     } else {
       setTimeout(() => {
-        if (said) child.stderr.emit('data', Buffer.from(said))
+        // a real pipe hands the output over in pieces; lineByLine sends one line per piece
+        if (said) for (const piece of lineByLine ? said.split(/(?<=\n)/) : [said]) child.stderr.emit('data', Buffer.from(piece))
         child.emit('exit', code, null)
         child.emit('close', code, null)
       }, ms)
@@ -177,7 +178,7 @@ test('a taskkill that ran but failed (access denied) warns the person and stops 
   let parentKilled = false
   const left = await taskkillTree(7, () => (parentKilled = true), () => {}, spawn, ENV)
   assert.equal(left, taskkillFailed(1, DENIED_FLAT))
-  assert.match(left, /^The detection workers may still be running: taskkill, the command that stops them, ended with exit code 1 and said: ERROR: .*Access is denied\.\. If python\.exe shows in Task Manager/)
+  assert.match(left, /^The detection workers may still be running: taskkill, the command that stops them, ended with exit code 1 and said: ERROR: .*Access is denied\. If python\.exe shows in Task Manager/)
   assert.equal(parentKilled, true, 'the pipeline itself was left running')
 })
 
@@ -272,4 +273,50 @@ test('"not found" with an exit code other than 128 is still nothing to report', 
   const lines = []
   assert.equal(await taskkillTree(7, () => assert.fail('the parent was killed for nothing'), (l) => lines.push(l), spawn, ENV), undefined)
   assert.deepEqual(lines, [])
+})
+
+// ---- fix commit 10 ---------------------------------------------------------------------------------
+
+const successes = (n) => Array.from({ length: n }, (_, i) => `SUCCESS: The process with PID ${1000 + i} (child process of PID 7) has been terminated.\r\n`).join('')
+const DENIED_CHILD = 'ERROR: The process with PID 901 (child process of PID 7) could not be terminated.\r\nReason: Access is denied.\r\n'
+
+test('an access denied after many SUCCESS lines and a harmless error is still found', async () => {
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: NO_INSTANCE + successes(25) + DENIED_CHILD, lineByLine: true })
+  let parentKilled = false
+  const left = await taskkillTree(7, () => (parentKilled = true), () => {}, spawn, ENV)
+  assert.match(left ?? '', /Access is denied/, 'no warning, or the warning lost the error')
+  assert.equal(parentKilled, true)
+})
+
+test('output cut short is never taken for harmless', async () => {
+  assert.equal(readTaskkillErrors(NO_INSTANCE, true), 'failed')
+  // past the 64 KB kept: the access denied at the end is never seen, so the harmless start must not decide
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: NO_INSTANCE + successes(900) + DENIED_CHILD, lineByLine: true })
+  const lines = []
+  const left = await taskkillTree(7, () => {}, (l) => lines.push(l), spawn, ENV)
+  assert.match(left ?? '', /^The detection workers may still be running/)
+  assert.match(lines[0], /\(output cut short\)$/)
+})
+
+test('the warning and the log line quote the errors, not the SUCCESS lines', async () => {
+  const { spawn } = fakeSpawn(['start'], 10, { code: 1, said: successes(3) + NO_INSTANCE + DENIED_CHILD + successes(2), lineByLine: true })
+  const lines = []
+  const left = await taskkillTree(7, () => {}, (l) => lines.push(l), spawn, ENV)
+  const denied = 'ERROR: The process with PID 901 (child process of PID 7) could not be terminated. Reason: Access is denied.'
+  assert.equal(left, taskkillFailed(1, denied))
+  assert.deepEqual(lines, [`taskkill ended with exit code 1: ${denied}`])
+  assert.equal(taskkillSaid(NO_INSTANCE), 'ERROR: The process with PID 9 (child process of PID 7) could not be terminated. Reason: There is no running instance of the task.')
+  assert.equal(taskkillSaid('FEHLER: Zugriff\r\n verweigert'), 'FEHLER: Zugriff verweigert')
+})
+
+test('exit code 128 is read too: a real error beside "not found" warns; "not found" alone or unreadable stays quiet', async () => {
+  const mixed = 'ERROR: The process "8" not found.\r\n' + DENIED_CHILD
+  const { spawn } = fakeSpawn(['start'], 10, { code: 128, said: mixed })
+  assert.match(await taskkillTree(7, () => {}, () => {}, spawn, ENV), /Access is denied/)
+  for (const said of ['ERROR: The process "7" not found.\r\n', '', 'FEHLER: Der Prozess "7" wurde nicht gefunden.']) {
+    const { spawn: quiet } = fakeSpawn(['start'], 10, { code: 128, said })
+    const lines = []
+    assert.equal(await taskkillTree(7, () => assert.fail('the parent was killed'), (l) => lines.push(l), quiet, ENV), undefined, said)
+    assert.deepEqual(lines, [])
+  }
 })

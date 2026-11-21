@@ -24,7 +24,7 @@ const quitGuard = createQuitGuard({
     await dialog.showMessageBox({
       type: 'warning',
       title: 'Mocap backend tester',
-      message: 'Cancel may not have stopped everything',
+      message: 'Check Task Manager before you run again',
       detail: text,
       buttons: ['OK'],
     })

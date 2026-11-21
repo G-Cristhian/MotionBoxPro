@@ -197,3 +197,18 @@ test('the keeper and the quit guard together: a Quit after a Cancel waits for it
   assert.deepEqual(warned, ['left'])
   assert.equal(quits, 1)
 })
+
+// ---- fix commit 10 ---------------------------------------------------------------------------------
+
+test('Cancel, then a folder that cannot be made: the run reads as cancelled, not failed', async () => {
+  const runs = createRunKeeper(5000)
+  const f = folder()
+  const result = runs.track(() => assert.fail('started without a folder'), () => f.made)
+  runs.cancel()
+  f.fail(new Error('EACCES: permission denied'))
+  const r = await result
+  assert.deepEqual(r, CANCELLED_BEFORE_START)
+  assert.equal(r.notStarted, true)
+  assert.notEqual(r, CANCELLED_BEFORE_START, 'the shared object was handed out')
+  assert.equal(runs.busy(), false)
+})

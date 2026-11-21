@@ -72,6 +72,8 @@ export interface RunResult {
   error?: string
   /** the person pressed Cancel: not a failure, and shown as cancelled */
   cancelled?: boolean
+  /** cancelled (by Cancel or Quit) before the pipeline started: nothing ran */
+  notStarted?: boolean
   /** a plain-words note shown with a good result (a Cancel that came after the skeleton was saved) */
   note?: string
   /** Cancel may not have reached the detection workers (Windows: taskkill would not start, or failed): what to do */
