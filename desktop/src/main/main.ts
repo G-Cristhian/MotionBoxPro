@@ -108,6 +108,12 @@ app.whenReady().then(() => {
   })
 })
 
+// Quit from the menu (or Cmd+Q) does not close the windows first, so window-all-closed is not enough
+app.on('before-quit', () => {
+  running?.cancel()
+  comparing?.cancel()
+})
+
 app.on('window-all-closed', () => {
   running?.cancel()
   comparing?.cancel()

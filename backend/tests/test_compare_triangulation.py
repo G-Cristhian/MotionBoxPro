@@ -431,3 +431,100 @@ def test_with_no_real_difference_a_coloured_verdict_is_rare():
         coloured += s["verdict"] in ("better", "worse")
         ranged += s["verdict"] != "unclear"
     assert coloured / trials < 0.05, (coloured, ranged)
+
+
+# ---- tighter checks added after the rescan of db08a33 -------------------------------------------------------
+
+def test_missing_counts_and_bone_frames_follow_each_method_separately(tmp_path, monkeypatch):
+    """c_adds is joint-frames today's method lacks and C has (and c_drops the reverse); bone frames need BOTH."""
+    scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.0), seed=6)
+    out, calib = write_run(tmp_path, scene.recorded_keypoints(str(tmp_path)), scene.rig(), scene.clap_times())
+    real = ct.method_values
+
+    def planted(keypoints, rig, options, counted, smoother):
+        v = dict(real(keypoints, rig, options, counted, smoother))
+        F = len(v["missing"])
+        v["missing"] = np.zeros_like(v["missing"])
+        v["measured"] = np.ones(F, dtype=bool)
+        if options is ARMS["A"]:
+            v["missing"][:10, 0] = 1                                # today's method lacks 10 joint-frames
+            v["measured"][:40] = False
+        else:
+            v["missing"][20:23, 1] = 1                              # C lacks 3
+            v["measured"][-25:] = False
+        return v
+
+    monkeypatch.setattr(ct, "method_values", planted)
+    report = ct.compare(str(out), str(calib))
+    m = report["scores"]["missing_percent"]
+    assert (m["c_adds"], m["c_drops"]) == (10, 3)
+    assert report["scores"]["bone_spread_mm"]["frames"] == report["frames"] - 40 - 25
+
+
+def test_a_short_gap_filled_by_the_pipeline_still_counts_as_measured(tmp_path):
+    """Same frames used with and without a 5-frame gap (the take's last frame is unmeasured either way)."""
+    def frames_used(with_gap: bool) -> int:
+        d = tmp_path / ("gap" if with_gap else "none")
+        d.mkdir()
+        scene = Scene(routine=SHORT, noise=Noise(pixel_sigma=1.0), seed=7)
+        kps = scene.recorded_keypoints(str(d))
+        if with_gap:
+            wrist = ct.MEDIAPIPE_JOINTS.index("LEFT_WRIST")
+            for kp in kps:                                          # about 5 frames, well under MAX_GAP_FILL_FRAMES
+                gap = (kp.timestamps > 4.0) & (kp.timestamps < 4.15)
+                kp.points[gap, wrist] = np.nan
+                kp.confidence[gap, wrist] = 0.0
+        out, calib = write_run(d, kps, scene.rig(), scene.clap_times())
+        return ct.compare(str(out), str(calib))["scores"]["bone_spread_mm"]["frames"]
+    assert frames_used(True) == frames_used(False)
+
+
+def test_exactly_the_bar_counts_and_a_sign_disagreement_is_unclear():
+    full, boot = np.ones((1, 12)), np.ones((400, 12))
+    assert ct._difference(fixed(100.0), spread(97.0, 0.5), full, boot)["verdict"] == "better"        # -3.0% exactly
+    assert ct._difference(fixed(100.0), spread(97.01, 0.5), full, boot)["verdict"] == "slightly_better"
+    assert ct._difference(fixed(100.0), spread(103.0, 0.5), full, boot)["verdict"] == "worse"
+    # resamples wholly below zero but the whole take above it: the two disagree, so no verdict either way
+    odd = lambda w: np.full(1, 101.0) if len(w) == 1 else 90.0 + np.linspace(-0.5, 0.5, len(w))
+    assert ct._difference(fixed(100.0), odd, full, boot)["verdict"] == "unclear"
+
+
+def test_an_eight_second_take_gets_no_range(tmp_path):
+    scene = Scene(routine=Routine(stand_s=2.0, walk_s=4.0, perform_s=2.0), noise=Noise(pixel_sigma=1.5))
+    out, calib = write_run(tmp_path, scene.recorded_keypoints(str(tmp_path)), scene.rig(), scene.clap_times())
+    report = ct.compare(str(out), str(calib))
+    assert report["resamples"] == 0 and report["scores"]["jitter_mm"]["range_reason"] == "short"
+
+
+def test_with_no_real_difference_the_range_alone_excludes_zero_near_its_stated_rate():
+    """Pins the percentile level: about 5 to 7% of ranges exclude zero on such data, never most of them."""
+    rng = np.random.default_rng(11)
+    F, block = 660, 30
+    block_of = ct._blocks(F, block)
+    n_blocks = int(block_of[-1]) + 1
+    boot = ct._bootstrap_weights(n_blocks, 300, seed=0)
+    full = np.ones((1, n_blocks))
+    one_sided = 0
+    trials = 300
+    for _ in range(trials):
+        sa = ct._mean_sums(rng.normal(10.0, 2.0, size=(F, 12)), block_of, n_blocks)
+        sc = ct._mean_sums(rng.normal(10.0, 2.0, size=(F, 12)), block_of, n_blocks)
+        s = ct._difference(lambda w: ct._mean_from(sa, w), lambda w: ct._mean_from(sc, w), full, boot)
+        one_sided += s["low"] > 0 or s["high"] < 0
+    assert 0.02 < one_sided / trials < 0.15, one_sided
+
+
+def test_a_run_record_without_a_run_section_is_skipped_not_a_crash(written):
+    out, calib = written
+    for text in ('{"run": null}', '{"run": []}', '[1, 2]', '"x"'):
+        io.stage_paths(str(out))["metrics"].write_text(text)
+        assert ct.compare(str(out), str(calib))["frames"] > 0
+
+
+def test_a_run_record_written_on_windows_reads_the_same(written):
+    out, calib = written
+    windows = ["C:\\takes\\t1\\cam0.mp4", "C:\\takes\\t1\\cam1.mp4", "C:\\takes\\t1\\cam2.mp4"]
+    io.stage_paths(str(out))["metrics"].write_text(json.dumps({"run": {"status": "done", "videos": windows}}))
+    assert ct.compare(str(out), str(calib))["frames"] > 0
+    io.stage_paths(str(out))["metrics"].write_text(json.dumps({"run": {"status": "done", "videos": windows[::-1]}}))
+    assert "different order" in message(out, calib)

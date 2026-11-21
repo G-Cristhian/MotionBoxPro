@@ -189,8 +189,11 @@ export interface CompareHandle {
  * method and C, then reads the report it saved next to out3d.json. About 20 s
  * per minute of video. Everything it prints also goes to onLine. On failure
  * the error is the comparison's own last message (a missing file, a damaged
- * one), why Python could not start, or "Cancelled" after cancel(). It starts
- * no worker processes, so stopping the child is enough.
+ * one), why Python could not start, or "Cancelled" after cancel(). It
+ * starts no worker processes, but the Python it runs may itself be a launcher
+ * (a Windows venv's python.exe), so cancel stops the whole tree the way the
+ * run's cancel does (killTree). A cancel that arrives after the comparison
+ * already finished and saved its report gives the normal result.
  */
 export function runCompare(outDir: string, smoother: Smoother, onLine: (line: string) => void): CompareHandle {
   const python = resolvePython()
@@ -207,7 +210,13 @@ export function runCompare(outDir: string, smoother: Smoother, onLine: (line: st
         resolve(r)
       }
     }
-    const proc = spawn(python, args, { cwd: BACKEND_DIR, env: { ...process.env, ...PYTHON_ENV }, windowsHide: true })
+    const proc = spawn(python, args, {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, ...PYTHON_ENV },
+      windowsHide: true,
+      // its own process group, so killTree can reach anything it starts (as runPipeline)
+      detached: process.platform !== 'win32',
+    })
     child = proc
     proc.on('error', (e) => {
       onLine(`Could not start ${python}: ${e.message}`)
@@ -220,7 +229,8 @@ export function runCompare(outDir: string, smoother: Smoother, onLine: (line: st
         if (line.trim()) errLines.push(line)
       })
     proc.on('close', async (code) => {
-      if (cancelled) {
+      // exit code 0 means it finished and saved its report before the cancel could stop it
+      if (cancelled && code !== 0) {
         finish({ ok: false, error: 'Cancelled' })
         return
       }
@@ -242,7 +252,7 @@ export function runCompare(outDir: string, smoother: Smoother, onLine: (line: st
     cancel() {
       cancelled = true
       const c = child as ChildProcess | null
-      if (c && c.exitCode === null) c.kill()
+      if (c) killTree(c)
     },
   }
 }

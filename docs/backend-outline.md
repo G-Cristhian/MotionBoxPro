@@ -846,7 +846,8 @@ run wrote changes.
   The saved files, checked: a missing, damaged or mismatched file, a last
   run that did not finish, or a calibration whose cameras are not the
   run's videos in the run's order stops it with a plain message (the last
-  two say to recalibrate).
+  two say to recalibrate). A record written on Windows reads the same on
+  Linux and macOS; a record that is not the pipeline's is skipped.
 
 ---
 

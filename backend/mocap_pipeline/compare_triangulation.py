@@ -73,13 +73,14 @@ the D-004 experiment set in advance ("helps" = at least 3% better):
                                     difference at least MIN_EFFECT_PERCENT
   slightly_better / slightly_worse  range on one side, difference smaller
   unclear                           range includes zero
-Takes under MIN_BLOCKS blocks get no range (range_reason "short"), and a score
+Takes shorter than MIN_BLOCKS whole blocks get no range (range_reason "short"), and a score
 missing in more than a tenth of the resamples gets none ("sparse").
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -183,13 +184,20 @@ def check_run_matches(metrics_path: Path, ids: list[str], calib: Path) -> None:
     reuses a calibration after checking only the camera count and then uses it
     by position, so a calibration from an earlier run with the videos in
     another order gives the run wrong 3D while this comparison, which matches
-    cameras by name, would look healthy. No record: nothing to check against.
+    cameras by name, would look healthy. No readable record: nothing to check
+    against. Video paths are split on both / and \\, so a record written on
+    Windows reads the same on Linux and macOS. A run killed from outside
+    (the desktop's Cancel) writes no record, so an earlier run's "done" can
+    remain; the desktop only offers the comparison after a run that finished.
     """
     if not metrics_path.exists():
         return
     try:
-        run = json.loads(metrics_path.read_text(encoding="utf-8")).get("run", {})
-    except (OSError, ValueError, AttributeError):
+        record = json.loads(metrics_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    run = record.get("run") if isinstance(record, dict) else None
+    if not isinstance(run, dict):
         return
     status = run.get("status")
     if status is not None and status != "done":
@@ -198,7 +206,7 @@ def check_run_matches(metrics_path: Path, ids: list[str], calib: Path) -> None:
     videos = run.get("videos")
     if not isinstance(videos, list) or not videos:
         return
-    expected = camera_ids_for([str(v) for v in videos])
+    expected = camera_ids_for([re.split(r"[\\/]", str(v))[-1] for v in videos])
     if expected == ids:
         return
     if sorted(expected) == sorted(ids):
@@ -346,10 +354,15 @@ def _empty_score() -> dict:
 
 
 def _verdict(low: float, high: float, percent: float | None, min_percent: float) -> str:
-    """The rule in the module docstring: a side of zero, then the size."""
-    if high < 0:
+    """
+    The rule in the module docstring: a side of zero, then the size. The side
+    comes from the resamples and the size from the whole take; if the two
+    disagree in sign (possible for the bone spread, which is not a plain
+    mean), the answer is "unclear".
+    """
+    if high < 0 and (percent is None or percent < 0):
         return "better" if percent is not None and percent <= -min_percent else "slightly_better"
-    if low > 0:
+    if low > 0 and (percent is None or percent > 0):
         return "worse" if percent is not None and percent >= min_percent else "slightly_worse"
     return "unclear"
 
@@ -418,7 +431,8 @@ def compare(out_path: str, calibration_path: str, smoother: str = config.SMOOTHE
     block_of = _blocks(F, block)
     n_blocks = int(block_of[-1]) + 1
     full = np.ones((1, n_blocks))
-    boot = _bootstrap_weights(n_blocks, resamples, seed) if n_blocks >= MIN_BLOCKS else None
+    # a range needs MIN_BLOCKS whole blocks (a short last block does not count towards it)
+    boot = _bootstrap_weights(n_blocks, resamples, seed) if F >= MIN_BLOCKS * block else None
 
     def mean_stat(arr, scale=1.0):
         sums = _mean_sums(arr, block_of, n_blocks)

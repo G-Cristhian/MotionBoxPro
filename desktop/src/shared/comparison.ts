@@ -184,7 +184,8 @@ export function comparisonRows(report: ComparisonReport): ComparisonRow[] {
     let difference = '–'
     if (s.difference !== null) {
       difference = signed(s.difference, info.digits)
-      if (s.percent !== null) difference += ` (${signed(s.percent, 0)}%)`
+      // one decimal, so 2.7% is never shown as "3%" beside "under the 3% bar"
+      if (s.percent !== null) difference += ` (${signed(s.percent, 1)}%)`
     }
     // at least two decimals, so a range that stops just short of zero does not print as touching it
     const rd = Math.max(info.digits, 2)
@@ -196,17 +197,23 @@ export function comparisonRows(report: ComparisonReport): ComparisonRow[] {
 }
 
 /**
- * The line above the table: every scored row with its result and size, then the caveat. A single
- * take cannot decide D-004, so it never says "C is better" without it.
+ * The line above the table: every scored row (all but the information-only one) with its result
+ * and size, or "not available" when it has no value, then the caveat. A single take cannot decide
+ * D-004, so it never says "C is better" without it.
  */
 export function comparisonSummary(report: ComparisonReport): string {
   const phrases: string[] = []
   for (const row of comparisonRows(report)) {
     const s = report.scores[row.key]
-    if (s.infoOnly || s.A === null || s.C === null) continue
-    const size = s.percent !== null ? ` (${signed(s.percent, 0)}%)` : ''
+    if (s.infoOnly) continue
+    const name = row.label.split(':')[0].toLowerCase()
+    if (s.A === null || s.C === null) {
+      phrases.push(`${name}: not available`)
+      continue
+    }
+    const size = s.percent !== null ? ` (${signed(s.percent, 1)}%)` : ''
     const word = row.verdict.startsWith('No clear') ? 'no clear difference' : row.verdict.startsWith('No range') ? 'no range' : row.verdict
-    phrases.push(`${row.label.split(':')[0].toLowerCase()}: ${word}${size}`)
+    phrases.push(`${name}: ${word}${size}`)
   }
   const head = `On this take (${report.cameras.length} phones, ${report.frames} frames, ${report.detector || 'unknown detector'})`
   const body = phrases.length ? `${head}: ${phrases.join('; ')}.` : `${head}: no score could be computed.`

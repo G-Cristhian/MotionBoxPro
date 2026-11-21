@@ -78,11 +78,11 @@ test('rows follow the table order and put the verdict in words', () => {
   const bone = rows[2]
   assert.equal(bone.today, '15.7')
   assert.equal(bone.c, '15.2')
-  assert.equal(bone.difference, '-0.5 (-3%)')
+  assert.equal(bone.difference, '-0.5 (-3.1%)')
   assert.equal(bone.range, '-0.92 to -0.04')               // two decimals: a range just short of zero shows it
   assert.match(bone.hint, /\(339 of 669 frames\)$/)
-  assert.equal(rows[1].difference, '+0.30 (+3%)')
-  assert.equal(rows[0].difference, '-0.01 (0%)')            // -0.05% rounds to zero: no "-0%"
+  assert.equal(rows[1].difference, '+0.30 (+2.7%)')                 // one decimal: never "3%" under the 3% bar
+  assert.equal(rows[0].difference, '-0.01 (-0.1%)')
   assert.equal(rows[3].range, '')
 })
 
@@ -107,8 +107,8 @@ test('the summary names every scored row with its size and ends with the caveat'
   const s = comparisonSummary(parseComparison(JSON.stringify(report())))
   assert.equal(
     s,
-    'On this take (3 phones, 669 frames, mediapipe): hide one phone: no clear difference (0%); shakiness before smoothing: ' +
-      'C slightly worse (under the 3% bar) (+3%); bone length wobble: C better (-3%). One take is not enough to decide D-004; compare several.',
+    'On this take (3 phones, 669 frames, mediapipe): hide one phone: no clear difference (-0.1%); shakiness before smoothing: ' +
+      'C slightly worse (under the 3% bar) (+2.7%); bone length wobble: C better (-3.1%). One take is not enough to decide D-004; compare several.',
   )
 })
 
@@ -125,6 +125,21 @@ test('with two phones the left-out row gives the reason instead of a verdict', (
   assert.equal(row.range, '')
 })
 
+test('a percentage that rounds to zero shows as plain 0.0, never -0.0', () => {
+  const r = report()
+  r.scores.held_out_px.percent = -0.04
+  assert.equal(comparisonRows(parseComparison(JSON.stringify(r)))[0].difference, '-0.01 (0.0%)')
+})
+
+test('the summary says a row with no value is not available instead of leaving it out', () => {
+  const two = report({
+    cameras: ['cam0', 'cam1'],
+    held_out: { available: false, reason: 'needs 3 or more phones; with 2, hiding one leaves one', per_camera: {} },
+  })
+  two.scores.held_out_px = { A: null, C: null, difference: null, percent: null, low: null, high: null, verdict: null, range_reason: null }
+  assert.match(comparisonSummary(parseComparison(JSON.stringify(two))), /^On this take \(2 phones, 669 frames, mediapipe\): hide one phone: not available; shakiness/)
+})
+
 test('a take too short for ranges, or a score missing in too much of it, says which', () => {
   const short = report({ resamples: 0 })
   for (const k of ['held_out_px', 'jitter_mm', 'bone_spread_mm']) Object.assign(short.scores[k], { low: null, high: null, verdict: null, range_reason: 'short' })
@@ -133,7 +148,7 @@ test('a take too short for ranges, or a score missing in too much of it, says wh
   const sparse = report()
   Object.assign(sparse.scores.jitter_mm, { low: null, high: null, verdict: null, range_reason: 'sparse' })
   assert.equal(comparisonRows(parseComparison(JSON.stringify(sparse)))[1].verdict, 'No range (the score is missing in too much of the take)')
-  assert.match(comparisonSummary(parseComparison(JSON.stringify(sparse))), /shakiness before smoothing: no range \(\+3%\)/)
+  assert.match(comparisonSummary(parseComparison(JSON.stringify(sparse))), /shakiness before smoothing: no range \(\+2\.7%\)/)
 })
 
 test('files that are not a comparison report are refused with a plain reason', () => {
