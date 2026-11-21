@@ -236,7 +236,9 @@ one at a time and teammates can hand each other sample data.
   same contents, whatever the file's date.
 - **`StageFileDamaged`**. Raised by every `load_*` function below for a file
   that exists but cannot be read (cut short, or not a file the pipeline
-  wrote), naming it. It is a `ValueError`. Every `save_*` function writes a
+  wrote), naming it. It is a `ValueError`. A file that cannot be read from
+  disk at all (missing, no permission, a folder in its place, a disk error)
+  raises its own error instead, since redoing the stage would not help. Every `save_*` function writes a
   temporary file next to the target and renames it over the old one, so a
   save that is cut off leaves the previous file, never half of one.
 - **`save_sync(sync, path, video_fingerprints, settings, typed_by_hand)`** and **`load_sync(path, with_videos, with_info)`**. The `SyncResult` as
@@ -244,6 +246,8 @@ one at a time and teammates can hand each other sample data.
   camera's video fingerprint, the sync signal and clap threshold, and which
   cameras' times were typed with `--sync` alongside (none of them in files
   saved before they were recorded).
+- **`sync_checksum(sync)`**. The checksum of the clap times and the shared
+  timeline only, the part of the sync file the 3D points depend on.
 - **`write_atomically(path, write)`** and **`write_text_atomically(path, text)`**. The
   safe save every `save_*` function, the `.bvh` writer and the metrics file
   use; they return the checksum of what was written. The loaders can also

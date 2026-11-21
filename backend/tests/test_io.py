@@ -300,3 +300,40 @@ def test_the_viewer_json_and_the_bvh_are_saved_whole(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         bvh_writer.write_bvh(str(tmp_path / "x.bvh"), None, np.zeros((1, 3)), np.zeros((1, len(rotating), 3)), 30.0)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out3d.json"]
+
+
+# ---- rescan fixes (2026-11-16) ----
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_a_link_planted_at_the_temporary_name_is_not_followed(tmp_path):
+    path = tmp_path / "sync.json"
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    io._temporary_name(path).symlink_to(victim)
+    io.save_sync(make_sync(), str(path))
+    assert victim.read_text() == "keep me"
+    assert not path.is_symlink()
+    io.load_sync(str(path))
+
+
+def test_a_read_error_is_not_called_damaged(tmp_path, monkeypatch):
+    import errno
+    path = tmp_path / "kp.npz"
+    io.save_keypoints(make_keypoints(), str(path))
+
+    def failing_read(p):
+        raise OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(io, "_read", failing_read)
+    with pytest.raises(OSError) as e:
+        io.load_keypoints(str(path))
+    assert not isinstance(e.value, io.StageFileDamaged)
+
+
+def test_sync_content_checksum_ignores_the_settings_around_it(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    io.save_sync(make_sync(), str(a), {"cam0": {"size": 1, "mtime_ns": 1}}, {"signal": "clap", "threshold": 1.0}, [])
+    io.save_sync(make_sync(), str(b), {"cam0": {"size": 2, "mtime_ns": 2}}, {"signal": "clap", "threshold": 0.5}, ["cam0"])
+    assert io.sync_checksum(io.load_sync(str(a))) == io.sync_checksum(io.load_sync(str(b))) == io.sync_checksum(make_sync())
+    other = make_sync()
+    other.clap_time_s["cam0"] += 0.001
+    assert io.sync_checksum(other) != io.sync_checksum(make_sync())

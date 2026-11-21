@@ -67,7 +67,9 @@ def write_atomically(path, write) -> str:
     over `path` in one step (os.replace), so a stop part way leaves the
     previous file or none, never half of one. Opened with open(), so the file
     gets the usual permissions; the temporary name starts with a dot and ends
-    in .tmp, so nothing that lists the stage files picks it up. Two runs saving
+    in .tmp, so nothing that lists the stage files picks it up. Anything already
+    at the temporary name is removed first and the file is created new, so a
+    link planted there is never followed. Two runs saving
     the same file at the same moment are not supported. Returns the
     file_checksum of what was written.
     """
@@ -75,7 +77,12 @@ def write_atomically(path, write) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _temporary_name(path)
     try:
-        with open(tmp, "wb") as fp:
+        os.unlink(tmp)          # a leftover, or a link someone planted: removed, never written through
+    except FileNotFoundError:
+        pass
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(tmp, flags, 0o666), "wb") as fp:
             _write_bytes_then(fp, write)
             fp.flush()
             os.fsync(fp.fileno())
@@ -102,14 +109,16 @@ def _write_json(path, data) -> str:
 @contextmanager
 def _reading(path):
     """
-    Turns any sign of a broken file into StageFileDamaged. A missing file, one
-    the user may not read, and a folder in the file's place are left as they
-    are, since redoing the stage would not help.
+    Turns any sign of a broken file into StageFileDamaged, around parsing bytes
+    already read with _read. Reading is outside it, so a missing file, one the
+    user may not read, a folder in the file's place or a disk error is reported
+    as itself, since redoing the stage would not help.
     """
     try:
         yield
-    except (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError, StageFileDamaged):
+    except StageFileDamaged:
         raise
+    # the bytes are already in memory here, so an OSError comes from parsing them (numpy), not the disk
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, EOFError,
             zipfile.BadZipFile, zlib.error) as e:
         raise StageFileDamaged(path, f"{type(e).__name__}, {e}") from e
@@ -200,8 +209,8 @@ def load_keypoints(path: str, with_fingerprint: bool = False, with_checksum: boo
     stored fingerprint, with_checksum=True the file_checksum of the bytes read
     (in that order). StageFileDamaged if the file cannot be read.
     """
+    raw, checksum = _read(path)        # a failed read is the disk's problem, not the file's: not "damaged"
     with _reading(path):
-        raw, checksum = _read(path)
         data = np.load(_bytes_io.BytesIO(raw), allow_pickle=False)
         kp = Keypoints2D(
             camera_id=str(data["camera_id"].item()),
@@ -242,6 +251,17 @@ def save_sync(sync: SyncResult, path: str, video_fingerprints: dict | None = Non
     return _write_json(path, data)
 
 
+def sync_checksum(sync: SyncResult) -> str:
+    """
+    SHA-256 of the clap times and the shared timeline only, the part of a sync
+    file the 3D joints depend on (not the videos' fingerprints or the settings
+    stored beside them), written as save_sync writes them.
+    """
+    data = {"clap_time_s": {str(cid): float(t) for cid, t in sorted(sync.clap_time_s.items())},
+            "common_timestamps": np.asarray(sync.common_timestamps, dtype=np.float64).tolist()}
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def load_sync(path: str, with_videos: bool = False, with_info: bool = False):
     """
     SyncResult back from save_sync. with_videos=True also returns the stored
@@ -250,8 +270,8 @@ def load_sync(path: str, with_videos: bool = False, with_info: bool = False):
     typed_by_hand (each None when absent) and the checksum of the bytes read.
     StageFileDamaged if the file cannot be read.
     """
+    raw, checksum = _read(path)        # a failed read is the disk's problem, not the file's: not "damaged"
     with _reading(path):
-        raw, checksum = _read(path)
         data = json.loads(raw.decode("utf-8"))
         sync = SyncResult(
             clap_time_s={str(cid): float(t) for cid, t in data["clap_time_s"].items()},
@@ -262,6 +282,14 @@ def load_sync(path: str, with_videos: bool = False, with_info: bool = False):
         for key, kind in (("video_fingerprints", dict), ("settings", dict), ("typed_by_hand", list)):
             if info[key] is not None and not isinstance(info[key], kind):
                 raise ValueError(f"{key} is not a {kind.__name__}")
+        settings = info["settings"]
+        if settings is not None:
+            if settings.get("signal") not in ("clap", "chirp"):
+                raise ValueError(f"settings.signal is {settings.get('signal')!r}, not clap or chirp")
+            if isinstance(settings.get("threshold"), bool) or not isinstance(settings.get("threshold"), (int, float)):
+                raise ValueError(f"settings.threshold is {settings.get('threshold')!r}, not a number")
+        if info["typed_by_hand"] is not None and not all(isinstance(c, str) for c in info["typed_by_hand"]):
+            raise ValueError("typed_by_hand holds something other than camera ids")
     if with_info:
         return sync, info
     return (sync, info["video_fingerprints"]) if with_videos else sync
@@ -285,8 +313,8 @@ def load_rig(path: str, with_checksum: bool = False):
     CameraRig back from save_rig; with_checksum=True also returns the
     file_checksum of the bytes read. StageFileDamaged if the file cannot be read.
     """
+    raw, checksum = _read(path)        # a failed read is the disk's problem, not the file's: not "damaged"
     with _reading(path):
-        raw, checksum = _read(path)
         data = json.loads(raw.decode("utf-8"))
 
         cameras = [Camera(camera_id=c["camera_id"], K=np.array(c["K"]), R=np.array(c["R"]), t=np.array(c["t"]))
@@ -320,8 +348,8 @@ def load_pose3d(path: str, with_inputs: bool = False):
     input checksums ({} for a file saved before they were recorded).
     StageFileDamaged if the file cannot be read.
     """
+    raw, _ = _read(path)
     with _reading(path):
-        raw, _ = _read(path)
         data = np.load(_bytes_io.BytesIO(raw), allow_pickle=False)
         pose = Pose3D(
             fps=float(data["fps"].item()),

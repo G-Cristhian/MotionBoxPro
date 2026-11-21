@@ -503,9 +503,26 @@ def test_same_settings_still_reuse_the_clap_times(fakes, fake_videos, tmp_path):
 
 
 def test_hand_typed_clap_times_are_kept_while_the_videos_are_unchanged(fakes, fake_videos, tmp_path):
-    run(fake_videos, tmp_path, clap_times=[2.0, 2.5])
+    out = run(fake_videos, tmp_path, clap_times=[2.0, 2.5])
     run(fake_videos, tmp_path, resume=True)
-    assert fakes.sync_clap_times[-1] == [1.0, 1.25]     # the fake's sync file holds 1.0 and 1.25 for any input
+    assert fakes.sync_clap_times[-1] is not None                    # taken from the file, not searched
+    assert json.loads((out.parent / "out3d.sync.json").read_text())["typed_by_hand"] == ["cam0", "cam1"]
+
+
+def test_hand_typed_clap_times_ignore_a_new_threshold(fakes, fake_videos, tmp_path):
+    out = run(fake_videos, tmp_path, clap_times=[2.0, 2.5])
+    run(fake_videos, tmp_path, resume=True, clap_threshold=0.5)
+    assert fakes.sync_clap_times[-1] is not None and fakes.triangulate == 1
+    assert json.loads((out.parent / "out3d.sync.json").read_text())["typed_by_hand"] == ["cam0", "cam1"]
+
+
+def test_a_partial_chirp_search_keeps_the_other_cameras_hand_typed_times(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path, clap_times=[2.0, 2.5], sync_signal="chirp")
+    bump_mtime(fake_videos[1])
+    run(fake_videos, tmp_path, resume=True, sync_signal="chirp")
+    assert fakes.searched == [["cam1.mp4"]]
+    assert json.loads((out.parent / "out3d.sync.json").read_text())["typed_by_hand"] == ["cam0"]
+    assert "chirp times typed by hand for cam1 are replaced" in capsys.readouterr().out
 
 
 def test_replacing_hand_typed_clap_times_says_so(fakes, fake_videos, tmp_path, capsys):
@@ -532,10 +549,52 @@ def test_a_different_mediapipe_model_detects_again(fakes, fake_videos, tmp_path,
     assert "was made with another MediaPipe model (lite.task), detecting again" in capsys.readouterr().out
 
 
-def test_joints_saved_before_the_model_was_recorded_are_kept(fakes, fake_videos, tmp_path):
-    run(fake_videos, tmp_path)                    # model_path "unused.task" does not exist: nothing recorded
-    run(fake_videos, tmp_path, resume=True)
+def model_files(tmp_path, monkeypatch):
+    default, other = tmp_path / "default.task", tmp_path / "other.task"
+    default.write_bytes(b"the default model")
+    other.write_bytes(b"another, larger model file")
+    monkeypatch.setattr(run_pipeline, "default_model_path", lambda: str(default))
+    return default, other
+
+
+def strip_model_records(out):
+    """Rewrite the keypoints files as main wrote them: no model in the fingerprint."""
+    for kp_path in out.parent.glob("out3d.keypoints.*.npz"):
+        kp, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+        fingerprint.pop("model", None)
+        io.save_keypoints(kp, str(kp_path), fingerprint)
+
+
+def run_with_model(fake_videos, tmp_path, model, **kw):
+    out = tmp_path / "output" / "out3d.json"
+    calib = tmp_path / "output" / "calibration.json"
+    if not calib.exists():
+        io.save_rig(make_rig(["cam0", "cam1"]), str(calib))
+    run_pipeline.run(fake_videos, str(out), model_path=model, calibration_path=str(calib),
+                     smoothing=False, bvh=False, jobs=1, **kw)
+    return out
+
+
+def test_joints_saved_before_the_model_was_recorded_are_kept_with_the_default_model(
+        fakes, fake_videos, tmp_path, monkeypatch):
+    model_files(tmp_path, monkeypatch)
+    out = run_with_model(fake_videos, tmp_path, None)
+    strip_model_records(out)
+    run_with_model(fake_videos, tmp_path, None, resume=True)
     assert len(fakes.detect) == 2
+
+
+def test_joints_saved_before_the_model_was_recorded_are_detected_again_with_another_model(
+        fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    _, other = model_files(tmp_path, monkeypatch)
+    out = run_with_model(fake_videos, tmp_path, None)
+    strip_model_records(out)
+    run_with_model(fake_videos, tmp_path, str(other), resume=True)
+    assert len(fakes.detect) == 4
+    assert "does not record its model, and other.task is not the default one, detecting again" in \
+        capsys.readouterr().out
+    run_with_model(fake_videos, tmp_path, str(other), resume=True)      # recorded now: kept
+    assert len(fakes.detect) == 4
 
 
 def test_the_3d_joints_record_the_files_this_run_used_not_what_is_on_disk_later(fakes, fake_videos, tmp_path, monkeypatch):
@@ -552,3 +611,69 @@ def test_the_3d_joints_record_the_files_this_run_used_not_what_is_on_disk_later(
     run(fake_videos, tmp_path, resume=True)
     _, inputs = io.load_pose3d(str(out.parent / "out3d.pose.npz"), with_inputs=True)
     assert inputs["sync"] != io.file_checksum(sync_path)      # not the other run's file
+
+
+# ---- rescan fixes (2026-11-16) ----
+
+def test_the_3d_joints_record_the_keypoints_and_calibration_this_run_used(fakes, fake_videos, tmp_path, monkeypatch):
+    out = run(fake_videos, tmp_path)
+    kp_path = out.parent / "out3d.keypoints.cam1.npz"
+    calib = out.parent / "calibration.json"
+    real_load_rig = io.load_rig
+
+    def others_meanwhile(path, **kw):
+        loaded = real_load_rig(path, **kw)
+        kp, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+        io.save_keypoints(make_keypoints(camera_id="cam1", video_path=fake_videos[1], seed=9), str(kp_path), fingerprint)
+        io.save_rig(make_rig(["cam0", "cam1"]), str(calib) + ".x")
+        os.replace(str(calib) + ".x", calib)
+        rig = make_rig(["cam0", "cam1"])
+        rig.cameras[1].t = rig.cameras[1].t + 2.0
+        io.save_rig(rig, str(calib))
+        return loaded
+    monkeypatch.setattr(io, "load_rig", others_meanwhile)
+    bump_mtime(fake_videos[0])
+    run(fake_videos, tmp_path, resume=True)
+    _, inputs = io.load_pose3d(str(out.parent / "out3d.pose.npz"), with_inputs=True)
+    assert inputs["keypoints.cam1"] != io.file_checksum(kp_path)
+    assert inputs["calibration"] != io.file_checksum(calib)
+
+
+def test_a_new_threshold_with_the_same_clap_times_keeps_the_3d_joints(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True, clap_threshold=0.9)       # searched again, the fake finds the same
+    assert fakes.sync_clap_times[-1] is None
+    assert fakes.triangulate == 1
+    assert "triangulating again" not in capsys.readouterr().out
+
+
+def test_typing_the_found_times_again_keeps_the_3d_joints(fakes, fake_videos, tmp_path):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True, clap_times=[1.0, 1.25])
+    assert fakes.triangulate == 1
+
+
+def test_a_sync_file_with_a_bad_setting_is_damaged_and_searched_again(fakes, fake_videos, tmp_path, capsys):
+    out = run(fake_videos, tmp_path)
+    sync_path = out.parent / "out3d.sync.json"
+    data = json.loads(sync_path.read_text())
+    for bad in ({"signal": "clap", "threshold": "high"}, {"signal": "clap", "threshold": None},
+                {"signal": "whistle", "threshold": 1.0}):
+        data["settings"] = bad
+        sync_path.write_text(json.dumps(data))
+        run(fake_videos, tmp_path, resume=True)
+        assert fakes.sync_clap_times[-1] is None
+        assert "out3d.sync.json is damaged" in capsys.readouterr().out
+
+
+def test_a_video_replaced_during_the_run_stops_it_with_a_plain_message(fakes, fake_videos, tmp_path, monkeypatch):
+    run(fake_videos, tmp_path)
+    bump_mtime(fake_videos[1])
+    real_detect = detect.detect_video
+
+    def detect_while_cam0_is_replaced(video_path, *a, **kw):
+        bump_mtime(fake_videos[0], seconds=60)
+        return real_detect(video_path, *a, **kw)
+    monkeypatch.setattr(detect, "detect_video", detect_while_cam0_is_replaced)
+    with pytest.raises(SystemExit, match="cam0.mp4 changed while this run was using it"):
+        run(fake_videos, tmp_path, resume=True)

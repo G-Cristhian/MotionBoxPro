@@ -558,8 +558,11 @@ def _run_stages(
     options = options or {}
     settings = detector_settings(options)
     model_now = _model_record(detector, model_path)
+    model_default = _model_record(detector, default_model_path())
     # the checksum of each camera's keypoints file as this run read it, for the 3D joints' record
     kp_checksums: dict = {}
+    # the video fingerprint each camera's joints belong to, checked again once detection is over
+    kp_videos: dict = {}
     for i, (video, cid) in enumerate(zip(video_paths, ids)):
         kp_path = paths["keypoints"][cid]
         saved = None
@@ -585,20 +588,28 @@ def _run_stages(
                     f"{kp_path.name} was made with other {detector} settings "
                     f"({fingerprint.get('detector_settings') or 'defaults'}), detecting again"
                 )
-            # files saved before the model was recorded are kept
             elif fingerprint.get("model") and model_now and fingerprint["model"] != model_now:
                 print(
                     f"{kp_path.name} was made with another MediaPipe model "
                     f"({fingerprint['model'].get('name')}), detecting again"
+                )
+            # files saved before the model was recorded were almost all made with the default model
+            elif saved_detector == "mediapipe" and not fingerprint.get("model") and model_now \
+                    and model_now != model_default:
+                print(
+                    f"{kp_path.name} does not record its model, and {model_now['name']} is not "
+                    f"the default one, detecting again"
                 )
             else:
                 print(f"Using saved joints for {video} ({kp_path.name})")
                 saved.camera_id = cid
                 keypoints[i] = saved
                 kp_checksums[cid] = saved_checksum
+                kp_videos[cid] = {"size": fingerprint.get("size"), "mtime_ns": fingerprint.get("mtime_ns")}
                 continue
+        kp_videos[cid] = io.video_fingerprint(video)
         todo.append(
-            (video, cid, kp_path, {**io.video_fingerprint(video), "detector": detector,
+            (video, cid, kp_path, {**kp_videos[cid], "detector": detector,
                                    **({"detector_settings": settings} if settings else {}),
                                    **({"model": model_now} if model_now else {})})
         )
@@ -677,6 +688,13 @@ def _run_stages(
     sync_path = paths["sync"]
     mark = "chirp" if sync_signal == "chirp" else "clap"
     videos_now = {cid: io.video_fingerprint(v) for v, cid in zip(video_paths, ids)}
+    moved = [cid for cid in ids if {k: kp_videos[cid].get(k) for k in ("size", "mtime_ns")} != videos_now[cid]]
+    if moved:
+        raise SystemExit(
+            f"{', '.join(Path(video_paths[ids.index(cid)]).name for cid in moved)} changed while this run was "
+            f"using it, so its joints and its {mark} time would not match. Run again "
+            f"(with --resume only the changed video is detected again)."
+        )
     sync_settings = {"signal": sync_signal, "threshold": float(clap_threshold)}
     clap_source = "audio" if clap_times is None else "given"
     typed_by_hand = list(ids) if clap_times is not None else []
@@ -747,7 +765,9 @@ def _run_stages(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
             f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
         )
-    sync_checksum = io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)
+    io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)
+    # what the 3D joints depend on: the clap times and timeline, not the settings saved beside them
+    sync_checksum = io.sync_checksum(sync_result)
 
     # api.py takes "Clap at" / "Chirp at", the desktop tester "Clap at", as the end of sync
     print(

@@ -81,7 +81,7 @@ $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --no-smooth  
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --smoother butterworth   # the other filter
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --recalibrate --height-m 1.75   # redo calibration, and the triangulation that depends on it
 ```
-`--sync` given by hand wins over the saved clap times; a changed calibration file, or a different one given with `--calibration`, makes the pose file stale automatically, whatever the files' dates. Files saved before these checks existed: the pose file is triangulated again once, and a sync file is trusted once (so clap times typed by hand survive) and then rewritten with its videos.
+`--sync` given by hand wins over the saved clap times; a changed calibration file, or a different one given with `--calibration`, makes the pose file stale automatically, whatever the files' dates. Files saved before these checks existed: the pose file is triangulated again once; a sync file is trusted once (so clap times typed by hand survive) and then rewritten with its videos; keypoints files, which did not record their MediaPipe model, are kept with the default model and detected again with any other `--model`. A video that changes while a run is using it stops the run with a message, since its joints and its clap time would no longer belong together.
 
 `--stop-after keypoints|sync|calibrate|triangulate` runs up to that stage, writes its file and stops, so one person can hand another the data for the next stage without sharing the videos. The files load with `mocap_pipeline.io` (`load_keypoints`, `load_sync`, `load_rig`, `load_pose3d`).
 
