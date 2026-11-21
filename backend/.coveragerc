@@ -17,9 +17,11 @@ omit =
 parallel = true
 concurrency = multiprocessing, thread
 patch = subprocess
-# the desktop tests cancel runs with SIGTERM; save what that process measured before it exits
-sigterm = true
+# No `sigterm = true`: with it the desktop cancel test hung in about 1 run in 5, leaving the
+# pipeline running (0 hangs without it). Coverage's SIGTERM handler is the likely cause; not
+# proven. The cost is the measurements of processes the tests cancel, which other tests run anyway.
 
 [report]
 skip_empty = true
 sort = cover
+show_missing = true
