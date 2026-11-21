@@ -407,7 +407,7 @@ def test_a_worker_processs_traceback_is_left_out_with_its_quote_lines():
 OOM_IN_DETECTION = SystemExit(
     "Detection failed for cam0.mp4: MemoryError: \n"
     "Detection failed for cam1.mp4: MemoryError: \n"
-    "Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. The computer ran out of memory or disk space ..."
+    "Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. The computer ran out of memory while detecting ..."
 )
 
 
@@ -440,3 +440,75 @@ def test_a_broken_worker_pool_raised_as_itself_is_said_plainly_first():
 def test_the_pipelines_other_stops_get_no_server_line():
     error = SystemExit("Could not find a clap in cam1.mp4.")
     assert explain_error(error) == "The pipeline stopped: Could not find a clap in cam1.mp4."
+
+
+def _pipeline_stop(errors: list[str]) -> SystemExit:
+    """The pipeline's own message for videos that failed with these errors, with its real advice line."""
+    from mocap_pipeline import run_pipeline
+
+    kinds = {run_pipeline._resource_kind(e) for e in errors}
+    lines = [f"Detection failed for cam{i}.mp4: {e}" for i, e in enumerate(errors)]
+    names = ", ".join(f"cam{i}.mp4" for i in range(len(errors)))
+    lines.append(f"Detection failed for {len(errors)} of {len(errors)} video(s): {names}. "
+                 + run_pipeline._resource_advice(kinds))
+    return SystemExit("\n".join(lines))
+
+
+@pytest.mark.parametrize(
+    "errors, first",
+    [
+        # the pipeline's advice for a full disk says only "disk space" now, but a mixed one says "out of memory
+        # or disk space": the disk signs are read first, so a full disk is never told it ran out of memory
+        (["OSError: [Errno 28] No space left on device: 'cam0.joints.json'"] * 2,
+         "The server ran out of disk space during the render."),
+        (["MemoryError: ", "OSError: [Errno 28] No space left on device"],
+         "The server ran out of disk space during the render."),
+        (["MemoryError: Unable to allocate 1.2 GiB for an array"] * 2,
+         "The server ran out of memory during the render."),
+        # the hedged advice says "Most often the computer ran out of memory": the worker's own words decide
+        (["BrokenProcessPool: A process in the process pool was terminated abruptly"] * 2,
+         "A part of the render was stopped on the server, most often because the server ran out of memory."),
+    ],
+)
+def test_the_pipelines_real_advice_gets_the_right_server_line(errors, first):
+    lines = explain_error(_pipeline_stop(errors)).split("\n")
+    assert lines[0] == first
+    assert lines[1].startswith("The pipeline stopped: Detection failed for cam0.mp4")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # a folder with a space counts only when more of the path follows it; ordinary words stay
+        ("/home/x/out failed and/or retry", "out failed and/or retry"),
+        ("C:\\data\\renders frame 12/30", "renders frame 12/30"),
+        # a file name followed by punctuation ends the path
+        ("see /home/x/a.mp4) and/or b", "see a.mp4) and/or b"),
+        ("C:\\x\\a.mp4. Try again/later", "a.mp4. Try again/later"),
+        ("\\\\server\\my share\\a.mp4 and/or b", "a.mp4 and/or b"),
+        # and real paths with spaces are still cut
+        ("/home/john smith/my take.mp4 failed", "my take.mp4 failed"),
+        ("/home/john smith/out/ is full", "out/ is full"),
+        ("Could not open C:\\Users\\John Smith\\AppData\\Local\\Temp\\cam0.mp4.", "Could not open cam0.mp4."),
+        ("/Users/Jane Doe/Movies/Take 2/a.mov) failed", "a.mov) failed"),
+        # more path after the words does not make a file name with punctuation part of a folder
+        ("see /home/x/a.mp4) and/c/d.txt", "see a.mp4) and/c/d.txt"),
+        ("C:\\x\\a.mp4. Then retry\\later\\b.txt", "a.mp4. Then retry\\later\\b.txt"),
+    ],
+)
+def test_a_folder_with_spaces_does_not_swallow_the_words_after_a_path(text, expected):
+    assert remove_paths(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # the folder under home or Users is an account name: it stays hidden whatever follows the path
+        ("/home/john smith/output failed", "output failed"),
+        ("C:\\Users\\John Smith\\Desktop failed", "Desktop failed"),
+        ("/Users/Jane Doe/out failed and/or retry", "out failed and/or retry"),
+        ("~/my videos/out is full", "out is full"),
+    ],
+)
+def test_an_account_name_with_a_space_never_shows(text, expected):
+    assert remove_paths(text) == expected

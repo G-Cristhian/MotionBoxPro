@@ -477,16 +477,44 @@ def _looks_like_broken_model(error: str) -> bool:
     return any(sign in error for sign in _BROKEN_MODEL_SIGNS)
 
 
-# A detection error that comes from the computer, not the setup or the videos: memory ran out (MemoryError,
-# numpy's "Unable to allocate", a worker killed for it, which leaves the pool broken), or the disk filled
-_OUT_OF_RESOURCES_SIGNS = ("MemoryError", "Unable to allocate", "Cannot allocate memory", "BrokenProcessPool",
-                           "terminated abruptly", "[Errno 28]", "No space left on device", "[Errno 122]",
-                           "Disk quota exceeded")
+# A detection error that comes from the computer, not the setup or the videos, by what ran out. Disk first:
+# a full disk can also make a later step fail for memory, and the disk is then the thing to free.
+_DISK_SIGNS = ("[Errno 28]", "No space left on device", "[Errno 122]", "Disk quota exceeded")
+_MEMORY_SIGNS = ("MemoryError", "Unable to allocate", "Cannot allocate memory")
+# A worker that died without a word (the pool is then broken for every video it held): most often the
+# system stopped it for memory, but a native crash (a processor without AVX, a broken onnxruntime) looks
+# the same, and that is the setup
+_WORKER_SIGNS = ("BrokenProcessPool", "terminated abruptly")
 
 
-def _looks_like_out_of_resources(error: str) -> bool:
-    """True if a detection error reads like the computer running out of memory or disk space."""
-    return any(sign in error for sign in _OUT_OF_RESOURCES_SIGNS)
+def _resource_kind(error: str) -> str | None:
+    """"disk", "memory" or "worker" when a detection error reads like the computer's own trouble, else None."""
+    for kind, signs in (("disk", _DISK_SIGNS), ("memory", _MEMORY_SIGNS), ("worker", _WORKER_SIGNS)):
+        if any(sign in error for sign in signs):
+            return kind
+    return None
+
+
+def _resource_advice(kinds: set[str]) -> str:
+    """
+    The advice when every failed video failed for the computer's own reasons (kinds from _resource_kind):
+    it names what ran out, so the person frees the right thing, and hedges where the cause is a guess.
+    """
+    if kinds == {"disk"}:
+        return ("The computer ran out of disk space while detecting, so neither the setup nor the videos are "
+                "the cause: free some disk space and run again.")
+    if kinds <= {"memory", "worker"} and "memory" in kinds:
+        # a worker that died beside a MemoryError was stopped for memory too
+        return ("The computer ran out of memory while detecting, so neither the setup nor the videos are the "
+                "cause: free some memory, or detect fewer videos at once (--jobs 1), and run again.")
+    if kinds == {"worker"}:
+        return ("A detection worker stopped without saying why. Most often the computer ran out of memory: "
+                "free some memory, or detect fewer videos at once (--jobs 1), and run again. If it stops again "
+                "with --jobs 1, the cause is the setup (the pose model, its Python packages, or a processor "
+                "they do not support), not the videos.")
+    return ("The computer ran out of memory or disk space while detecting, so neither the setup nor the videos "
+            "are the cause: free some memory and disk space, or detect fewer videos at once (--jobs 1), and "
+            "run again.")
 
 
 def _prefetch_advice(e: Exception, mode: str) -> str:
@@ -624,12 +652,10 @@ def _run_stages(
                           + rtmpose_damaged_model_advice(options.get("mode", config.RTMPOSE_MODE)))
                 if saved:
                     advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
-            elif all(_looks_like_out_of_resources(e) for e in failures.values()):
+            elif all(_resource_kind(e) for e in failures.values()):
                 # every video failing alike would otherwise be blamed on the setup below; memory or disk running
                 # out fails every video the same way too, and the setup is fine
-                advice = ("The computer ran out of memory or disk space while detecting, so neither the setup "
-                          "nor the videos are the cause: free some memory or disk space, or detect fewer videos "
-                          "at once (--jobs 1), and run again.")
+                advice = _resource_advice({_resource_kind(e) for e in failures.values()})
                 if saved:
                     advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
             elif saved:

@@ -279,6 +279,9 @@ def render_version(version_pk: int, report=None) -> None:
         from motionboxpro.apps.motions.models import MotionVersion
     except BaseException as error:
         reason = f"The render process could not load the server's settings or code.\n{_reason(error, {})}"
+        # cut short before it is sent: the watcher reads the pipe only once this process has exited, so a
+        # reason longer than the pipe holds would keep send() waiting, and the process would never exit
+        reason = cap(reason, ERROR_LIMIT)
         if report is not None:
             with contextlib.suppress(Exception):
                 report.send(reason)
@@ -506,14 +509,16 @@ def explain_error(error: BaseException) -> str:
         return f"{_DISK_FULL}\n{original}"
     if not isinstance(error, (Exception, SystemExit)):  # KeyboardInterrupt and the like
         return f"{_STOPPED}\n{original}"
-    # the pipeline's own message (SystemExit) or a worker pool's error: read the text for the cause
+    # the pipeline's own message (SystemExit) or a worker pool's error: read the text for the cause. The disk
+    # first, then a worker that died: the pipeline's advice for either may also say "out of memory" (a worker
+    # that died "most often" ran out of it), and only the errors' own words say which it was
     if isinstance(error, SystemExit) or type(error).__name__ == "BrokenProcessPool":
-        if any(sign in original for sign in _MEMORY_SIGNS):
-            return f"{_OUT_OF_MEMORY}\n{original}"
-        if any(sign in original for sign in _WORKER_SIGNS):
-            return f"{_WORKER_KILLED}\n{original}"
         if any(sign in original for sign in _DISK_SIGNS):
             return f"{_DISK_FULL}\n{original}"
+        if any(sign in original for sign in _WORKER_SIGNS):
+            return f"{_WORKER_KILLED}\n{original}"
+        if any(sign in original for sign in _MEMORY_SIGNS):
+            return f"{_OUT_OF_MEMORY}\n{original}"
     return original
 
 
@@ -534,11 +539,21 @@ def cap(text: str, limit: int, marker: str = " … (cut short; the full text is 
 # piece of a path stops at a space, a quote, ":" ";" or ",", so a list of paths keeps its separators.
 _SEP = r"(?:\\\\|\\|/)"
 _PIECE = r"[^\s'\"\\/:;,]+"
-# A folder in a path that may hold spaces ("John Smith", "Program Files"): only ever taken as one when a
-# separator follows it. At most four words, single spaces, and no word but the last may read like a file
-# name, so "a.mp4 failed and/or x" is a file and text, not a folder called "a.mp4 failed and"
-_NOT_A_FILE_WORD = r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7} )"
-_FOLDER = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
+# A folder in a path that may hold spaces ("John Smith", "Program Files"). At most four words, single spaces,
+# and no word but the last may read like a file name, also with punctuation after it, so "a.mp4 failed
+# and/or x" and "a.mp4) and/or x" are a file and text, not a folder called "a.mp4 failed and"
+_NOT_A_FILE_WORD = r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7}[)\]}.!?]* )"
+_WORDS = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
+# A file name: a piece ending in an extension, maybe followed by punctuation (".mp4)", ".json.")
+_FILE_NAME = r"[^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7}(?=[)\]}.!?]*(?:[\s'\"\\/:;,]|$))"
+# A folder with a space counts only when more of the path follows it: another folder, a file name (which may
+# hold spaces too: "my take.mp4"), or a closing separator. Otherwise "/home/x/out failed and/or retry" would
+# be one path ending in "or", and "out failed and" would vanish from the message
+_SPACED_FOLDER = (
+    rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{1,3}}{_PIECE}"
+    rf"(?={_SEP}(?:{_WORDS}{_SEP}|(?:{_PIECE} ){{0,3}}{_FILE_NAME}|(?=[\s'\"]|$)))"
+)
+_FOLDER = rf"(?:{_SPACED_FOLDER}|{_PIECE})"
 
 # An absolute POSIX path, a home path (~/...), or a relative one that says so (./..., ../...). Not after a
 # letter, a digit, "." or a slash: "km/h" and "and/or" stay. A web address stays too: after "https:" comes
@@ -546,17 +561,23 @@ _FOLDER = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
 _POSIX_PATH = re.compile(
     rf"(?:(?P<scheme>file://)|(?<=\.\.\.)|(?<![\w./\\~]))(?P<prefix>~|\.\.?)?/(?P<path>(?:{_PIECE}/)+{_PIECE}/?)"
 )
-# A drive-letter path; its folders may hold spaces (C:\Users\John Smith\AppData\a.mp4, C:/Program Files/x.py)
-_WINDOWS_PATH = re.compile(rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:{_FOLDER}{_SEP})+{_PIECE}(?:{_SEP})?)")
+# A drive-letter path; its folders may hold spaces (C:\Users\John Smith\AppData\a.mp4, C:/Program Files/x.py).
+# The folder right under Users is an account name: it may hold spaces whatever follows it ("C:\Users\John
+# Smith\Desktop failed" must not show "Smith"), as words after a path there are far less likely than a name
+_WINDOWS_PATH = re.compile(
+    rf"(?<![\w])[A-Za-z]:{_SEP}(?P<path>(?:Users{_SEP}{_WORDS}{_SEP}(?:{_FOLDER}{_SEP})*|(?:{_FOLDER}{_SEP})+)"
+    rf"{_PIECE}(?:{_SEP})?)"
+)
 # A network path: \\server\share\a.mp4, the same with Python's doubled backslashes, or //server/share/a.mp4
 # (that one needs a third piece, so "a // b/c" stays text; and never after ":", which keeps "https://...")
 _UNC_PATH = re.compile(
     rf"(?<![\w\\/:])(?:(?:\\\\\\\\|\\\\)(?:{_FOLDER}{_SEP})+{_PIECE}|//{_PIECE}/(?:{_FOLDER}/)+{_PIECE})"
 )
 # A home folder's path, whose account name and folders may hold spaces ("/home/john smith/a.mp4", "/Users/Jane
-# Doe/Movies/a.mov", WSL's "/mnt/c/Users/John Smith/out.json", "~/my videos/a.mp4")
+# Doe/Movies/a.mov", WSL's "/mnt/c/Users/John Smith/out.json", "~/my videos/a.mp4"). The first folder (the
+# account name, or a folder in the home folder) may hold spaces whatever follows it, as on Windows above
 _HOME_PATH = re.compile(
-    rf"(?<![\w./\\~])(?:~|(?:/mnt/[A-Za-z])?/(?:home|Users))/(?:{_FOLDER}/)+{_PIECE}/?"
+    rf"(?<![\w./\\~])(?:~|(?:/mnt/[A-Za-z])?/(?:home|Users))/{_WORDS}/(?:{_FOLDER}/)*{_PIECE}/?"
 )
 # A whole quoted path, as Python prints file names in errors; it may hold spaces ('/home/john smith/a.mp4')
 _QUOTED_PATH = re.compile(r"""(?P<q>['"])(?P<path>(?:[A-Za-z]:(?:\\\\|\\|/)|\\\\|~?/|\.\.?/|file://)[^'"\n;,]*)(?P=q)""")

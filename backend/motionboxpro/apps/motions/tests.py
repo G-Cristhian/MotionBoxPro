@@ -1117,6 +1117,82 @@ class RenderFixTwoTests(RenderFailureTestCase):
             "The render process stopped unexpectedly (exit code 1).",
         )
 
+    def test_a_start_failure_with_an_unquoted_server_path_shows_no_server_folder(self):
+        # the path in the error's own words, not as a quoted file name: the unquoted rules must cut it
+        class Failing:
+            def Pipe(self, duplex=True):
+                return mock.Mock(), mock.Mock()
+
+            def Process(self, *args, **kwargs):
+                return self
+
+            def start(self):
+                raise RuntimeError(r"could not run C:\Users\John Smith\AppData\Local\python.exe, access denied")
+
+        motion = self.make_take()
+        version = MotionVersion.objects.create(motion=motion, number=1, height_m=1.75)
+        with mock.patch.object(rendering.multiprocessing, "get_context", lambda method: Failing()):
+            self.assertFalse(rendering.start_render(version.pk))
+        seen, whole = self.api_versions(motion)
+        self.assertEqual(
+            seen[-1]["error"], "The server could not start the render.\nRuntimeError: could not run python.exe, access denied"
+        )
+        self.assertNotIn("John", whole)
+        self.assertNotIn("AppData", whole)
+
+    def test_a_started_render_gets_the_pipes_writing_end_and_the_watcher_its_reading_end(self):
+        # the render process sends a setup failure's reason through the pipe; the web server's own copy of the
+        # writing end is closed, or the watcher would never see the pipe end when the process exits
+        reader, writer = mock.Mock(name="reader"), mock.Mock(name="writer")
+        made = {}
+
+        class Started:
+            def Pipe(self, duplex=True):
+                made["duplex"] = duplex
+                return reader, writer
+
+            def Process(self, target=None, args=(), name=None):
+                made["process"] = (target, args)
+                return self
+
+            def start(self):
+                made["started"] = True
+
+        version = MotionVersion.objects.create(motion=self.make_take(), number=1, height_m=1.75)
+        with mock.patch.object(rendering.multiprocessing, "get_context", lambda method: Started()), \
+                mock.patch.object(rendering.threading, "Thread") as thread:
+            self.assertTrue(rendering.start_render(version.pk))
+        self.assertIs(made["duplex"], False)
+        self.assertEqual(made["process"], (render_version, (version.pk, writer)))
+        self.assertTrue(made["started"])
+        writer.close.assert_called_once_with()
+        reader.close.assert_not_called()
+        self.assertEqual(thread.call_args.kwargs["args"][2], reader)
+        thread.return_value.start.assert_called_once_with()
+
+    def test_a_huge_setup_reason_is_cut_short_before_it_is_sent(self):
+        # the watcher reads the pipe only after the process exits: a reason longer than the pipe holds would
+        # keep send() waiting for ever
+        sent = []
+
+        class Report:
+            def send(self, value):
+                sent.append(value)
+
+            def close(self):
+                pass
+
+        version = MotionVersion.objects.create(motion=self.make_take(), number=1, height_m=1.75,
+                                               status=MotionVersion.Status.RUNNING)
+        problem = ImportError("No module named " + "x" * 200_000)
+        with mock.patch("django.setup", side_effect=problem), self.assertRaises(ImportError), \
+                self.assertLogs(rendering.logger):
+            render_version(version.pk, Report())
+        self.assertEqual(len(sent), 1)
+        self.assertLessEqual(len(sent[0]), ERROR_LIMIT + 80)
+        self.assertTrue(sent[0].startswith("The render process could not load the server's settings or code.\n"))
+        self.assertIn("cut short", sent[0])
+
     def test_a_render_process_that_sent_nothing_gets_the_exit_line_alone(self):
         import multiprocessing
 
