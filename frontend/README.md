@@ -58,7 +58,7 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   `public/samples/sample_take.bvh` (made by `backend/mocap_pipeline` from simulated cameras).
 - The transport bar plays, pauses and scrubs the file; joints are coloured by rig part, the legend dims a
   source, and clicking a joint selects its rig part.
-- The old 2D `SkeletonViewport.tsx` is kept (its colours are still used by the legend).
+- The old 2D `SkeletonViewport.tsx` is kept, though nothing imports it any more.
 - Needs WebGL; without it the viewport shows a message instead of the scene.
 
 ## What is interactive
@@ -68,7 +68,7 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
   stay in sync), toggle the legend to dim a motion source, scrub and play the transport, add a recording,
-  switch to the Cameras, Streaming and Export tabs.
+  set each camera's performer or height, switch to the Cameras, Streaming and Export tabs.
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
   “Freeze the 3D viewport” changes how the workspace viewport starts.
