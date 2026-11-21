@@ -479,7 +479,8 @@ def _looks_like_broken_model(error: str) -> bool:
 
 # A detection error that comes from the computer, not the setup or the videos, by what ran out. Disk first:
 # a full disk can also make a later step fail for memory, and the disk is then the thing to free.
-_DISK_SIGNS = ("[Errno 28]", "No space left on device", "[Errno 122]", "Disk quota exceeded")
+_DISK_SIGNS = ("[Errno 28]", "No space left on device", "[Errno 122]", "Disk quota exceeded",
+               "[WinError 112]", "There is not enough space on the disk")
 _MEMORY_SIGNS = ("MemoryError", "Unable to allocate", "Cannot allocate memory")
 # A worker that died without a word (the pool is then broken for every video it held): most often the
 # system stopped it for memory, but a native crash (a processor without AVX, a broken onnxruntime) looks
@@ -508,10 +509,13 @@ def _resource_advice(kinds: set[str]) -> str:
         return ("The computer ran out of memory while detecting, so neither the setup nor the videos are the "
                 "cause: free some memory, or detect fewer videos at once (--jobs 1), and run again.")
     if kinds == {"worker"}:
-        return ("A detection worker stopped without saying why. Most often the computer ran out of memory: "
-                "free some memory, or detect fewer videos at once (--jobs 1), and run again. If it stops again "
-                "with --jobs 1, the cause is the setup (the pose model, its Python packages, or a processor "
-                "they do not support), not the videos.")
+        # worded without "out of memory": the website reads that as certain (rendering.py, explain_error).
+        # Not "if it stops again with --jobs 1": with one job, detection runs in this process, and memory
+        # running out there ends it with no message at all
+        return ("A detection worker stopped without saying why. Most often the computer did not have enough "
+                "memory for it: free some memory, or detect fewer videos at once (--jobs 1), and run again. If "
+                "it keeps happening with plenty of memory free, the cause is the setup (the pose model, its "
+                "Python packages, or a processor they do not support), not the videos.")
     return ("The computer ran out of memory or disk space while detecting, so neither the setup nor the videos "
             "are the cause: free some memory and disk space, or detect fewer videos at once (--jobs 1), and "
             "run again.")

@@ -72,6 +72,7 @@ LOG_TAIL_WINDOW = 256 * 1024
 # Where an error and a log line the web is sent are cut; a cut one ends in a short marker that says so (cap), so
 # it can run that much longer. The full text stays in the version's log on the server
 ERROR_LIMIT = 2000
+SETUP_REASON_LIMIT = ERROR_LIMIT - 300  # room for the exit line under a setup failure's reason
 LINE_LIMIT = 500
 
 
@@ -280,8 +281,9 @@ def render_version(version_pk: int, report=None) -> None:
     except BaseException as error:
         reason = f"The render process could not load the server's settings or code.\n{_reason(error, {})}"
         # cut short before it is sent: the watcher reads the pipe only once this process has exited, so a
-        # reason longer than the pipe holds would keep send() waiting, and the process would never exit
-        reason = cap(reason, ERROR_LIMIT)
+        # reason longer than the pipe holds would keep send() waiting, and the process would never exit. Short
+        # enough that the exit line the watcher adds under it still fits in ERROR_LIMIT
+        reason = cap(reason, SETUP_REASON_LIMIT)
         if report is not None:
             with contextlib.suppress(Exception):
                 report.send(reason)
@@ -494,7 +496,8 @@ _WORKER_KILLED = "A part of the render was stopped on the server, most often bec
 # the error's class is gone by the time it reaches explain_error, and only its name and message are left
 _MEMORY_SIGNS = ("MemoryError", "Cannot allocate memory", "Unable to allocate", "out of memory")
 _WORKER_SIGNS = ("BrokenProcessPool", "terminated abruptly")
-_DISK_SIGNS = ("[Errno 28]", "No space left on device", "Disk quota exceeded", "[Errno 122]")
+_DISK_SIGNS = ("[Errno 28]", "No space left on device", "Disk quota exceeded", "[Errno 122]", "[WinError 112]",
+               "There is not enough space on the disk")
 
 
 def explain_error(error: BaseException) -> str:
@@ -510,15 +513,16 @@ def explain_error(error: BaseException) -> str:
     if not isinstance(error, (Exception, SystemExit)):  # KeyboardInterrupt and the like
         return f"{_STOPPED}\n{original}"
     # the pipeline's own message (SystemExit) or a worker pool's error: read the text for the cause. The disk
-    # first, then a worker that died: the pipeline's advice for either may also say "out of memory" (a worker
-    # that died "most often" ran out of it), and only the errors' own words say which it was
+    # first (a full disk's advice may name memory too), then memory (a worker lost beside a MemoryError was
+    # stopped for memory as well), then a worker that died without a word. The pipeline's advice for that
+    # last case avoids "out of memory" (run_pipeline.py, _resource_advice), so it does not read as memory
     if isinstance(error, SystemExit) or type(error).__name__ == "BrokenProcessPool":
         if any(sign in original for sign in _DISK_SIGNS):
             return f"{_DISK_FULL}\n{original}"
-        if any(sign in original for sign in _WORKER_SIGNS):
-            return f"{_WORKER_KILLED}\n{original}"
         if any(sign in original for sign in _MEMORY_SIGNS):
             return f"{_OUT_OF_MEMORY}\n{original}"
+        if any(sign in original for sign in _WORKER_SIGNS):
+            return f"{_WORKER_KILLED}\n{original}"
     return original
 
 

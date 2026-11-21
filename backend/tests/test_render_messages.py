@@ -512,3 +512,32 @@ def test_a_folder_with_spaces_does_not_swallow_the_words_after_a_path(text, expe
 )
 def test_an_account_name_with_a_space_never_shows(text, expected):
     assert remove_paths(text) == expected
+
+
+@pytest.mark.parametrize(
+    "errors, first",
+    [
+        # a worker lost beside a MemoryError was stopped for memory too: the plain memory line, as the advice
+        (["MemoryError: ", "BrokenProcessPool: A process in the process pool was terminated abruptly"],
+         "The server ran out of memory during the render."),
+        (["OSError: [Errno 28] No space left on device", "BrokenProcessPool: terminated abruptly"],
+         "The server ran out of disk space during the render."),
+        # Windows' own words for a full disk
+        (["OSError: [WinError 112] There is not enough space on the disk"] * 2,
+         "The server ran out of disk space during the render."),
+    ],
+)
+def test_mixed_failures_get_the_server_line_their_advice_gives(errors, first):
+    lines = explain_error(_pipeline_stop(errors)).split("\n")
+    assert lines[0] == first
+
+
+def test_the_hedged_worker_advice_reads_as_no_certain_cause_on_the_website():
+    # the website reads "out of memory" and the like as certain: the hedged advice must not hold them
+    from mocap_pipeline import run_pipeline
+    from motionboxpro.apps.motions import rendering
+
+    advice = run_pipeline._resource_advice({"worker"})
+    assert not any(sign in advice for sign in rendering._MEMORY_SIGNS + rendering._DISK_SIGNS)
+    assert "--jobs 1, the cause is the setup" not in advice
+    assert "If it keeps happening with plenty of memory free, the cause is the setup" in advice

@@ -228,6 +228,7 @@ def test_other_failures_alike_do_not_say_to_delete_models(tmp_path, monkeypatch)
      "The computer ran out of memory while detecting"),
     (OSError(28, "No space left on device"), "The computer ran out of disk space while detecting"),
     (OSError(122, "Disk quota exceeded"), "The computer ran out of disk space while detecting"),
+    (RuntimeError("[WinError 112] There is not enough space on the disk"), "The computer ran out of disk space while detecting"),
 ])
 def test_running_out_of_memory_or_disk_is_not_blamed_on_the_setup(tmp_path, monkeypatch, error, said):
     # memory or disk running out fails every video the same way too, but the setup is fine; the advice says
@@ -252,8 +253,8 @@ def test_a_worker_that_died_without_a_word_gets_hedged_advice(tmp_path, monkeypa
     last = message.splitlines()[-1]
     assert "Every video failed the same way" not in last
     assert "neither the setup nor the videos" not in last
-    assert "Most often the computer ran out of memory" in last
-    assert "If it stops again with --jobs 1, the cause is the setup" in last
+    assert "Most often the computer did not have enough memory" in last
+    assert "If it keeps happening with plenty of memory free, the cause is the setup" in last
 
 
 def _two_videos_failing(tmp_path, monkeypatch, errors):

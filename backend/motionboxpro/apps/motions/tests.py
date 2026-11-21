@@ -24,6 +24,7 @@ from .models import Motion, MotionRecording, MotionVersion
 from . import rendering
 from .rendering import (
     ERROR_LIMIT,
+    SETUP_REASON_LIMIT,
     GB,
     LINE_LIMIT,
     LOG_TAIL_WINDOW,
@@ -999,8 +1000,8 @@ class RenderFixTwoTests(RenderFailureTestCase):
             raise SystemExit(
                 "Detection failed for cam0.mp4: MemoryError: \n"
                 "Detection failed for cam1.mp4: MemoryError: \n"
-                "Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. The computer ran out of memory or disk "
-                "space while detecting, so neither the setup nor the videos are the cause: ..."
+                "Detection failed for 2 of 2 video(s): cam0.mp4, cam1.mp4. The computer ran out of memory while "
+                "detecting, so neither the setup nor the videos are the cause: ..."
             )
 
         motion, version = self.render(run)
@@ -1189,9 +1190,36 @@ class RenderFixTwoTests(RenderFailureTestCase):
                 self.assertLogs(rendering.logger):
             render_version(version.pk, Report())
         self.assertEqual(len(sent), 1)
-        self.assertLessEqual(len(sent[0]), ERROR_LIMIT + 80)
+        self.assertLessEqual(len(sent[0]), SETUP_REASON_LIMIT + 80)
         self.assertTrue(sent[0].startswith("The render process could not load the server's settings or code.\n"))
         self.assertIn("cut short", sent[0])
+        # the watcher's exit line under it still fits, so the web user sees how the process ended
+        _after_render_exit(version.pk, 1, sent[0])
+        seen = self.api_versions(version.motion)[0][-1]
+        self.assertLessEqual(len(seen["error"]), ERROR_LIMIT)
+        self.assertTrue(seen["error"].endswith("The render process stopped unexpectedly (exit code 1)."), seen["error"][-120:])
+
+    def test_a_started_render_is_handed_the_writing_end_before_the_web_servers_copy_is_closed(self):
+        # closing the writer before the process has started would leave the render process nothing to send on
+        events = []
+        reader, writer = mock.Mock(name="reader"), mock.Mock(name="writer")
+        writer.close.side_effect = lambda: events.append("writer closed")
+
+        class Started:
+            def Pipe(self, duplex=True):
+                return reader, writer
+
+            def Process(self, target=None, args=(), name=None):
+                return self
+
+            def start(self):
+                events.append("started")
+
+        version = MotionVersion.objects.create(motion=self.make_take(), number=1, height_m=1.75)
+        with mock.patch.object(rendering.multiprocessing, "get_context", lambda method: Started()), \
+                mock.patch.object(rendering.threading, "Thread"):
+            self.assertTrue(rendering.start_render(version.pk))
+        self.assertEqual(events, ["started", "writer closed"])
 
     def test_a_render_process_that_sent_nothing_gets_the_exit_line_alone(self):
         import multiprocessing
