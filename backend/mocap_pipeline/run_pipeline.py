@@ -8,6 +8,7 @@ Every stage writes its result next to --out (io.stage_paths). Re-running with
 --resume loads those files instead of recomputing, so a failed or tweaked run
 starts from the last good stage instead of running the pose model again.
 --detector picks the pose model for stage 1 (stage1_keypoints/backends.py).
+--rtmpose-mode, --rtmpose-device and --rtmpose-detect-every tune RTMPose.
 --smoother picks the stage 2c smoother (stage2_reconstruct/smooth.py).
 --stop-after writes one stage's file and exits, to hand data to a teammate.
 --jobs sets how many videos stage 1 detects at once, each in its own process
@@ -20,11 +21,15 @@ backends (api.py, motionboxpro) call run() rather than repeat this logic.
 
 from __future__ import annotations
 import argparse
+import errno
 import multiprocessing
 import os
+import socket
+import ssl
 import sys
 import threading
 import time
+import urllib.error
 import numpy as np
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -32,7 +37,8 @@ from pathlib import Path
 from . import config, io, metrics
 from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
-                                        check_rtmpose_device, joints_provided)
+                                        check_rtmpose_device, joints_provided, prefetch_rtmpose_models,
+                                        rtmpose_cache_dir, rtmpose_damaged_model_advice)
 from .stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from .stage3_rig import bvh_writer, rotations, skeleton
 from .joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
@@ -460,6 +466,44 @@ def run(
         print(f"Saved metrics to {path}")
 
 
+# ONNX Runtime's words for a model file it cannot parse or find, and for a file holding the
+# other network (rtmlib 0.0.16 can leave one when downloads collide); rtmlib's for a cut-off zip
+_BROKEN_MODEL_SIGNS = ("INVALID_PROTOBUF", "NO_SUCHFILE", "Protobuf parsing failed", "Load model from",
+                       "Got invalid dimensions for input", "BadZipFile", "File is not a zip file")
+
+
+def _looks_like_broken_model(error: str) -> bool:
+    """True if a detection or download error reads like a damaged or wrong cached model file."""
+    return any(sign in error for sign in _BROKEN_MODEL_SIGNS)
+
+
+def _prefetch_advice(e: Exception, mode: str) -> str:
+    """
+    The last line of the message when RTMPose's models cannot be fetched, chosen by
+    the cause: it is the line the desktop tester shows, so it carries the fix.
+    """
+    if isinstance(e, ImportError):
+        return (f"rtmlib or a package it needs could not be imported ({e}): install the backend's "
+                f"requirements (pip install -r requirements.txt in backend/) and run again.")
+    if _looks_like_broken_model(f"{type(e).__name__}: {e}"):
+        # a cut-off download is kept and never fetched again (rtmlib checks no size or hash)
+        return "A model download was cut off and kept: " + rtmpose_damaged_model_advice(mode)
+    if isinstance(e, urllib.error.HTTPError):       # before URLError, its parent: the server did answer
+        return (f"The model server answered {e.code}: the file may have moved or the server may be busy; "
+                f"try again later, and if it keeps failing, update rtmlib.")
+    if isinstance(e, urllib.error.URLError) and isinstance(e.reason, ssl.SSLError):
+        return ("The model server's certificate could not be checked (a network that inspects HTTPS, or "
+                "Python without its certificates): set SSL_CERT_FILE or install the certificates, then run again.")
+    if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, socket.gaierror)):
+        return (f"rtmlib downloads them on first use into {rtmpose_cache_dir()}; "
+                f"check the internet connection and run again.")
+    if isinstance(e, OSError) and e.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC):
+        return (f"The models could not be saved in {rtmpose_cache_dir()}: the folder is not writable or the "
+                f"disk is full. Free space or fix the folder's permissions, then run again.")
+    return ("Check the internet connection and run again. If it fails the same way again, "
+            "a damaged download may be the cause: " + rtmpose_damaged_model_advice(mode))
+
+
 def _run_stages(
     video_paths,
     out_path,
@@ -539,6 +583,15 @@ def _run_stages(
                   + "".join(f", {k} {v}" for k, v in options.items()) + ")")
         if at_once > 1:
             print(f"Detecting {len(todo)} videos at once, {at_once} processes")
+        if detector == "rtmpose":
+            # once, here: detection processes that each find the models missing race to save them
+            mode = options.get("mode", config.RTMPOSE_MODE)
+            try:
+                prefetch_rtmpose_models(mode)
+            except Exception as e:
+                raise SystemExit(
+                    f"Could not download RTMPose's {mode} models: {type(e).__name__}: {e}\n"
+                    + _prefetch_advice(e, mode))
         with metrics.time("detect_total"):
             seconds, failures = _detect_videos(todo, model_path, detector, at_once, options=options)
         for cid, took in seconds.items():
@@ -551,7 +604,15 @@ def _run_stages(
                 for cid, error in failures.items()
             ]
             saved = len(todo) - len(failures)
-            if saved:
+            if detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
+                # also for one video (a --resume run): rtmlib trusts any model file already in its
+                # cache, so a damaged one keeps failing every run until it is deleted
+                advice = ("RTMPose's model file could not be loaded or is the wrong model, so a file in "
+                          "its model cache is damaged: "
+                          + rtmpose_damaged_model_advice(options.get("mode", config.RTMPOSE_MODE)))
+                if saved:
+                    advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
+            elif saved:
                 advice = (
                     f"The other {saved} video(s)' joints are saved next to the output: "
                     f"fix or leave out the failed ones and rerun with --resume."
@@ -609,7 +670,7 @@ def _run_stages(
     if not sync_from_file:
         io.save_sync(sync_result, str(sync_path))
 
-    # api.py and the desktop tester take "Clap at" / "Chirp at" as the end of sync
+    # api.py takes "Clap at" / "Chirp at", the desktop tester "Clap at", as the end of sync
     print(
         ("Chirp at " if sync_signal == "chirp" else "Clap at ")
         + ", ".join(f"{cid} {t:.3f} s" for cid, t in sync_result.clap_time_s.items())

@@ -1,7 +1,9 @@
 # Live motion capture: someone walks in and the skeleton moves at once
 
-Status: idea noted 2026-10-19, not designed, not scheduled. Written so the
-question is not lost; nothing here is a commitment.
+Status: in scope since 2026-11-16 (team decision, decisions sheet D-103, which
+replaces the "out of scope this semester" line in D-062). The first version
+arrives with PR #150. The plan below was written on 2026-10-19, before that
+decision, and is kept as background.
 
 ## The wish
 
@@ -48,7 +50,7 @@ skeleton appears on screen within a fraction of a second, continuously.
 6. **Speed.** On a laptop processor the heavy MediaPipe model manages roughly
    10 to 20 frames per second for one stream; three or four streams at once
    need the lighter model, a graphics card, or both. See the hardware section
-   of the backend outline: nothing uses a graphics card today.
+   of the backend outline: only RTMPose with `--rtmpose-device cuda` uses a graphics card today.
 7. **Delivery.** The skeleton frames go to the viewer over a websocket instead
    of a file; the BVH would be written at the end as a recording of the
    session.

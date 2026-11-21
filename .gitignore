@@ -32,6 +32,13 @@ pyenv/
 !.env.example
 secrets.json
 
+# Ignore database files
+*.sqlite3
+*.sqlite
+*.db
+db.sqlite3
+backend/db.sqlite3
+
 # Ignore python compiled / cache
 *.pyc
 __pycache__/
@@ -42,3 +49,11 @@ backend/output/
 ## Local media folder
 media/
 random_media/
+
+# Node dependencies and build artifacts
+node_modules/
+**/node_modules/
+dist/
+*.tsbuildinfo
+bundle.js
+**/bundle.js

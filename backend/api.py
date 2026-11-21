@@ -51,10 +51,19 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from live_stream import (
+    router as live_router,
+    handle_desktop_ws,
+    handle_phone_ingest_ws,
+    start_live_broadcast,
+    shutdown_live_stream,
+)
+from live_stream.security import is_allowed_origin, is_valid_session, validate_safe_id
 
 try:
     from python_multipart.multipart import MultipartParser, parse_options_header
@@ -240,10 +249,15 @@ def mark_interrupted() -> None:
                           finished_at=now_iso())
 
 
-def dispatch(state) -> None:
-    """Dispatcher thread: runs queued takes on the pool, one at a time, in order."""
+def dispatch(state, jobs: queue.Queue) -> None:
+    """
+    Dispatcher thread: runs queued takes on the pool, one at a time, in order. It reads only the
+    queue it was started with, never state.queue: a later server start in the same process (the
+    tests start one per test) replaces state.queue, and a dispatcher still busy with a take when its
+    server stopped would otherwise miss its stop signal and run the next server's takes too.
+    """
     while True:
-        item = state.queue.get()
+        item = jobs.get()
         if item is None:
             return
         future, args = item
@@ -267,13 +281,15 @@ async def lifespan(app: FastAPI):
     mark_interrupted()
     app.state.executor = new_executor()
     app.state.jobs = {}  # take_id -> Future, so queued takes can be cancelled
-    app.state.queue = queue.Queue()
-    dispatcher = threading.Thread(target=dispatch, args=(app.state,), daemon=True)
+    jobs = app.state.queue = queue.Queue()
+    dispatcher = threading.Thread(target=dispatch, args=(app.state, jobs), daemon=True)
     dispatcher.start()
+    start_live_broadcast()
     yield
+    shutdown_live_stream()
     for future in list(app.state.jobs.values()):
         future.cancel()
-    app.state.queue.put(None)
+    jobs.put(None)
     stop_workers(app.state.executor)
 
 
@@ -299,14 +315,44 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(live_router)
+
+
+@app.websocket("/ws/live")
+async def websocket_live_endpoint(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    await handle_desktop_ws(websocket)
+
+
+@app.websocket("/ws/live/ingest/{session_id}/{cam_id}")
+async def websocket_live_ingest_endpoint(websocket: WebSocket, session_id: str, cam_id: str):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    if not is_valid_session(session_id):
+        await websocket.close(code=1008, reason="Invalid or inactive session_id")
+        return
+    try:
+        validate_safe_id(cam_id, field_name="cam_id")
+    except ValueError:
+        await websocket.close(code=1008, reason="Invalid cam_id")
+        return
+    name = websocket.query_params.get("name")
+    await handle_phone_ingest_ws(websocket, session_id, cam_id, name=name)
+
 
 def submit(take_id: str, video_paths: list[str], height_m: float) -> None:
     folder = take_dir(take_id)
     future = Future()
-    app.state.jobs[take_id] = future
+    jobs = app.state.jobs  # this server's: a take ending after a restart must not touch the next one's
+    jobs[take_id] = future
 
     def finished(f: Future) -> None:
-        app.state.jobs.pop(take_id, None)
+        jobs.pop(take_id, None)
         if f.cancelled():
             return
         error = f.exception()

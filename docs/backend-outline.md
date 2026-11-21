@@ -35,7 +35,7 @@ re-run on its own.
 | 2c, clean-up | Fill short holes and remove jitter | `stage2_reconstruct/smooth.py` | 3D points | cleaner 3D points |
 | 3 | Turn loose 3D points into a skeleton with fixed bone lengths, work out each joint's rotation, write the animation file | `mocap_pipeline/stage3_rig/` | 3D points | a `.bvh` file |
 
-**Four ways to start a run.** All four end up calling the same function,
+**Five ways to start a run.** All five end up calling the same function,
 `run()` in `run_pipeline.py`:
 
 - the command line: `python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75`
@@ -44,6 +44,8 @@ re-run on its own.
 - the Django backend in `backend/motionboxpro`, which stores projects, performers and
   recordings in a database and runs the pipeline for one "motion version" at a time
   (section 11, second half)
+- the live-stream recorder in `backend/live_stream/live_recorder.py`, whose `process_take`
+  runs a recorded take with two or more cameras
 
 **Five data shapes.** Steps hand each other five kinds of object, defined in
 `schemas.py` and described in section 1. Everything else is internal to a step.
@@ -77,9 +79,9 @@ after another, one frame after another. Everything after it is seconds. As of
   to start, even on the processor.
 - The second detector, RTMPose, takes a `device` setting that can be `"cpu"`
   or `"cuda"` (an NVIDIA card, needing the `onnxruntime-gpu` package instead
-  of the plain one the requirements install). It defaults to `"cpu"`, and
-  `create_backend` never passes a device, so there is no flag that reaches it
-  from the command line, the desktop tester or the API.
+  of the plain one the requirements install). It defaults to `"cpu"`; the
+  command line sets it with `--rtmpose-device`, but the desktop tester and
+  the API never pass it.
 - Video decoding goes through OpenCV's software decoder. Hardware decoding is
   not requested.
 - Steps 2 and 3 are numpy, scipy, OpenCV and aniposelib arithmetic on the
@@ -94,8 +96,9 @@ after another, one frame after another. Everything after it is seconds. As of
   Everything after step 1 runs on one core, and the web API processes one
   take at a time in one worker process.
 
-The next cheapest speed-up would be exposing RTMPose's device setting for
-machines with an NVIDIA card, and only then anything deeper.
+The next cheapest speed-up would be passing RTMPose's device setting from
+the desktop tester and the API for machines with an NVIDIA card, and only
+then anything deeper.
 
 ---
 
@@ -199,9 +202,9 @@ groups:
 
 | Group | Constants |
 |---|---|
-| step 1 | the path to the pose model file |
+| step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, the score, joint count and box growth used to follow the performer between detector frames; whether its ONNX Runtime threads may busy-wait |
 | cameras | the minimum number of cameras, 2 |
-| step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges |
+| step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges; the chirp's frequencies, length and fades, and the match score, second-match and echo limits for finding it |
 | step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which the board fallback is used |
 | step 2b, scale and floor | the skull-above-ears and heel-above-floor offsets; the upright test tolerance; the minimum upright frames; the fraction of lowest foot points used for the floor |
 | step 2c, triangulation | the minimum confidence per camera; the minimum cameras per landmark; the longest gap filled; the reprojection error that drops a camera's view |
@@ -260,9 +263,12 @@ stable the bone lengths are, how much the points jitter. The module keeps one
 - **`keypoints_summary(kp)`**. Step 1 quality for one camera: frame count,
   nominal frame rate, the fraction of frames with nobody detected, and the
   mean confidence overall and per landmark.
-- **`pose_summary(pose)`**. Step 2c coverage: frame count, the fraction of
+- **`pose_summary(pose, joints)`**. Step 2c coverage: frame count, the fraction of
   landmark-frames that are holes overall and per landmark, the mean number of
-  cameras per point, and the jitter number below.
+  cameras per point, and the jitter number below. `joints` are the landmarks
+  the detector can find (`backends.joints_provided`); the hole fractions count
+  only those, and the rest are listed under `joints_not_detected`. None
+  counts all 33.
 - **`jitter_mm(pts)`**. A smoothness measure: for each landmark, take its
   position in three consecutive frames and compute "next minus two times
   current plus previous", which is zero for steady motion and large for
@@ -300,20 +306,26 @@ code 1 if anything failed.
 - **`video_info(path)`**. Opens the video with OpenCV and gives back width,
   height, frame rate and frame count, or a record saying it could not be
   opened.
-- **`iphone_info(path)`**. The phone model, lens and 35 mm equivalent focal
-  length if the file carries Apple's metadata, else None. Uses
-  `iphone_camera.read_metadata`.
-- **`clap_time(path, threshold)`**. The clap time in seconds using the same
-  functions step 2a uses, or None and the reason.
-- **`check(video_paths, threshold)`**. For every video, prints the size, frame rate,
-  length, lens information and clap time, with a warning if the frame rate is
+- **`iphone_info(path)`**. Apple's tags from the file: whether the make is
+  Apple, the phone model, iOS version, lens, 35 mm equivalent focal length and
+  whether Cinematic mode keys are there; None if the file cannot be read. Uses
+  `iphone_camera.read_metadata` and `iphone_camera.focal_35mm`.
+- **`lens_report(path)`**. The lens lines `check` prints for one video, with a
+  warning if the focal length is outside `MAIN_LENS_35MM` (20 to 35 mm, the 1x
+  lens), if an Apple file has no focal length, or if Cinematic mode keys are
+  there.
+- **`clap_time(path, threshold, signal)`**. The clap time in seconds (or the
+  chirp's, when `signal` is "chirp") using the same functions step 2a uses,
+  or None and the reason.
+- **`check(video_paths, threshold, signal)`**. For every video, prints the size, frame rate,
+  length, lens information (`lens_report`) and clap (or chirp) time, with a warning if the frame rate is
   under 50, if a `.MOV` file lacks iPhone metadata (it was probably
   re-exported), or if the clap sits near the end of the search window. Then
   across cameras: warns if frame rates or resolutions differ, if lengths
-  differ by more than 5 seconds, and runs the cross-check from step 2a to
+  differ by more than 5 seconds, and, for claps only, runs the cross-check from step 2a to
   show the refined clap times. Returns 1 if any file failed.
 - **`main()`**. Command-line wrapper around `check`, with the same
-  `--clap-threshold` flag as the pipeline.
+  `--clap-threshold` and `--sync-signal` flags as the pipeline.
 
 ---
 
@@ -321,8 +333,9 @@ code 1 if anything failed.
 
 ### `mocap_pipeline/stage1_keypoints/detect.py`: reading the video
 
-- **`detect_video(video_path, model_path, detector)`**. Takes one video, the
-  model file path, and the detector name. Gives back a `Keypoints2D`.
+- **`detect_video(video_path, model_path, detector, options)`**. Takes one video, the
+  model file path, the detector name, and the detector's settings (passed to
+  `create_backend`; None means its defaults). Gives back a `Keypoints2D`.
   1. Open the video with OpenCV. If it cannot be opened, raise an error.
   2. Read the claimed frame rate, falling back to 30 if the file reports none.
   3. Create the detector (section below) and loop over every frame in order.
@@ -354,7 +367,8 @@ produce stay NaN with confidence 0.
   milliseconds and returns points and confidences; the base class raises "not
   implemented" because each model overrides it. `close()` releases resources.
   Frames must be given in order, one video per instance, because some models
-  track the person from frame to frame.
+  track the person from frame to frame. Its `joints` attribute lists the
+  landmarks the model can find; None means all 33.
 - **`MediaPipeBackend`** (class). Google's MediaPipe Pose Landmarker in video
   mode with one person. Built from a `.task` model file; raises if none is
   given. `detect` wraps the frame in a MediaPipe image, forces the timestamp
@@ -368,18 +382,63 @@ produce stay NaN with confidence 0.
 - **`halpe26_to_mediapipe(keypoints, scores)`**. Takes one person's 26 points
   and scores. Gives back 33 points and confidences in our order, with the
   scores clipped to 0 to 1 and any landmark scored zero or less set to NaN.
+- **`box_from_joints(keypoints, scores, width, height)`**. The box to look
+  for the performer in on the next frame: the bounding box of the joints
+  scoring at least `config.RTMPOSE_TRACK_MIN_SCORE`, grown
+  `config.RTMPOSE_TRACK_BOX_SCALE` times about its centre and kept inside the
+  image. None if fewer than `config.RTMPOSE_TRACK_MIN_JOINTS` joints qualify.
 - **`pick_person(bboxes)`**. Given the boxes of everyone detected, the index
   of the largest box, taken to be the performer; None if nobody.
+- **`RTMPOSE_MODES`** and **`RTMPOSE_DEVICES`**: rtmlib's model sizes
+  ("lightweight", "balanced", "performance") and where RTMPose runs ("cpu",
+  "cuda").
+- **`check_rtmpose_device(device)`**. Raises, saying what to install, if
+  RTMPose cannot run on the device: for "cuda", if ONNX Runtime does not
+  offer its CUDA provider. Called before any video is read.
+- **`rtmpose_cache_dir()`**. The folder rtmlib keeps its downloaded models in:
+  `~/.cache/rtmlib/hub/checkpoints`, unless `TORCH_HOME` or `XDG_CACHE_HOME`
+  moves it, by the same rule as rtmlib 0.0.16.
+- **`rtmpose_model_files(mode)`**. The four files rtmlib keeps there for a
+  mode: the person detector's and the pose model's `.onnx`, and each one's
+  `.zip`, there only while a download is unpacked or after one was cut off.
+- **`rtmpose_damaged_model_advice(mode)`**. The sentence that says which files
+  to delete when a cached model is damaged: the mode's own files and rtmlib's
+  `tmp` folder, never the whole cache folder.
+- **`RTMPOSE_LOCK_FILE`**: `mocap-model-download.lock`, the file in the cache
+  folder that a run locks while it fetches models.
+- **`rtmpose_cache_lock()`**. A context manager that holds that file locked,
+  waiting (and saying so) while another process holds it, so only one process
+  on the machine fetches models at a time.
+- **`prefetch_rtmpose_models(mode)`**. Downloads the mode's person detector
+  and pose model in the calling process, before detection processes start,
+  so they do not all download the same files at once. Models already in place
+  are not fetched again and take no lock; otherwise it holds the lock, first
+  deletes a `tmp` folder left by a killed run, then fetches. Returns the two
+  model files.
 - **`RTMPoseBackend`** (class). The RTMPose model through the rtmlib package,
-  which downloads its own files on first use. It does not track: every frame
-  a person detector finds everyone, `pick_person` chooses the largest, and
-  the pose model runs on that person's box. With no box it returns an empty
+  which downloads its own files on first use. Built with a `mode`, a `device`
+  and `detect_every`. A person detector finds everyone, `pick_person`
+  chooses the largest, and the pose model runs on that person's box. With
+  `detect_every` 1 (the default) the detector runs every frame; with N it
+  runs every Nth frame, and the frames between use `box_from_joints` on the
+  previous frame. With no box it returns an empty
   frame, because running the pose model on the whole image would always
-  "find" someone.
+  "find" someone. After loading it checks both models really run on the
+  device asked for, since ONNX Runtime falls back to the processor silently.
+  On the processor it then calls `stop_spinning`, unless
+  `config.RTMPOSE_THREAD_SPINNING` is set.
+- **`stop_spinning(model)`**. Rebuilds rtmlib's two ONNX Runtime sessions
+  (person detector and pose model) from the same model files, on the
+  processor, with idle threads that sleep instead of busy-waiting, so several
+  detection processes do not starve each other. The thread count stays ONNX
+  Runtime's default.
 - **`BACKENDS`**: dictionary from name to class. Adding a model means writing
   one class here and adding it to this dictionary.
-- **`create_backend(name, model_path)`**. Look the name up and build the
+- **`joints_provided(name)`**. The landmarks detector `name` can find, in
+  our order: all 33 for MediaPipe, 21 for RTMPose.
+- **`create_backend(name, model_path, **options)`**. Look the name up and build the
   class, with a clear error naming the valid choices if the name is unknown.
+  `options` go to the class (RTMPose: mode, device, detect_every).
 
 ---
 
@@ -391,9 +450,10 @@ The phones were not started at the same instant. The clap is a sharp sound in
 every recording, so finding it in each audio track tells us each camera's
 offset. After this step, frame i means the same instant in every camera.
 
+- **`SYNC_SIGNALS`**. What can mark time 0 in every video: "clap" or "chirp".
 - **`ClapNotFoundError`** (class). Raised when no clear clap is found, so the
   user re-records or gives the times by hand rather than getting silently
-  wrong 3D.
+  wrong 3D. A missing chirp raises a subclass of it.
 - **`_read_audio(video_path, max_seconds)`**. Decode the first `max_seconds`
   of the audio track with the PyAV library, resampled to mono at 16 kHz,
   as one float array. Raises `ClapNotFoundError` if the file has no audio.
@@ -438,6 +498,13 @@ offset. After this step, frame i means the same instant in every camera.
   in the metrics.
 - **`detect_claps(video_paths, threshold)`**. Clap time of every video, each
   refined against camera 0's.
+- **`find_chirp_time(video_path, threshold)`**. Where the chirp starts in one
+  video: reads the audio and hands it to `chirp.find_chirp_in_audio`.
+- **`detect_chirps(video_paths, threshold)`**. Chirp start time of every
+  video. No cross-check against camera 0, since each is matched against the
+  known sweep.
+- **`detect_sync_times(video_paths, signal, threshold)`**. `detect_claps` or
+  `detect_chirps`, by `signal`.
 - **`_resample(kp, times, common)`**. Put one camera's landmarks onto the
   shared timeline by straight-line interpolation between its two nearest
   frames. For each shared tick, find the camera frames just before and after,
@@ -446,14 +513,42 @@ offset. After this step, frame i means the same instant in every camera.
   this camera's frame intervals apart (the camera stalled), the tick becomes
   NaN with confidence 0 instead of a blend; and if either neighbour is NaN
   the result is NaN.
-- **`synchronise(video_paths, keypoints, clap_times, clap_threshold)`**. The
+- **`synchronise(video_paths, keypoints, clap_times, clap_threshold, signal)`**. The
   whole step.
-  1. Use the given clap times, or detect them with `clap_threshold`.
+  1. Use the given clap times, or detect them with `clap_threshold`
+     (`detect_sync_times`; with `signal` "chirp" the chirp's start counts as
+     the clap time).
   2. Shift each camera's timestamps so its clap is time 0.
   3. Build the shared timeline from 0 to the earliest end among cameras, at
      the shared clock rate from the configuration (30 per second).
   4. Resample every camera onto it. Return the `SyncResult` and the list of
      resampled `Keypoints2D`, each now carrying the shared rate.
+
+### `mocap_pipeline/stage2_reconstruct/chirp.py`: the chirp, instead of the clap
+
+A chirp is a half-second tone that sweeps from 1500 to 6000 Hz. One speaker
+plays it once while every camera records. Each video's audio is compared with
+the same sweep, made here; the best match is where the chirp starts. Chosen
+with `--sync-signal chirp`. Run as a script, it writes the sound file to play.
+
+- **`ChirpNotFoundError`** (class). No usable chirp. A kind of
+  `ClapNotFoundError`, so the pipeline handles both the same way.
+- **`chirp_template(rate, f0, f1, duration_s, fade_s)`**. The sweep as an
+  array, peak 1, with gentle fades at both ends so the speaker does not click.
+  Defaults are the configuration values.
+- **`match_scores(audio, template)`**. How well every window of the audio
+  matches the sweep, from 0 to 1, whatever the loudness.
+- **`_subsample_peak(scores, i)`**. The best match's position to a fraction
+  of a sample, from a parabola through it and its neighbours.
+- **`find_chirp_in_audio(audio, rate, name, threshold)`**. Seconds into the
+  audio where the chirp starts. `threshold` (set by `--clap-threshold`)
+  multiplies the minimum score. Raises if nothing matches well enough, or if
+  a second place more than 0.1 seconds away matches at least 0.7 as well
+  (played twice, or two speakers).
+- **`write_chirp_wav(path, rate, lead_s, tail_s, level)`**. The chirp as a
+  16-bit mono WAV file, with half a second of silence either side.
+- **`main()`**. Command-line wrapper around `write_chirp_wav`, with `--out`
+  and `--rate`.
 
 ---
 
@@ -561,8 +656,9 @@ field-of-view guess. The metadata is read directly from the file's QuickTime
 "atoms" (the nested boxes a `.MOV` file is built from), without any video
 library.
 
-- **`FOCAL_35MM_KEY`**, **`MODEL_KEY`**, **`LENS_KEY`**: the metadata key
-  names Apple uses. **`FULL_FRAME_DIAGONAL_MM`**: 43.27, the diagonal of a
+- **`FOCAL_35MM_KEY`**, **`LENS_KEY`**, **`MAKE_KEY`**, **`MODEL_KEY`**,
+  **`SOFTWARE_KEY`**, **`CINEMATIC_KEY`**, **`CINEMATIC_INTENT_KEY`**: the
+  metadata key names Apple uses. **`FULL_FRAME_DIAGONAL_MM`**: 43.27, the diagonal of a
   35 mm film frame.
 - **`IPhoneMetadataError`** (class). Raised for files without the metadata.
 - **`_atoms(data, start, end)`**. Walk the atoms between two byte positions,
@@ -573,20 +669,27 @@ library.
 - **`_read_moov(path)`**. Read only the `moov` atom, which holds all the
   metadata, by walking the top level of the file and skipping over the large
   video data without loading it.
-- **`read_metadata(path)`**. Inside `moov`, find the `meta` atom, then its
-  `keys` list (the names) and `ilst` list (the values). Pair them up, decoding
-  text, whole numbers and floating-point values by their type code. Gives
-  back a dictionary from key name to value, or an empty one if the file has
-  no such metadata.
+- **`_read_meta(moov, meta_start, meta_end)`**. Inside one `meta` atom, find
+  its `keys` list (the names) and `ilst` list (the values). Pair them up,
+  decoding text, whole numbers and floating-point values by their type code.
+- **`_video_track_meta(moov)`**. The `meta` atom of the first video track
+  (handler type "vide"), or None.
+- **`read_metadata(path)`**. The movie's `meta` atom, plus the video track's
+  for keys the movie does not have (iOS 26.6.2 and 27.0 files keep the lens
+  keys in the video track). Gives back a dictionary from key name to value,
+  or an empty one if the file has no such metadata.
+- **`focal_35mm(metadata)`**. The 35 mm equivalent focal length as a number,
+  read from text such as "25" or "50.00mm", or None.
 - **`intrinsics_from_focal(size, focal_35mm)`**. Lens numbers from the 35 mm
   equivalent: the focal length in pixels is the 35 mm value times the image
   diagonal in pixels divided by the film diagonal in millimetres. Using the
   diagonal makes it work for portrait and landscape alike.
-- **`is_iphone_video(path)`**. True if the file carries the focal length key.
+- **`is_iphone_video(path)`**. True if the file carries a usable focal length.
 - **`iphone_intrinsics(path, size)`**. The lens numbers and the metadata for
-  one video, raising if the focal length is missing.
-- Run as a script, it prints the model, lens and focal length of each video
-  given.
+  one video, raising if the focal length is missing, with the model and iOS
+  version in the message when Apple's make tag is there.
+- Run as a script, it prints the model, lens, focal length and whether the
+  Cinematic mode key is there, for each video given.
 
 ### `mocap_pipeline/stage2_reconstruct/board_calibration.py`: the printed-board fallback
 
@@ -864,32 +967,52 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   if it exists and is at least as new as every existing input file.
 - **`_stop(stage, stop_after)`**. True, with a printed note, if the run should
   end after this stage.
+- **`detector_options(detector, rtmpose_mode, rtmpose_device, rtmpose_detect_every)`**.
+  The settings handed to `create_backend`; empty for MediaPipe.
+- **`detector_settings(options)`**. The settings that change what the saved
+  landmarks look like (mode and detect-every), only where they differ from
+  the defaults, stored in the fingerprint and compared on resume.
 - **`run(video_paths, out_path, ...)`**. The public entry point. Options:
   performer height, model path, camera types, fields of view, clap times,
   calibration path, recalibrate, the error limit, board videos, whether to
   smooth, whether to write the animation, resume, stop-after, detector,
-  smoother, clap threshold, and jobs (how many videos step 1 detects at
-  once; 0 means pick automatically). It validates the counts and names, opens a metrics run, calls
+  smoother, clap threshold, jobs (how many videos step 1 detects at
+  once; 0 means pick automatically), RTMPose's mode, device and
+  detect-every, and the sync signal (clap or chirp). It validates the counts and names, checks
+  the RTMPose device when RTMPose is chosen, opens a metrics run, calls
   `_run_stages` inside a total timer, and closes the run as done, stopped
   early, or failed with the error text. The metrics and log files are written
   even when the run fails.
+- **`_looks_like_broken_model(error)`**. True if an error text reads like a
+  damaged or wrong cached model: ONNX Runtime's words for a file it cannot
+  parse or find, or a model with the wrong input size, or a zip that is not one.
+- **`_prefetch_advice(e, mode)`**. The last line of the message when RTMPose's
+  models cannot be fetched, the line the desktop tester shows: by cause, it
+  says to install the requirements, delete the damaged files, try again later,
+  fix the certificates, check the connection, or free disk space.
 - **`_run_stages(...)`**. The steps in order.
   1. Decide the camera ids, file paths and camera types.
   2. Step 1. With resume, reuse a video's saved landmarks if the video's
-     fingerprint still matches and the same detector made them. The videos
+     fingerprint still matches and the same detector made them with the
+     same settings (`detector_settings`; the device does not count). The videos
      still to detect go to `_detect_videos`, several at a time, each in its
      own process when more than one is detected at once (`_detect_worker`,
      which also saves the landmark file and sends what it prints back through
-     a queue so it lands in the main log).
+     a queue so it lands in the main log). With RTMPose, the mode's models are
+     fetched first, once (`prefetch_rtmpose_models`); if that fails, the run
+     stops with a last line chosen by the cause (`_prefetch_advice`).
      Every video is attempted even if one fails; then each failure is
      printed with its file and reason, and the run stops with a summary
-     naming the failed files. The landmarks of the videos that worked stay
+     naming the failed files. With RTMPose, when every failure reads like a
+     damaged model file (`_looks_like_broken_model`), the summary names the
+     files to delete. The landmarks of the videos that worked stay
      saved, so a resumed run only redoes the bad ones. Record the time per
      video and the per-camera summary.
   3. Step 2a. With resume and a saved sync file for these cameras, take the
-     clap times from it instead of searching the audio; resampling always
+     clap times from it instead of searching the audio for the clap or the
+     chirp; resampling always
      runs because it is cheap. Save the sync file unless it was reused. Print
-     and record the clap times and where they came from. A missing clap stops
+     and record the clap times, where they came from and the sync signal. A missing clap stops
      the run with a message explaining how to give the times by hand.
   4. Step 2b. Reuse an existing calibration file unless told to recalibrate,
      checking it has the right number of cameras. Otherwise require the
@@ -905,7 +1028,7 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   After each of the first four steps it checks whether to stop early.
 - **`export_bvh(pose, bvh_path)`**. Step 3 in six calls: skeleton positions,
   bone lengths, rest offsets, rotations, Euler angles, write. Records the
-  bone length summary.
+  bone length summary and the frames whose rotation was held.
 - **`per_camera(parser, name, values, n)`**. Command-line helper: a flag that
   takes one value for all cameras or one per camera.
 - **`main()`**. Defines every command-line flag with its help text, checks the
@@ -945,7 +1068,7 @@ started fresh and imports it again.
 
 - **`LogWriter`** (class). Stands in for standard output inside the worker:
   every printed line goes to `log.txt`, and lines that start with known
-  phrases ("Detecting joints in", "Clap at", "Saved calibration", "Saved ...
+  phrases ("Detecting joints in", "Clap at", "Chirp at", "Saved calibration", "Saved ...
   frames of 3D joints") update the stage in the status record, so the
   frontend can show progress.
 - **`run_take(folder_str, video_paths, height_m)`**. One take start to finish:
@@ -961,14 +1084,17 @@ dispatcher thread feeds the pool one at a time.
   the pose model can hang.
 - **`mark_interrupted()`**. On start-up, any take left queued or running by a
   previous server is marked failed.
-- **`dispatch(state)`**. The dispatcher thread's loop: take the next item,
-  skip it if it was cancelled while waiting, submit it to the pool, and pass
-  the result or error to its future. If the pool's worker died hard, that
-  take is marked failed and a new pool is made for the next one.
+- **`dispatch(state, jobs)`**. The dispatcher thread's loop: take the next
+  item, skip it if it was cancelled while waiting, submit it to the pool, and
+  pass the result or error to its future. If the pool's worker died hard, that
+  take is marked failed and a new pool is made for the next one. It reads
+  only the queue it was started with, so a dispatcher that outlives its
+  server (the tests start one server per test) never runs a later server's
+  takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
-  the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
-  kill a running worker).
+  the dispatcher thread, start the live-stream broadcast) and stops (stop the
+  live stream, cancel waiting jobs, stop the dispatcher, kill a running worker).
 - **`stop_workers(executor)`**. Terminate the worker processes, with a path
   for newer Python versions and one for older.
 - **`submit(take_id, video_paths, height_m)`**. Put a take on the queue with a
@@ -1011,6 +1137,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the session id and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1030,17 +1158,35 @@ framework. Where `api.py` only knows about takes, this one keeps a database of
 **motions** (a set of recordings of one performance) and **motion versions**
 (one processing of a motion, with its settings and outputs). The frontend's
 sign-in, project, motion and recording pages talk to it, and the viewer loads
-each version's `.bvh` from it. No routed page calls `api.py` any more (its
-client code is still in the tree). Both servers default to port 8000, so run
+each version's `.bvh` from it. Only the live-stream pages (`/streaming`,
+`/stream/cam`) call `api.py`. Both servers default to port 8000, so run
 `api.py` on another port when both are needed.
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
 
+- **`start_next_renders()`**. A new render waits in line
+  (`waiting_for_slot`). This starts the oldest waiting renders for as long as
+  the machine has memory for the next one: its expected use
+  (`render_memory`, by pose model and camera count), after 1 GB of headroom
+  and after the memory of renders started in the last minute, which are
+  still loading their models. It also stops at a hard limit of one render
+  per 4 cores (`MAX_RENDERS_RUNNING`), and with no render running it starts
+  one whatever the memory. A render that doesn't fit holds back the ones
+  behind it. It runs when a render is asked for, when a render process
+  exits, and on every motion list or detail request, which also picks the
+  line up again after the server restarts or once memory frees up.
+- **`fail_stale_renders(queryset)`**. A running render writes a heartbeat
+  every 10 s; one with no sign of life for a minute is marked failed, so it
+  gives its slot back. A render waiting in line has no process yet and is
+  left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
-  memory is freed when it ends.
+  memory is freed when it ends. A thread in the web server waits for the
+  process to exit, marks the version failed if it is still queued or running
+  then, and starts the next render in line.
 - **`render_version(version_pk)`**. Sets Django up in the fresh process, marks
-  the version running, makes a temporary folder for the outputs, calls
+  the version running, starts its heartbeat thread, makes a temporary folder
+  for the outputs, calls
   `_run_pipeline` with the recordings' stored video files, keeps the outputs
   and the captured log, and marks the version done or failed with the error
   text.
@@ -1064,7 +1210,8 @@ The models: `accounts.User` (the email is the login), `projects.Project` and
 `MotionVersion` (one render: status, height, pose model, and the outputs
 stored in the row) and `MotionRecording` (a recording in a camera slot of a
 motion), `recordings.Performer` (name and height) and `Recording` (one
-uploaded video with its size, frame rate and duration).
+uploaded video with its size, frame rate and duration, and its own height
+for when it has no performer).
 
 The routes, all under `api/v1/`. Every one needs a logged-in user except the
 `auth/` ones other than `auth/me/`.
@@ -1077,13 +1224,13 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `auth/password/reset/`, `auth/password/reset/confirm/` | POST | password reset by emailed token |
 | `projects/` | GET, POST | the user's projects; make one |
 | `motions/` | GET, POST | the user's motions; make one |
-| `motions/<uuid>/` | GET | one motion with its recordings, performers and versions |
+| `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
 | `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
-| `motions/<uuid>/versions/` | POST | start a render; one at a time across the whole server |
+| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
 | `recordings/` | GET, POST | the user's recordings; upload one video |
-| `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer; delete it |
+| `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
 | `performers/`, `performers/<id>/` | GET, POST; GET, PATCH | performers |
 
@@ -1196,12 +1343,19 @@ synthetic videos in which it finds nobody).
 - `test_desktop_tester.py`: drives the desktop tester's compiled code with Node
   against the real pipeline on synthetic videos (progress per video, the failure
   message, cancel). Skipped when Node or the tester's packages are missing.
+- `test_rotations.py`: step 3 on frames whose joint rotations cannot be
+  solved, held from the frame before and counted in the metrics.
 - `test_placement.py`: the placement metric and the annealer.
 - `test_check_videos.py`: step 0 on small generated videos, made by
   `synthetic_video.py`.
+- `test_chirp.py`: finding the chirp in noisy audio with echoes and a clap,
+  rejecting audio without it or with it twice, and step 2a end to end on
+  generated videos.
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
+- `test_live_security.py`: the live-stream endpoints' origin, session and
+  camera id checks, form-post rejection, path checks and camera sources.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 

@@ -46,23 +46,31 @@ function errorMessage(body: unknown, status: number): string {
 
 /**
  * Calls a Django JSON endpoint with the login cookie and, for unsafe methods, the CSRF token.
- * A JSON body is sent as JSON; a FormData body is sent as is. Throws an Error with a readable message.
+ * A JSON body is sent as JSON; a FormData body is sent as is. Throws an Error with a readable message,
+ * also when `signal` aborts (before the answer arrives or while its body is still being read).
  */
-export async function djangoJson<T>(url: string, init: { method?: string; body?: BodyInit } = {}): Promise<T> {
+export async function djangoJson<T>(
+  url: string,
+  init: { method?: string; body?: BodyInit; signal?: AbortSignal } = {},
+): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { ...(await csrfHeaderFor(method)) }
   if (typeof init.body === 'string') headers['Content-Type'] = 'application/json'
+  const timedOut = () => new Error(`The server at ${DJANGO_URL} took too long to answer.`)
 
   let response: Response
   try {
-    response = await fetch(url, { method, body: init.body, headers, credentials: 'include' })
+    response = await fetch(url, { method, body: init.body, headers, credentials: 'include', signal: init.signal })
   } catch {
+    if (init.signal?.aborted) throw timedOut()
     throw new Error(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
   }
 
   if (response.status === 204) return undefined as T
 
   const body: unknown = await response.json().catch(() => null)
+  // an abort mid-body reads as a null body, which must not pass for a real answer
+  if (init.signal?.aborted) throw timedOut()
   if (!response.ok) throw new Error(errorMessage(body, response.status))
 
   return body as T

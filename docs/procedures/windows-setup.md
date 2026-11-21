@@ -72,7 +72,7 @@ cd $HOME\CS472_Mocap\backend
 
 It answers on http://127.0.0.1:8000. Ctrl+C stops it.
 
-The FastAPI server (`api.py`) is a separate take runner that the web frontend no longer calls. To run it on its own, on another port if Django is up:
+The FastAPI server (`api.py`) is a separate take runner, and the server behind the frontend's live-stream pages (`/streaming`, `/stream/cam`), which find it at `VITE_API_URL` in `frontend\.env.local`. To run it on its own, on another port if Django is up:
 
 ```
 cd $HOME\CS472_Mocap\backend
@@ -137,6 +137,6 @@ Both show the Windows commands next to the Mac ones.
 [^5]: `rtmlib/tools/file.py`, `_get_rtmhub_dir`: the models go under `~/.cache/rtmlib`, which is the home folder on Windows too, unless the `TORCH_HOME` or `XDG_CACHE_HOME` environment variable is set.
 [^6]: Checked on 2026-10-20 with this command on its default port 8000, before the Django backend took that port (`--port 8001` was added afterwards and has not been rechecked): the API printed "Application startup complete." and answered `GET /takes` and `/docs` with HTTP 200.
 [^7]: Since stage 1 detects the videos in their own processes (D-048), the API's shutdown stops the take's process but not those detection processes. Seen on 2026-10-19: two detection processes and their manager kept running for minutes after the API's take worker was stopped mid-detection.
-[^8]: `frontend/src/lib/django.ts`, `DJANGO_URL`: `VITE_DJANGO_URL` if set, else `http://localhost:8000`. `frontend/src/lib/api.ts` reads `VITE_API_URL` the same way for the FastAPI server, but no routed page uses it.
+[^8]: `frontend/src/lib/django.ts`, `DJANGO_URL`: `VITE_DJANGO_URL` if set, else `http://localhost:8000`. `frontend/src/lib/api.ts` reads `VITE_API_URL` the same way for the FastAPI server; `/streaming` and `/stream/cam` use it.
 [^9]: Checked on 2026-10-20 with a `.MOV`, an `.mp4` and a `.txt` file in one folder: `$videos` held the two videos in name order, and `check_videos $videos` read both.
 [^10]: Checked on 2026-10-20, after the merge that added `@supabase/supabase-js` to the frontend: the package was missing from `frontend\node_modules` until `npm.cmd install` ran from a Restricted PowerShell. That install exited 0, printed the `allow-scripts` warning for esbuild and changed no tracked file, and the dev server then served the home page with no console errors.
