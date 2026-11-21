@@ -65,8 +65,8 @@ def write_atomically(path, write) -> str:
     """
     Calls write(fp) on a temporary binary file next to `path`, then renames it
     over `path` in one step (os.replace), so a stop part way leaves the
-    previous file or none, never half of one. Opened with open(), so the file
-    gets the usual permissions; the temporary name starts with a dot and ends
+    previous file or none, never half of one. Created with mode 0o666 less the
+    umask, so the file gets the usual permissions; the temporary name starts with a dot and ends
     in .tmp, so nothing that lists the stage files picks it up. Anything already
     at the temporary name is removed first and the file is created new, so a
     link planted there is never followed. Two runs saving

@@ -337,3 +337,33 @@ def test_sync_content_checksum_ignores_the_settings_around_it(tmp_path):
     other = make_sync()
     other.clap_time_s["cam0"] += 0.001
     assert io.sync_checksum(other) != io.sync_checksum(make_sync())
+
+
+# ---- Opus review fixes (2026-11-20) ----
+
+def test_sync_content_checksum_covers_the_timeline():
+    assert io.sync_checksum(make_sync(frames=6)) != io.sync_checksum(make_sync(frames=10))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_a_link_planted_after_the_leftover_is_removed_is_not_followed(tmp_path, monkeypatch):
+    # someone puts a link back between the removal and the open: the save fails, the target is untouched
+    path = tmp_path / "sync.json"
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    tmp = io._temporary_name(path)
+    real_unlink = os.unlink
+    planted = []
+
+    def unlink_then_planted(p, *a, **kw):
+        try:
+            real_unlink(p, *a, **kw)
+        finally:
+            if Path(p) == tmp and not planted:
+                planted.append(True)
+                tmp.symlink_to(victim)
+    monkeypatch.setattr(io.os, "unlink", unlink_then_planted)
+    with pytest.raises(OSError):
+        io.save_sync(make_sync(), str(path))
+    assert victim.read_text() == "keep me"
+    assert not path.exists()

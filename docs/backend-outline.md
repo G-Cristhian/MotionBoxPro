@@ -256,8 +256,10 @@ one at a time and teammates can hand each other sample data.
 - **`save_rig(rig, path)`** and **`load_rig(path)`**. The `CameraRig` as JSON,
   each camera's three arrays written as nested lists.
 - **`save_pose3d(pose, path, inputs)`** and **`load_pose3d(path, with_inputs)`**. The `Pose3D` as a
-  compressed numpy archive, with the checksum of each file it was made from
-  (calibration, sync, each camera's landmarks) stored alongside.
+  compressed numpy archive, with a checksum of each input stored alongside:
+  the calibration file and each camera's landmarks file as the run read them,
+  and the clap times and timeline from the sync file (`sync_checksum`), not
+  the sync file's bytes.
 - **`save_pose3d_json(pose, path, timestamps)`**. The cleaned 3D points in the
   form the web viewer reads: a list with one record per frame, each holding
   the time in seconds from the clap and a dictionary from landmark name to x,

@@ -181,6 +181,38 @@ def _model_record(detector: str, model_path) -> dict | None:
         return None
 
 
+def _is_default_model(model_now: dict, model_default: dict | None) -> bool:
+    """
+    True if model_now is the default MediaPipe model. When the default file is
+    not there to compare with, the name decides, so a copy of the default model
+    kept elsewhere still counts as it.
+    """
+    if model_default is None:
+        return model_now.get("name") == Path(default_model_path()).name
+    return model_now == model_default
+
+
+def _stop_if_videos_changed(video_paths, ids, videos_now: dict, step: str) -> None:
+    """
+    Stops the run if a video's fingerprint differs from videos_now, taken before
+    `step` read the videos, so nothing worked out from a video replaced part way
+    through is saved.
+    """
+    changed = []
+    for video, cid in zip(video_paths, ids):
+        try:
+            now = io.video_fingerprint(video)
+        except OSError:
+            now = None
+        if now != videos_now[cid]:
+            changed.append(Path(video).name)
+    if changed:
+        raise SystemExit(
+            f"{', '.join(changed)} changed during {step}, so the result would not match the "
+            f"joints. Run again (with --resume only the changed video is detected again)."
+        )
+
+
 def _describe_inputs(names) -> str:
     """'the calibration, cam1's joints' for the input names stored with the 3D joints."""
     words = {"calibration": "the calibration", "sync": "the clap times or timeline"}
@@ -595,7 +627,7 @@ def _run_stages(
                 )
             # files saved before the model was recorded were almost all made with the default model
             elif saved_detector == "mediapipe" and not fingerprint.get("model") and model_now \
-                    and model_now != model_default:
+                    and not _is_default_model(model_now, model_default):
                 print(
                     f"{kp_path.name} does not record its model, and {model_now['name']} is not "
                     f"the default one, detecting again"
@@ -605,7 +637,8 @@ def _run_stages(
                 saved.camera_id = cid
                 keypoints[i] = saved
                 kp_checksums[cid] = saved_checksum
-                kp_videos[cid] = {"size": fingerprint.get("size"), "mtime_ns": fingerprint.get("mtime_ns")}
+                # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
+                kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
                 continue
         kp_videos[cid] = io.video_fingerprint(video)
         todo.append(
@@ -765,6 +798,7 @@ def _run_stages(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
             f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
         )
+    _stop_if_videos_changed(video_paths, ids, videos_now, f"the {mark} sync")
     io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)
     # what the 3D joints depend on: the clap times and timeline, not the settings saved beside them
     sync_checksum = io.sync_checksum(sync_result)
@@ -814,6 +848,7 @@ def _run_stages(
                 rig, rough_pose, performer_height_m, rescale=not from_board
             )
         metrics.record("calibrate.from_board", bool(from_board))
+        _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
         calib_checksum = io.save_rig(rig, str(calib_path))
 
         print(f"Saved calibration to {calib_path}")
@@ -825,10 +860,12 @@ def _run_stages(
         return "calibrate"
 
     # Stage 2c: final 3D joints. Saved before smoothing, since smoothing is the
-    # cheap step most likely to be tuned. The file keeps a checksum of every
-    # input file, taken when this run read or wrote it; a resumed run reuses it
-    # only while all of them are unchanged (file times tie within milliseconds,
-    # and an older file can replace a newer one).
+    # cheap step most likely to be tuned. The file keeps a checksum of each
+    # input: the calibration and keypoints files as this run read or wrote them,
+    # and the clap times and timeline from sync (not the whole sync file, whose
+    # settings and video records do not change the joints). A resumed run reuses
+    # it only while all of them are unchanged (file times tie within
+    # milliseconds, and an older file can replace a newer one).
     pose_path = paths["pose"]
     inputs = {"calibration": calib_checksum, "sync": sync_checksum,
               **{f"keypoints.{cid}": kp_checksums[cid] for cid in ids}}

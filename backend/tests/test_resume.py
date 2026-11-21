@@ -610,7 +610,8 @@ def test_the_3d_joints_record_the_files_this_run_used_not_what_is_on_disk_later(
     bump_mtime(fake_videos[1])
     run(fake_videos, tmp_path, resume=True)
     _, inputs = io.load_pose3d(str(out.parent / "out3d.pose.npz"), with_inputs=True)
-    assert inputs["sync"] != io.file_checksum(sync_path)      # not the other run's file
+    # the clap times and timeline this run worked out, not those in the other run's file
+    assert inputs["sync"] != io.sync_checksum(io.load_sync(str(sync_path)))
 
 
 # ---- rescan fixes (2026-11-16) ----
@@ -677,3 +678,73 @@ def test_a_video_replaced_during_the_run_stops_it_with_a_plain_message(fakes, fa
     monkeypatch.setattr(detect, "detect_video", detect_while_cam0_is_replaced)
     with pytest.raises(SystemExit, match="cam0.mp4 changed while this run was using it"):
         run(fake_videos, tmp_path, resume=True)
+
+
+# ---- Opus review fixes (2026-11-20) ----
+
+def test_a_keypoints_fingerprint_holding_text_still_resumes(fakes, fake_videos, tmp_path):
+    # a hand-edited file may hold the numbers as text; they still match, and the run must not stop
+    out = run(fake_videos, tmp_path)
+    kp_path = out.parent / "out3d.keypoints.cam0.npz"
+    kp, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+    fingerprint.update(size=str(fingerprint["size"]), mtime_ns=str(fingerprint["mtime_ns"]))
+    io.save_keypoints(kp, str(kp_path), fingerprint)
+    run(fake_videos, tmp_path, resume=True)
+    assert len(fakes.detect) == 2
+
+
+def test_joints_without_a_model_record_are_kept_with_a_copy_of_a_missing_default(
+        fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    default, _ = model_files(tmp_path, monkeypatch)
+    out = run_with_model(fake_videos, tmp_path, None)
+    strip_model_records(out)
+    copy = tmp_path / "elsewhere" / default.name
+    copy.parent.mkdir()
+    copy.write_bytes(default.read_bytes())
+    default.unlink()
+    run_with_model(fake_videos, tmp_path, str(copy), resume=True)
+    assert len(fakes.detect) == 2
+    assert "is not the default one" not in capsys.readouterr().out
+
+
+def test_joints_without_a_model_record_are_detected_again_with_another_model_when_the_default_is_missing(
+        fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    default, other = model_files(tmp_path, monkeypatch)
+    out = run_with_model(fake_videos, tmp_path, None)
+    strip_model_records(out)
+    default.unlink()
+    run_with_model(fake_videos, tmp_path, str(other), resume=True)
+    assert len(fakes.detect) == 4
+    assert "other.task is not the default one" in capsys.readouterr().out
+
+
+def test_a_video_replaced_during_sync_stops_the_run_before_the_sync_file_is_saved(
+        fakes, fake_videos, tmp_path, monkeypatch):
+    out = run(fake_videos, tmp_path)
+    sync_path = out.parent / "out3d.sync.json"
+    before = sync_path.read_bytes()
+    real_synchronise = sync.synchronise
+
+    def replaced_meanwhile(*a, **kw):
+        bump_mtime(fake_videos[1])
+        return real_synchronise(*a, **kw)
+    monkeypatch.setattr(sync, "synchronise", replaced_meanwhile)
+    with pytest.raises(SystemExit, match=r"cam1\.mp4 changed during the clap sync"):
+        run(fake_videos, tmp_path, resume=True)
+    assert sync_path.read_bytes() == before
+
+
+def test_a_video_replaced_during_calibration_stops_the_run_before_the_calibration_is_saved(
+        fakes, fake_videos, tmp_path, monkeypatch):
+    out = run(fake_videos, tmp_path)
+    calib = out.parent / "calibration.json"
+    before = calib.read_bytes()
+
+    def calibrate_while_replaced(keypoints, *a, **kw):
+        bump_mtime(fake_videos[0])
+        return make_rig(["cam0", "cam1"]), True
+    monkeypatch.setattr(run_pipeline, "calibrate_cameras", calibrate_while_replaced)
+    monkeypatch.setattr(run_pipeline.scale_floor, "make_metric", lambda rig, *a, **kw: rig)
+    with pytest.raises(SystemExit, match=r"cam0\.mp4 changed during calibration"):
+        run(fake_videos, tmp_path, resume=True, recalibrate=True, performer_height_m=1.75)
+    assert calib.read_bytes() == before
