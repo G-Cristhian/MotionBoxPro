@@ -62,7 +62,7 @@ cd $HOME\CS472_Mocap\backend
 
 ## 5. The web frontend and its backend
 
-The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env` copied from `backend\.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then:
+The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env_dev` copied from `backend\.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then:
 
 ```
 cd $HOME\CS472_Mocap\backend

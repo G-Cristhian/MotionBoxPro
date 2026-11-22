@@ -52,7 +52,7 @@ python -c "from mocap_pipeline.stage1_keypoints.backends import create_backend; 
 
 To watch a result on the laptop you need Node. Check `node --version`; install from https://nodejs.org if missing.
 
-The viewer sits behind a login, so the Django backend (`backend/motionboxpro`) must be running. It needs PostgreSQL, a `backend/.env` copied from `backend/.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then, from `backend` with the venv active:
+The viewer sits behind a login, so the Django backend (`backend/motionboxpro`) must be running. It needs PostgreSQL, a `backend/.env_dev` copied from `backend/.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then, from `backend` with the venv active:
 
 ```
 python manage.py migrate
