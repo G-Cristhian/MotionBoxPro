@@ -55,7 +55,7 @@ postgres=# \q
 Note: you cannot `DROP DATABASE` while connected to it. Connect to another database first (`postgres` locally, `defaultdb` on DigitalOcean), then drop/create.
 
 ### .env
-Make a copy from ./backend/.env_ and name it .env
+Make a copy from ./backend/.env_ and name it .env_dev
 Adjust settings as per your setup
 
 ### Project Setup
