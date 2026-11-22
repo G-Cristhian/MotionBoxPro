@@ -5,8 +5,7 @@ and Motion Library screens were dropped). Cameras, rig parts
 and saved devices are mocked in `src/lib/data.ts`. Login, projects, motions, their versions
 and recordings come from the Django API (`src/lib/auth.ts`, `projects.ts`, `motions.ts`,
 `recordings.ts`), at `VITE_DJANGO_URL` or http://localhost:8000. The live-stream pages
-talk to the FastAPI server (`src/lib/api.ts`), at `VITE_API_URL` or http://localhost:8000. The Supabase upload code
-(`src/lib/clips.ts`) is still in the tree but nothing imports it.
+talk to the FastAPI server (`src/lib/api.ts`), at `VITE_API_URL` or http://localhost:8000.
 
 ## Run it
 
@@ -59,7 +58,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   `public/samples/sample_take.bvh` (made by `backend/mocap_pipeline` from simulated cameras).
 - The transport bar plays, pauses and scrubs the file; joints are coloured by rig part, the legend dims a
   source, and clicking a joint selects its rig part.
-- The old 2D `SkeletonViewport.tsx` is kept (its colours are still used by the legend).
+- Joint and legend colours live in `JOINT_COLORS` (`src/features/viewer/viewerState.ts`); joints outside every
+  rig part are grey. The old 2D `SkeletonViewport.tsx` is still in the tree but nothing imports it.
 - Needs WebGL; without it the viewport shows a message instead of the scene.
 
 ## What is interactive
@@ -69,7 +69,7 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
   stay in sync), toggle the legend to dim a motion source, scrub and play the transport, add a recording,
-  switch to the Cameras, Streaming and Export tabs.
+  set each camera's performer or height, switch to the Cameras, Streaming and Export tabs.
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
   “Freeze the 3D viewport” changes how the workspace viewport starts.
@@ -83,7 +83,7 @@ src/
   components/   TopNav, shared UI (buttons live in CSS, cards, icons, modal)
   features/     one folder per screen: landing, auth, projects, motions, library (recordings list),
                 recordings, streaming, settings; home holds the not-found page
-  lib/          API clients: Django (auth, projects, motions, recordings, performers), api.ts, Supabase
+  lib/          API clients: Django (auth, projects, motions, recordings, performers), api.ts
   lib/data.ts   mock cameras, rig parts, devices, seed recordings
   styles/       tokens.css (colours, radii, accessibility variables) + global.css
   types/        shared types

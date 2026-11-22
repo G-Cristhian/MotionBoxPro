@@ -34,7 +34,7 @@ git clone https://github.com/G-Cristhian/CS472_Mocap.git
 cd $HOME\CS472_Mocap\backend
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
-.venv\Scripts\python.exe -m pip install -r mocap_pipeline\requirements.txt -r requirements-api.txt pytest
+.venv\Scripts\python.exe -m pip install -r requirements.txt pytest
 ```
 
 The venv lives in `backend\.venv` and is ignored by git. Nothing needs activating: every Python command on these pages starts with `.venv\Scripts\python.exe` and runs from `backend`. Every dependency installs from a ready-made Windows wheel, so nothing is compiled.[^3]

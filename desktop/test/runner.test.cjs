@@ -15,8 +15,8 @@ const FAKE = `#!/bin/sh
 # the stand-in pipeline; $SCENARIO picks what it does
 case "$SCENARIO" in
   fail)     # a real failure, exit 1, while a worker still holds the pipes
-    echo "Calibration from the performer failed (only 40 joints)." >&2
-    echo "Record the ChArUco board and rerun." >&2
+    echo "/takes/cam1.mp4: no clear clap in the first 10 s." >&2
+    echo "--sync takes one clap time per video in seconds." >&2
     sleep 6 &
     exit 1;;
   killed)   # killed by the system (out of memory) while a worker still holds the pipes
@@ -82,7 +82,7 @@ test('Cancel after the pipeline has failed keeps the failure and its message, an
   assert.equal(result.cancelled, undefined)
   assert.equal(result.ok, false)
   assert.equal(result.exitCode, 1)
-  assert.equal(result.error, 'Calibration from the performer failed (only 40 joints).\nRecord the ChArUco board and rerun.')
+  assert.equal(result.error, '/takes/cam1.mp4: no clear clap in the first 10 s.\n--sync takes one clap time per video in seconds.')
   assert.ok(ms < 3000, `Cancel stopped the worker holding the pipes (took ${ms} ms)`)
 })
 

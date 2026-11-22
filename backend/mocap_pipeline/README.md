@@ -10,7 +10,6 @@ New to the code? [docs/backend-outline.md](../../docs/backend-outline.md) walks 
 # Running
 ```
 $ cd backend
-$ python -m pip install -r mocap_pipeline/requirements.txt
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -18,7 +17,6 @@ On Windows, in PowerShell, from `backend` and without activating the venv:
 
 ```
 cd $HOME\CS472_Mocap\backend
-.venv\Scripts\python.exe -m pip install -r mocap_pipeline\requirements.txt
 .venv\Scripts\python.exe -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -95,7 +93,7 @@ Every run writes `out3d.metrics.json` (next to `--out`, also when the run fails 
 |---|---|
 | `stage1.<camera>` | frames, fraction with no person, mean confidence overall and per joint |
 | `sync` | clap time per camera, where the times came from, the sync signal (clap or chirp), the clap threshold; under `cross_check`, keyed by the video file name (a dot in the name splits the key), each camera's shift against camera 0 in ms and whether it was applied. Only when the claps were searched for, not with `--sync` or saved clap times |
-| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types, board fallback. When a saved calibration is reused only `reused_file` is recorded |
+| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types, whether the mean error is over `--max-error` (`over_max_error`). When a saved calibration is reused, `reused_file` is recorded instead of the starting pair and correspondences, and `over_max_error` is checked from the saved errors (null when the file has none) |
 | `scale`, `floor` | upright frames, metres per unit, floor fit residual and spread, tilt from the body's up direction, whether the fitted plane was trusted. Absent when a saved calibration is reused |
 | `triangulate` | mean reprojection error overall and per joint, views dropped as outliers, joints failed, joints with fewer than 2 views. Absent when `--resume` reuses the saved 3D joints; after `--stop-after calibrate` it holds the rough pass used to set the scale |
 | `smooth.gaps` | gaps filled and gaps left missing |
@@ -121,7 +119,6 @@ It takes seconds and says which files the pipeline cannot use.
 | 1 | `stage1_keypoints/detect.py` | pose model (`backends.py`, `--detector`) on every frame: pixel joints, confidence, real frame times |
 | 2a | `stage2_reconstruct/sync.py` | finds the clap in each video's audio, puts all cameras on one 30 fps timeline |
 | 2b | `stage2_reconstruct/calibrate.py` | camera positions from the performer's joints (ours, not Liu et al.) |
-| 2b | `stage2_reconstruct/board_calibration.py` | ChArUco board fallback if the above fails |
 | 2b | `stage2_reconstruct/iphone_camera.py` | iPhone lens focal length from the video metadata |
 | 2b | `stage2_reconstruct/scale_floor.py` | metres from the performer's height, floor at Y = 0, Y up |
 | 2c | `stage2_reconstruct/triangulate.py` | 3D joints from every camera that saw them, drops the worst disagreeing view of a point, repeatedly, while more than two remain |
@@ -153,11 +150,7 @@ iPhone settings, the same on every phone: same resolution and frame rate; Auto F
 
 If a clap can't be found (no audio track, or no sharp loud sound in the first 10 s), it stops and says so, and the message reports the sharpest sound it did find: when it happened, how many times louder than the room it was and how many times louder than the moment before, against the thresholds (`CLAP_MIN_PROMINENCE` and `CLAP_MIN_RISE` in `config.py`). If that sound is the clap, rerun with `--clap-threshold 0.5` (it multiplies both thresholds; `check_videos` takes the same flag). Otherwise give the clap time in each video by hand, in seconds: `--sync 1.25 0.80 1.10`.
 
-If calibration from the performer fails (too little movement, or error above `--max-error`), it stops and asks for board videos:
-```
-$ python mocap_pipeline/stage2_reconstruct/board_calibration.py make-board board.png      # print at 100% scale, 300 dpi
-$ python -m mocap_pipeline.run_pipeline cam0.mp4 cam1.mp4 --height-m 1.75 --recalibrate --charuco-videos cam0_board.mp4 cam1_board.mp4
-```
+If no calibration can be made from the performer (too little movement), it stops and says why: film the calibration walk again (step 3: longer, covering the whole space, with every camera seeing the performer). If a calibration is made but its mean error is above `--max-error`, the run carries on and prints a warning, and `out3d.metrics.json` records `calibrate.over_max_error`: the animation is written but may be wrong. Check the causes in filming.md section 11 (a phone moved, the lens switched, a wrong `--fov`), then rerun with `--recalibrate`, or film the walk again. There is no board fallback.
 
 ---
 # Output
@@ -177,4 +170,3 @@ The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton: Hip (root), hips, knees
 - Twist along a limb can't be measured from joint positions, so arm twist follows the body's up direction and leg twist the hip line.
 
 Stage 3 is based on [video2bvh](https://github.com/KevinLTT/video2bvh) (`bvh_skeleton/h36m_skeleton.py`, `bvh_helper.py`, `math3d.py`), MIT License, Copyright (c) 2020 KevinLTT. Its skeleton, bone-length rules, per-joint orientation rules and BVH writer were adapted to our Y-up data, with the rotation maths done by scipy. The license text is in the header of each `stage3_rig` file.
-
