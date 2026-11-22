@@ -29,6 +29,8 @@ pyenv/
 # Ignore variables and secrets
 .env
 .env.*
+.env_dev
+.env_prod
 !.env.example
 secrets.json
 
