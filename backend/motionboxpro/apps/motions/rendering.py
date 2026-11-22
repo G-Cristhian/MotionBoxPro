@@ -548,13 +548,15 @@ _PIECE = r"[^\s'\"\\/:;,]+"
 # separator follows it. At most four words, single spaces, and no word but the last may read like a file
 # name, so "a.mp4 failed and/or x" is a file and text, not a folder called "a.mp4 failed and". A file name
 # followed by punctuation ("a.mp4)", "a.mp4.") ends the path too; its extension needs two characters or
-# more there, so initials such as "J.R." stay part of an account name ("C:\Users\J.R. Smith\...").
+# more there, so initials such as "J.R." stay part of an account name ("C:\Users\J.R. Smith\..."), and the
+# word must not start with an opening bracket, so a dotted word in brackets stays part of its folder
+# ("C:\Clients (acme.com) Renders\...", "C:\Renders (Vol.II) Final\...").
 # Privacy comes first: a folder with spaces is always taken whole, even when what follows it is ordinary
 # words ("/home/x/out failed and/or retry" shows "or retry"). Words lost that way are still in the server's
 # log; a server folder or an account name shown to a web user cannot be taken back.
 _NOT_A_FILE_WORD = (
     r"(?![^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{0,7} "
-    r"|[^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{1,7}[)\]}.!?]+ )"
+    r"|(?![(\[{])[^\s'\"\\/:;,]*\.[A-Za-z][A-Za-z0-9]{1,7}[)\]}.!?]+ )"
 )
 _FOLDER = rf"(?:{_NOT_A_FILE_WORD}{_PIECE} ){{0,3}}{_PIECE}"
 

@@ -500,7 +500,7 @@ def test_the_pipelines_real_advice_gets_the_right_server_line(errors, first):
         ("C:\\x\\a.mp4. Then retry\\later\\b.txt", "a.mp4. Then retry\\later\\b.txt"),
     ],
 )
-def test_a_folder_with_spaces_does_not_swallow_the_words_after_a_path(text, expected):
+def test_a_folder_with_spaces_is_hidden_whole_and_punctuation_after_a_file_name_ends_the_path(text, expected):
     assert remove_paths(text) == expected
 
 
@@ -564,6 +564,12 @@ def test_the_hedged_worker_advice_reads_as_no_certain_cause_on_the_website():
         ("/Users/A.J. Lee/Movies/a.mov", "a.mov"),
         ("/home/gianni/Mocap Data/take1", "take1"),
         ("\\\\fileserver\\Mocap Share\\take1", "take1"),
+        # a dotted word in brackets is part of its folder, not a file name that ends the path (render fix 5
+        # showed these three whole or in part)
+        ("Could not write C:\\Clients (acme.com) Renders\\take1", "Could not write take1"),
+        ("/home/gianni/Clients (acme.com) Renders/take1", "take1"),
+        ("C:\\Renders (Vol.II) Final\\take1", "take1"),
+        ("D:\\Mocap [build.v2] Out\\take1", "take1"),
     ],
 )
 def test_no_server_folder_or_account_name_shows(text, expected):
@@ -578,6 +584,9 @@ def test_no_server_folder_or_account_name_shows(text, expected):
                     "operation to complete"), "The server ran out of memory during the render."),
         (SystemExit("Detection failed for cam0.mp4: OSError: [WinError 1455] Le fichier de pagination est insuffisant"),
          "The server ran out of memory during the render."),
+        # the English words alone, without the code
+        (SystemExit("Detection failed for cam0.mp4: OSError: The paging file is too small for this operation to "
+                    "complete"), "The server ran out of memory during the render."),
         (SystemExit("Detection failed for cam0.mp4: RuntimeError: Failed to allocate memory for requested buffer"),
          "The server ran out of memory during the render."),
         # the Windows disk code alone (a Windows in another language) and the English words alone
