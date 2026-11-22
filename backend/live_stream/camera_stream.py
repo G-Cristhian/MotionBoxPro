@@ -114,7 +114,10 @@ class CameraWorker:
         if self._proc_thread and self._proc_thread.is_alive():
             self._proc_thread.join(timeout=1.0)
         with self._detector_lock:
-            if self._detector:
+            # If the processing thread is still inside detect(), it closes the detector itself
+            # when its loop ends. Closing it here too would close MediaPipe from two threads at once.
+            proc_running = self._proc_thread is not None and self._proc_thread.is_alive()
+            if self._detector and not proc_running:
                 try:
                     self._detector.close()
                 except Exception:
@@ -416,9 +419,13 @@ class CameraWorker:
             if proc_time < min_interval:
                 time.sleep(min_interval - proc_time)
 
-        if self._detector:
-            self._detector.close()
-            self._detector = None
+        with self._detector_lock:
+            if self._detector:
+                try:
+                    self._detector.close()
+                except Exception:
+                    pass
+                self._detector = None
 
     def get_snapshot(self) -> Dict[str, Any]:
         with self._lock:
