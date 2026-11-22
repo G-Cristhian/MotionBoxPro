@@ -24,7 +24,7 @@ cd CS472_Mocap/backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt pytest
+python -m pip install -r requirements.txt
 ```
 
 The venv lives in `backend/.venv` and is ignored by git. Every later terminal needs `source backend/.venv/bin/activate` first; the prompt shows `(.venv)` when it is active.

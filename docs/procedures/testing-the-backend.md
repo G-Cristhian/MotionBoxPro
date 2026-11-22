@@ -28,7 +28,7 @@ npm test
 npm run typecheck
 ```
 
-To see which lines the tests run (coverage), install coverage once in the venv (`python -m pip install coverage==7.17.4`), then from `backend/`:
+To see which lines the tests run (coverage; `requirements.txt` installs it), from `backend/`:
 
 ```
 python -m coverage erase
