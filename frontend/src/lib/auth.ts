@@ -3,7 +3,7 @@
 // with every request, and POSTs also send Django's CSRF token (from the csrftoken cookie).
 // Django runs on port 8000 by default; set VITE_DJANGO_URL to point somewhere else.
 
-import { DJANGO_URL, csrfHeaderFor } from '@/lib/django'
+import { DJANGO_URL, SOMETHING_WENT_WRONG, csrfHeaderFor } from '@/lib/django'
 
 export interface AuthUser {
   id: number
@@ -59,7 +59,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     Object.assign(headers, await csrfHeaderFor(method))
     response = await fetch(`${DJANGO_URL}/api/v1/auth${path}`, { ...init, headers, credentials: 'include' })
   } catch {
-    throw new AuthError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new AuthError(SOMETHING_WENT_WRONG)
   }
 
   if (response.status === 204) return undefined as T

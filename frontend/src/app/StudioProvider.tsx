@@ -27,6 +27,14 @@ interface Ctx {
   createMotion: (input: NewMotionInput) => Promise<Motion>
   /** Reloads the motion list, e.g. after a motion is added to a project */
   refreshMotions: () => Promise<void>
+  /**
+   * Projects and motions: 'idle' before a user is logged in, 'loading' until the first answer,
+   * then 'ready' or 'error'. Pages must not say "not found" before this is 'ready'.
+   */
+  studioStatus: 'idle' | 'loading' | 'ready' | 'error'
+  studioError: string | null
+  /** Loads projects and motions again, e.g. after the server was down */
+  reloadStudio: () => void
 }
 
 const StudioContext = createContext<Ctx | null>(null)
@@ -35,10 +43,49 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const [projects, setProjects] = useState<Project[]>([])
   const [motions, setMotions] = useState<Motion[]>([])
+  const [studioStatus, setStudioStatus] = useState<Ctx['studioStatus']>('idle')
+  const [studioError, setStudioError] = useState<string | null>(null)
+  const studioRequest = useRef(0)
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recordingsLoading, setRecordingsLoading] = useState(false)
   const [recordingsError, setRecordingsError] = useState<string | null>(null)
   const recordingsRequest = useRef(0)
+
+  // Projects and motions belong to the logged-in user: load them after login, clear them on logout.
+  // A failed load is kept as an error (with a way to retry), not hidden as an empty list.
+  const loadStudio = useCallback(() => {
+    const request = ++studioRequest.current
+    setStudioStatus('loading')
+    setStudioError(null)
+    Promise.all([listProjects(), listMotions()])
+      .then(([projectList, motionList]) => {
+        if (request !== studioRequest.current) return
+        setProjects(projectList)
+        setMotions(motionList)
+        setStudioStatus('ready')
+      })
+      .catch((err: unknown) => {
+        if (request !== studioRequest.current) return
+        setStudioError(err instanceof Error ? err.message : "Couldn't load your projects and motions.")
+        setStudioStatus('error')
+      })
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      studioRequest.current += 1
+      setProjects([])
+      setMotions([])
+      setStudioStatus('idle')
+      return
+    }
+
+    loadStudio()
+
+    return () => {
+      studioRequest.current += 1
+    }
+  }, [user, loadStudio])
 
   const refreshRecordings = useCallback(async () => {
     const request = ++recordingsRequest.current
@@ -67,22 +114,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return () => { recordingsRequest.current += 1 }
   }, [refreshRecordings])
 
-  // Projects and motions belong to the logged-in user: load them after login, clear them on logout
-  useEffect(() => {
-    if (!user) {
-      setProjects([])
-      setMotions([])
-      return
-    }
-
-    Promise.all([listProjects(), listMotions()])
-      .then(([projectList, motionList]) => {
-        setProjects(projectList)
-        setMotions(motionList)
-      })
-      .catch((e) => console.error("Couldn't load projects and motions:", e))
-  }, [user])
-
   const value = useMemo<Ctx>(
     () => ({
       projects,
@@ -108,8 +139,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           console.error("Couldn't reload motions:", e)
         }
       },
+      studioStatus,
+      studioError,
+      reloadStudio: loadStudio,
     }),
-    [projects, motions, recordings, recordingsLoading, recordingsError, refreshRecordings],
+    [projects, motions, recordings, recordingsLoading, recordingsError, refreshRecordings, studioStatus, studioError, loadStudio],
   )
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>
