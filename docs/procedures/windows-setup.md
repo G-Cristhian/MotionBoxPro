@@ -89,7 +89,7 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Open http://localhost:5173 and register an account, or log in. The frontend looks for the Django backend at http://localhost:8000 unless `frontend\.env` sets `VITE_DJANGO_URL` to something else.[^8] After a pull that adds packages to `frontend\package.json`, run `npm.cmd install` again before `npm.cmd run dev`; npm may end it with `npm warn allow-scripts`, and the install still completes.[^10]
+Open http://localhost:5173, register an account if you have none, and log in. The frontend looks for the Django backend at http://localhost:8000 unless `frontend\.env` sets `VITE_DJANGO_URL` to something else.[^8] After a pull that adds packages to `frontend\package.json`, run `npm.cmd install` again before `npm.cmd run dev`; npm may end it with `npm warn allow-scripts`, and the install still completes.[^10]
 
 ## 6. The desktop tester
 
