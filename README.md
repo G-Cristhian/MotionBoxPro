@@ -99,6 +99,12 @@ The production stack serves Django over ASGI with gunicorn managing uvicorn work
 ```
 nginx reverse-proxies to that socket (`proxy_pass`).
 
+#### Protected media on nginx
+location /protected_media/ {
+    internal;
+    alias /absolute/path/to/backend/media/;   # must equal MEDIA_ROOT in Django settings
+}
+
 ## Dedicated Server FAQ
 
 #### Export a PostgreSQL database

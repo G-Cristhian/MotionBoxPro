@@ -138,6 +138,10 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+# Production: nginx serves the videos from this internal location (X-Accel-Redirect), which handles Range requests.
+# Set it in .env_prod, e.g. /protected_media. Empty (dev): Django serves the videos itself, with Range support.
+MEDIA_ACCEL_PREFIX = env("MEDIA_ACCEL_PREFIX", default="")
+
 # Uploaded videos and other stored files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'

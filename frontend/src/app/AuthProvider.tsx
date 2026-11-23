@@ -7,7 +7,8 @@ interface AuthContextValue {
   /** true until we know whether the browser already has a live session */
   loading: boolean
   login: (email: string, password: string) => Promise<void>
-  register: (input: SignUpInput) => Promise<void>
+  /** Resolves with the message to show: check your email. Does not log the user in. */
+  register: (input: SignUpInput) => Promise<string>
   logout: () => Promise<void>
 }
 
@@ -30,9 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(await auth.login(email, password))
   }, [])
 
-  const register = useCallback(async (input: SignUpInput) => {
-    setUser(await auth.register(input))
-  }, [])
+  const register = useCallback((input: SignUpInput) => auth.register(input), [])
 
   const logout = useCallback(async () => {
     try {
