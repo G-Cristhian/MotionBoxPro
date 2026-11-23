@@ -1175,7 +1175,7 @@ The database layout is in `apps/*/models.py`; the URL routes in
 The deployment described in the top-level `README.md` (PostgreSQL, nginx,
 gunicorn) is for this server.
 
-The models: `accounts.User` (the email is the login), `projects.Project` and
+The models: `accounts.User` (the email is the login; on the Silver or Gold plan), `projects.Project` and
 `ProjectMotion` (a motion placed in a project), `motions.Motion`,
 `MotionVersion` (one render: status, height, pose model, and the outputs
 stored in the row) and `MotionRecording` (a recording in a camera slot of a
@@ -1192,6 +1192,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `auth/register/`, `auth/login/`, `auth/logout/` | POST | make an account, start a session, end it |
 | `auth/me/` | GET | the logged-in user |
 | `auth/password/reset/`, `auth/password/reset/confirm/` | POST | password reset by emailed token |
+| `auth/plan/`; `auth/plan/gold/`, `auth/plan/silver/` | GET; POST | the user's plan, its limits and the storage used; switch plan (Gold checks a card, charges nothing, stores nothing) |
 | `projects/` | GET, POST | the user's projects; make one |
 | `motions/` | GET, POST | the user's motions; make one |
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
@@ -1199,7 +1200,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
 | `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
-| `recordings/` | GET, POST | the user's recordings; upload one video |
+| `recordings/` | GET, POST | the user's recordings; upload one video, within the plan's size and storage limits |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
 | `performers/`, `performers/<id>/` | GET, POST; GET, PATCH | performers |

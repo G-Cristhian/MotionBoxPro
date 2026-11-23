@@ -34,7 +34,7 @@ git clone https://github.com/G-Cristhian/CS472_Mocap.git
 cd $HOME\CS472_Mocap\backend
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
-.venv\Scripts\python.exe -m pip install -r requirements.txt pytest
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 The venv lives in `backend\.venv` and is ignored by git. Nothing needs activating: every Python command on these pages starts with `.venv\Scripts\python.exe` and runs from `backend`. Every dependency installs from a ready-made Windows wheel, so nothing is compiled.[^3]
@@ -62,7 +62,7 @@ cd $HOME\CS472_Mocap\backend
 
 ## 5. The web frontend and its backend
 
-The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env` copied from `backend\.env_`, and the Django packages, set up as in the top-level README (Database Setup and .env; keep using `backend\.venv` from step 2 rather than the README's `./venv`); the Windows form of the install is `.venv\Scripts\python.exe -m pip install -r requirements.txt` from `backend`. Then:
+The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env_dev` copied from `backend\.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then:
 
 ```
 cd $HOME\CS472_Mocap\backend
