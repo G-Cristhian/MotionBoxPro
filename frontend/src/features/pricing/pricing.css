@@ -1,0 +1,58 @@
+/* The two plan cards on the public pricing page. The page's frame comes from landing.css. */
+.pricing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 48px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pricing__card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  padding: 32px;
+}
+
+.pricing__card--gold {
+  border-color: var(--purple);
+}
+
+.pricing__name {
+  margin: 0;
+  font-size: 22px;
+}
+
+.pricing__price {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.pricing__features {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  line-height: 1.6;
+  flex: 1;
+}
+
+.pricing__note {
+  margin: 32px 0 0;
+  max-width: 68ch;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+@media (max-width: 720px) {
+  .pricing {
+    grid-template-columns: 1fr;
+  }
+}

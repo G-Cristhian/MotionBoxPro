@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { RecordingCard } from '@/components/ui/RecordingCard'
 import { listRecordings, uploadRecording } from '@/lib/recordings'
+import { fetchPlan, uploadProblem } from '@/lib/plans'
 import { SearchIcon } from '@/components/ui/Icons'
 import type { Recording } from '@/types'
 
@@ -36,6 +37,12 @@ export function RecordingsPage() {
     setUploading(true)
     setError(null)
     try {
+      // Refuse here what the server would refuse, so a big file isn't sent first
+      const problem = uploadProblem(file, await fetchPlan())
+      if (problem) {
+        setError(problem)
+        return
+      }
       const uploaded = await uploadRecording(file)
       setRecordings((list) => [uploaded, ...(list ?? [])])
     } catch (err) {

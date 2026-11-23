@@ -1,6 +1,8 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 
+from .plans import Plan
+
 
 class UserManager(BaseUserManager):
     use_in_migrations = True
@@ -37,6 +39,8 @@ class User(AbstractUser):
     # Log in with email instead of a username
     username = None
     email = models.EmailField("email address", unique=True)
+    # Silver (free) or Gold. Limits are in plans.py
+    plan = models.CharField(max_length=10, choices=Plan.choices, default=Plan.SILVER)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
