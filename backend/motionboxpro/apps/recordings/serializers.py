@@ -2,8 +2,15 @@ from pathlib import Path
 
 from rest_framework import serializers
 
+from motionboxpro.apps.accounts.plans import MAX_VIDEO_BYTES, MB, PLAN_LIMITS, Plan
+
 from .models import Performer, Recording
-from .video import read_video
+from .quota import storage_used_bytes
+from .video import VIDEO_EXTENSIONS, read_video
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / MB:.0f} MB"
 
 
 class PerformerSerializer(serializers.ModelSerializer):
@@ -76,6 +83,41 @@ class RecordingUploadSerializer(serializers.ModelSerializer):
 
     def get_has_thumbnail(self, obj):
         return bool(obj.thumbnail)
+
+    def validate_video(self, video):
+        """Checks the file before it is written: type, size for the 250 MB cap and the plan, and room left in the plan's storage."""
+        if Path(video.name).suffix.lower() not in VIDEO_EXTENSIONS:
+            raise serializers.ValidationError("Only .mov and .mp4 videos are accepted.")
+        # Browsers send the type they guess from the file, so only a clearly non-video type is refused
+        content_type = video.content_type or ""
+        if content_type and not (content_type.startswith("video/") or content_type == "application/octet-stream"):
+            raise serializers.ValidationError("This file is not a video.")
+
+        if video.size > MAX_VIDEO_BYTES:
+            raise serializers.ValidationError(
+                f"Videos can be up to {_megabytes(MAX_VIDEO_BYTES)}. This one is {_megabytes(video.size)}."
+            )
+
+        user = self.context["request"].user
+        limits = PLAN_LIMITS[user.plan]
+        on_silver = user.plan == Plan.SILVER
+        if video.size > limits["max_video_bytes"]:
+            upgrade = " Switch to Gold for larger recordings." if on_silver else ""
+            raise serializers.ValidationError(
+                f"{user.get_plan_display()} recordings can be up to "
+                f"{_megabytes(limits['max_video_bytes'])}.{upgrade}"
+            )
+
+        used = storage_used_bytes(user)
+        if used + video.size > limits["storage_bytes"]:
+            upgrade = " Switch to Gold for more storage." if on_silver else ""
+            raise serializers.ValidationError(
+                f"Not enough {user.get_plan_display()} storage left: "
+                f"{_megabytes(used)} used of {_megabytes(limits['storage_bytes'])}. "
+                f"Delete a recording to make room.{upgrade}"
+            )
+
+        return video
 
     def create(self, validated_data):
         video = validated_data["video"]

@@ -300,6 +300,9 @@ export function TopNav() {
         <div id="topnav-account" className="topnav__menu" role="dialog" aria-label="Account">
           <h4>{displayName}</h4>
           <p style={{ color: 'var(--muted)', fontSize: '13px', marginBottom: 12 }}>{user.email}</p>
+          <Link className="menu-item" to="/profile" onClick={() => setPopover(null)}>
+            Profile and plan
+          </Link>
           <Link className="menu-item" to="/settings" onClick={() => setPopover(null)}>
             Settings
           </Link>
@@ -348,6 +351,11 @@ export function TopNav() {
           </nav>
 
           <div className="topnav__sheet-utilities">
+            {user && (
+              <NavLink to="/profile" className="topnav__sheet-utility" onClick={closeSheet}>
+                Profile and plan
+              </NavLink>
+            )}
             <NavLink to="/settings" className="topnav__sheet-utility" onClick={closeSheet}>
               <GearIcon />
               Settings

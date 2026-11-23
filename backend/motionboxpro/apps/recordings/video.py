@@ -1,6 +1,9 @@
 import cv2
 from django.core.files.base import ContentFile
 
+# The same two formats api.py takes for a take
+VIDEO_EXTENSIONS = {".mov", ".mp4"}
+
 
 def read_video(recording):
     """

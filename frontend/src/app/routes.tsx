@@ -12,6 +12,7 @@ import { RecordingsPage } from '@/features/library/RecordingsPage'
 import { RecordingPage } from '@/features/recordings/RecordingPage'
 import { StreamingPage } from '@/features/streaming/StreamingPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
+import { ProfilePage } from '@/features/profile/ProfilePage'
 import { MobileCameraPage } from '@/features/streaming/MobileCameraPage'
 import { NotFoundPage } from '@/features/home/NotFoundPage'
 
@@ -50,6 +51,7 @@ export const router = createBrowserRouter([
           { path: 'record', element: <Navigate to="/recordings/new" replace /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'settings/:section', element: <SettingsPage /> },
+          { path: 'profile', element: <ProfilePage /> },
         ],
       },
     ],
