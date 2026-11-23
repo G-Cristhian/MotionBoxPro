@@ -74,8 +74,11 @@ export function login(email: string, password: string): Promise<AuthUser> {
   return request<AuthUser>('/login/', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
-export function register(input: SignUpInput): Promise<AuthUser> {
-  return request<AuthUser>('/register/', { method: 'POST', body: JSON.stringify(input) })
+/** Creates the account. Nobody is logged in: the answer is the same for a new email and a taken one, so it tells the user to check their email. */
+export async function register(input: SignUpInput): Promise<string> {
+  const body = await request<{ detail: string }>('/register/', { method: 'POST', body: JSON.stringify(input) })
+
+  return body.detail
 }
 
 export function logout(): Promise<void> {

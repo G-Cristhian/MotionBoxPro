@@ -62,10 +62,10 @@ def csrf(request):
 def register(request):
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    user = serializer.save()
-    auth.login(request, user)
+    serializer.save()
 
-    return Response(_user_data(user), status=status.HTTP_201_CREATED)
+    # The same answer for a new email and a taken one. Nobody is logged in here; the email says what to do next.
+    return Response({"detail": "Check your email for next steps."}, status=status.HTTP_201_CREATED)
 
 
 @api_view(["POST"])
@@ -101,9 +101,9 @@ def me(request):
 def password_reset(request):
     serializer = PasswordResetRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    user = User.objects.filter(email__iexact=serializer.validated_data["email"], is_active=True).first()
+    user = User.objects.find_by_email(serializer.validated_data["email"])
 
-    if user is not None:
+    if user is not None and user.is_active:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         link = f"{settings.FRONTEND_URL}/reset-password/{uid}/{token}"

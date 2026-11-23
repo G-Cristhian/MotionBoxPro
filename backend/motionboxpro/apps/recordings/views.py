@@ -1,12 +1,66 @@
 import mimetypes
+import re
+from urllib.parse import quote
 
-from django.http import FileResponse, Http404
+from django.conf import settings
+from django.http import FileResponse, Http404, HttpResponse, StreamingHttpResponse
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Performer, Recording
 from .serializers import PerformerSerializer, RecordingSerializer, RecordingUploadSerializer
 from .video import read_video
+
+# "bytes=start-end", "bytes=start-" or "bytes=-suffix"; several ranges at once are not supported
+RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+CHUNK_SIZE = 64 * 1024
+
+
+def _read_chunks(handle, length):
+    try:
+        remaining = length
+        while remaining > 0:
+            data = handle.read(min(CHUNK_SIZE, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+    finally:
+        handle.close()
+
+
+def _video_response(video, range_header, content_type):
+    """
+    The file, or the part of it the Range header asks for (206), so the browser can seek in a video.
+    Used when Django serves the file itself (development); production hands the file to nginx.
+    """
+    size = video.size
+    start, end, status = 0, size - 1, 200
+
+    match = RANGE_RE.match((range_header or "").strip())
+    if match and (match.group(1) or match.group(2)):
+        first, last = match.groups()
+        if first == "":
+            start = max(0, size - int(last))
+        else:
+            start = int(first)
+            end = min(int(last), size - 1) if last else size - 1
+        if start > end or start >= size:
+            response = HttpResponse(status=416)
+            response["Content-Range"] = f"bytes */{size}"
+            return response
+        status = 206
+
+    handle = video.open("rb")
+    handle.seek(start)
+    length = end - start + 1
+    response = StreamingHttpResponse(_read_chunks(handle, length), status=status, content_type=content_type)
+    response["Accept-Ranges"] = "bytes"
+    response["Content-Length"] = str(length)
+    if status == 206:
+        response["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    return response
 
 
 class OwnRecordingsMixin:
@@ -38,10 +92,18 @@ class RecordingVideoView(OwnRecordingsMixin, generics.GenericAPIView):
     lookup_field = "uuid"
 
     def get(self, request, *args, **kwargs):
+        # get_object has already checked that the logged-in user owns this recording
         recording = self.get_object()
         content_type = mimetypes.guess_type(recording.video.name)[0] or "application/octet-stream"
 
-        return FileResponse(recording.video.open("rb"), content_type=content_type)
+        if settings.MEDIA_ACCEL_PREFIX:
+            # nginx answers from its internal location, so the file is never read by a Python worker.
+            # The name is URL-quoted: uploaded file names can contain spaces and non-ASCII characters.
+            response = HttpResponse(content_type=content_type)
+            response["X-Accel-Redirect"] = f"{settings.MEDIA_ACCEL_PREFIX}/{quote(recording.video.name)}"
+            return response
+
+        return _video_response(recording.video, request.headers.get("Range"), content_type)
 
 
 class RecordingThumbnailView(OwnRecordingsMixin, generics.GenericAPIView):

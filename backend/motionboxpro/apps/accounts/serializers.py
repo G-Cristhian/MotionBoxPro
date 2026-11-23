@@ -1,8 +1,11 @@
 import re
 
+from django.conf import settings
 from django.contrib.auth import authenticate
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import send_mail
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
@@ -83,6 +86,12 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = ("email", "password", "first_name", "last_name")
 
+    # Not a ModelSerializer unique check: that would say whether the email already has an account
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return User.objects.normalize_email(value)
+
     def validate(self, attrs):
         candidate = User(email=attrs.get("email", ""), first_name=attrs.get("first_name", ""),
                          last_name=attrs.get("last_name", ""))
@@ -90,7 +99,36 @@ class RegisterSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+        """
+        Creates the account, or leaves an existing one alone. Both paths send one email and do the same
+        work, so the response and timing don't show whether the email already has an account.
+        """
+        email = validated_data["email"]
+        existing = User.objects.filter(email__iexact=email).first()
+        if existing is not None:
+            make_password(validated_data["password"])
+            message = (
+                "Someone asked to create a MotionBoxPro account with this email, but you already have one.\n\n"
+                f"Log in here: {settings.FRONTEND_URL}/login\n"
+                f"Forgot your password? {settings.FRONTEND_URL}/forgot-password\n\n"
+                "If this wasn't you, you can ignore this email."
+            )
+            user = existing
+        else:
+            user = User.objects.create_user(**validated_data)
+            message = (
+                "Welcome to MotionBoxPro. Your account is ready.\n\n"
+                f"Log in here: {settings.FRONTEND_URL}/login"
+            )
+
+        send_mail(
+            subject="Your MotionBoxPro account",
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+        )
+
+        return user
 
 
 class LoginSerializer(serializers.Serializer):
@@ -98,8 +136,12 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, attrs):
-        user = authenticate(request=self.context.get("request"),
-                            username=attrs["email"], password=attrs["password"])
+        account = User.objects.find_by_email(attrs["email"])
+        user = None
+        if account is not None:
+            # Authenticate with the stored spelling, so any letter case of the email works
+            user = authenticate(request=self.context.get("request"),
+                                username=account.email, password=attrs["password"])
         if user is None:
             raise serializers.ValidationError("Wrong email or password.")
 
