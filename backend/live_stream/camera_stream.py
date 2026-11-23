@@ -29,8 +29,8 @@ HARDWARE_LOCK = threading.Lock()
 class CameraWorker:
     """
     Decoupled capture and inference worker for one camera stream.
-    Thread 1 (_capture_thread): Constantly reads newest camera frames.
-    Thread 2 (_process_thread): Runs pose detection and preview encoding without stalling camera I/O.
+    Thread 1 (_cap_thread): Constantly reads newest camera frames.
+    Thread 2 (_proc_thread): Runs pose detection and preview encoding without stalling camera I/O.
     """
     def __init__(
         self,

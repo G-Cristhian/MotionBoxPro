@@ -24,7 +24,7 @@ cd CS472_Mocap/backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt pytest
+python -m pip install -r requirements.txt
 ```
 
 The venv lives in `backend/.venv` and is ignored by git. Every later terminal needs `source backend/.venv/bin/activate` first; the prompt shows `(.venv)` when it is active.
@@ -52,7 +52,7 @@ python -c "from mocap_pipeline.stage1_keypoints.backends import create_backend; 
 
 To watch a result on the laptop you need Node. Check `node --version`; install from https://nodejs.org if missing.
 
-The viewer sits behind a login, so the Django backend (`backend/motionboxpro`) must be running. It needs PostgreSQL, a `backend/.env` copied from `backend/.env_`, and `python -m pip install -r requirements.txt` from `backend`, set up as in the top-level README (Database Setup and .env; keep using `backend/.venv` from step 2 rather than the README's `./venv`). Then, from `backend` with the venv active:
+The viewer sits behind a login, so the Django backend (`backend/motionboxpro`) must be running. It needs PostgreSQL, a `backend/.env_dev` copied from `backend/.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then, from `backend` with the venv active:
 
 ```
 python manage.py migrate
