@@ -20,14 +20,18 @@ export function RecordingsPage() {
     rec.name.toLowerCase().includes(searchText.toLowerCase())): recList
 
 
+  // A failed load stays null (not an empty list), so "No recordings yet" is never shown by mistake
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+
   useEffect(() => {
+    setLoadError(null)
     listRecordings()
       .then(setRecordings)
       .catch((err: unknown) => {
-        setRecordings([])
-        setError(err instanceof Error ? err.message : 'Could not load your recordings.')
+        setLoadError(err instanceof Error ? err.message : 'Could not load your recordings.')
       })
-  }, [])
+  }, [loadAttempt])
 
   async function onFileChosen(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -74,6 +78,15 @@ export function RecordingsPage() {
       {error && (
         <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
           {error}
+        </p>
+      )}
+
+      {loadError && (
+        <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
+          {loadError}{' '}
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLoadAttempt((n) => n + 1)}>
+            Try again
+          </button>
         </p>
       )}
 

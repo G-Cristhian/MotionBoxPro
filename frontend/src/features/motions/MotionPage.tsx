@@ -9,6 +9,7 @@ import {
   PlayIcon,
 } from '@/components/ui/Icons'
 import { rigParts } from '@/lib/data'
+import { isNotFound } from '@/lib/django'
 import {
   getMotion,
   loadVersionBvh,
@@ -65,7 +66,9 @@ export function MotionPage() {
   const { settings } = useSettings()
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
-  const [missing, setMissing] = useState(false)
+  // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
+  const [loadError, setLoadError] = useState<{ notFound: boolean; message: string } | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [addingRecording, setAddingRecording] = useState(false)
   // the motion recording whose performer is being set, if any
   const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
@@ -134,7 +137,7 @@ export function MotionPage() {
     // a reload of the previous motion still on its way is no longer the newest, so it's dropped
     reloadSeq.current += 1
     setDetail(null)
-    setMissing(false)
+    setLoadError(null)
     // errors belong to the motion they came from
     setRecordingError(null)
     setRenderError(null)
@@ -146,14 +149,19 @@ export function MotionPage() {
       .then((d) => {
         if (!cancelled) setDetail(d)
       })
-      .catch(() => {
-        if (!cancelled) setMissing(true)
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadError({
+            notFound: isNotFound(err),
+            message: err instanceof Error ? err.message : "Couldn't load this motion.",
+          })
+        }
       })
 
     return () => {
       cancelled = true
     }
-  }, [motionId])
+  }, [motionId, loadAttempt])
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
@@ -323,10 +331,26 @@ export function MotionPage() {
     return () => window.clearInterval(id)
   }, [playing, length, motion])
 
-  if (!detail && !missing) {
+  if (!detail && loadError === null) {
     return (
       <div className="page">
         <p className="page-sub">Loading motion…</p>
+      </div>
+    )
+  }
+
+  if (!detail && loadError && !loadError.notFound) {
+    return (
+      <div className="page">
+        <h1 className="page-title">Couldn't load this motion</h1>
+        <p className="page-sub" role="alert">
+          {loadError.message}
+        </p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={() => setLoadAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       </div>
     )
   }

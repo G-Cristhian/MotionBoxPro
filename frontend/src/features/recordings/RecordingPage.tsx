@@ -6,6 +6,7 @@ import { StickFigure } from '@/components/ui/StickFigure'
 import { displayName } from '@/lib/auth'
 import { cameras } from '@/lib/data'
 import { getRecording, recordingVideoUrl } from '@/lib/recordings'
+import { isNotFound } from '@/lib/django'
 import type { Recording } from '@/types'
 import { PerformerPanel } from './PerformerPanel'
 import './recordings.css'
@@ -33,21 +34,30 @@ export function RecordingPage() {
   // or out of date (a performer set from a motion's dialog, or on this page before a trip away and back).
   // The list's copy fills the page while the fetch runs.
   const [fetched, setFetched] = useState<Recording | null>(null)
-  const [fetchFailed, setFetchFailed] = useState(false)
+  // Why the fetch failed. Only a 404 means the recording is not there; other errors can be retried.
+  const [fetchError, setFetchError] = useState<{ notFound: boolean; message: string } | null>(null)
+  const [fetchAttempt, setFetchAttempt] = useState(0)
   useEffect(() => {
     setFetched(null)
-    setFetchFailed(false)
+    setFetchError(null)
     if (isNew || !recordingId) return
     let cancelled = false
     getRecording(recordingId)
       .then((result) => { if (!cancelled) setFetched(result) })
-      .catch(() => { if (!cancelled) setFetchFailed(true) })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setFetchError({
+            notFound: isNotFound(err),
+            message: err instanceof Error ? err.message : "Couldn't load this recording.",
+          })
+        }
+      })
     return () => { cancelled = true }
-  }, [isNew, recordingId, user])
+  }, [isNew, recordingId, user, fetchAttempt])
   const fresh = fetched?.id === recordingId ? fetched : undefined
   const recording = fresh ?? found
   // The performer form reads its values once, so it waits for the fresh copy (the list's copy if the fetch failed)
-  const performerSource = fresh ?? (fetchFailed ? found : undefined)
+  const performerSource = fresh ?? (fetchError ? found : undefined)
   const motion = motions.find((m) => m.id === recording?.motionId)
   const camera = cameras[0]
   const accountName = user ? displayName(user) : ''
@@ -76,10 +86,23 @@ export function RecordingPage() {
   )
 
   if (!isNew && !recording) {
-    if (!fetchFailed) return (
+    if (!fetchError) return (
       <div className="page">
         {recordingsStatus}
         <p className="page-sub">Loading recording…</p>
+      </div>
+    )
+
+    if (!fetchError.notFound) return (
+      <div className="page">
+        {recordingsStatus}
+        <h1 className="page-title">Couldn't load this recording</h1>
+        <p className="page-sub" role="alert">{fetchError.message}</p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={() => setFetchAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       </div>
     )
 
