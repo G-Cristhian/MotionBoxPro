@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
 import { displayName } from '@/lib/auth'
 import { API_URL } from '@/lib/api'
@@ -55,6 +56,18 @@ function formatElapsed(seconds: number) {
   return `${m}:${s}`
 }
 
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json()
+    if (typeof body?.detail === 'string' && body.detail) return body.detail
+    if (typeof body?.error === 'string' && body.error) return body.error
+    if (typeof body?.message === 'string' && body.message) return body.message
+  } catch {
+    // response body not JSON
+  }
+  return `${fallback} (HTTP ${res.status})`
+}
+
 export function StreamingPage() {
   const { user: account } = useAuth()
   const [tab, setTab] = useState<'capture' | 'cameras' | 'tips'>('capture')
@@ -74,7 +87,9 @@ export function StreamingPage() {
 
   // Capture controls
   const [performer, setPerformer] = useState('self')
+  const [performerHeightM, setPerformerHeightM] = useState(1.75)
   const [modelEngine, setModelEngine] = useState('mediapipe')
+  const [bestGpuDevice, setBestGpuDevice] = useState<string | null>(null)
   const [smoothing, setSmoothing] = useState(1.8)
   const [clapEnabled, setClapEnabled] = useState(true)
 
@@ -86,6 +101,12 @@ export function StreamingPage() {
     duration_s: number
     cameras: string[]
   } | null>(null)
+  const [processingState, setProcessingState] = useState<{
+    status: 'idle' | 'running' | 'completed' | 'error'
+    take_id?: string
+    error?: string
+  }>({ status: 'idle' })
+  const [studioError, setStudioError] = useState<string | null>(null)
 
   // Modals
   const [addCameraOpen, setAddCameraOpen] = useState(false)
@@ -96,6 +117,17 @@ export function StreamingPage() {
   const browserIngest = useBrowserCameraIngest('main')
 
   const wsRef = useRef<WebSocket | null>(null)
+  const recordingRef = useRef(recording)
+  recordingRef.current = recording
+  const filterTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (filterTimerRef.current !== null) {
+        window.clearTimeout(filterTimerRef.current)
+      }
+    }
+  }, [])
 
   // Derive WebSocket URL
   const wsUrl = (() => {
@@ -111,12 +143,19 @@ export function StreamingPage() {
 
   // Connect studio WebSocket
   useEffect(() => {
-    let reconnectTimeout: number
+    let disposed = false
+    let reconnectTimeout: number | undefined
     const connect = () => {
+      if (disposed) return
       const ws = new WebSocket(wsUrl)
       wsRef.current = ws
 
       ws.onopen = () => {
+        if (disposed) {
+          ws.onclose = null
+          ws.close()
+          return
+        }
         setWsConnected(true)
         ws.send(JSON.stringify({ action: 'list_devices' }))
       }
@@ -127,6 +166,7 @@ export function StreamingPage() {
           if (data.type === 'init' || data.type === 'devices') {
             if (data.devices) setDetectedDevices(data.devices)
             if (data.model_type) setModelEngine(data.model_type)
+            if (data.best_gpu_device !== undefined) setBestGpuDevice(data.best_gpu_device)
             if (data.calibrated !== undefined) setCalibrated(data.calibrated)
             if (data.tpose) setTposeStatus(data.tpose)
           } else if (data.type === 'stream_update') {
@@ -145,10 +185,19 @@ export function StreamingPage() {
                 return next
               })
             }
+          } else if (data.type === 'model_engine_updated') {
+            if (data.model_type) setModelEngine(data.model_type)
+          } else if (data.type === 'engine_error') {
+            if (data.model_type) setModelEngine(data.model_type)
+            setStudioError(data.error || 'Failed to switch tracking engine')
+          } else if (data.type === 'error') {
+            if (data.message) setStudioError(data.message)
           } else if (data.type === 'recording_started') {
             setRecording(true)
             setElapsed(0)
             setCompletedTake(null)
+            setProcessingState({ status: 'idle' })
+            setStudioError(null)
           } else if (data.type === 'recording_stopped') {
             setRecording(false)
             setCompletedTake({
@@ -156,6 +205,16 @@ export function StreamingPage() {
               duration_s: data.duration_s || 0,
               cameras: data.cameras || Object.keys(cameras),
             })
+            setProcessingState({ status: 'idle', take_id: data.take_id })
+          } else if (data.type === 'processing_started') {
+            setProcessingState({ status: 'running', take_id: data.take_id })
+            setStudioError(null)
+          } else if (data.type === 'processing_completed') {
+            setProcessingState({ status: 'completed', take_id: data.take_id })
+          } else if (data.type === 'processing_error') {
+            const msg = data.error || '3D pipeline processing failed'
+            setProcessingState({ status: 'error', take_id: data.take_id, error: msg })
+            setStudioError(msg)
           }
         } catch {
           // ignore malformed message
@@ -163,6 +222,7 @@ export function StreamingPage() {
       }
 
       ws.onclose = () => {
+        if (disposed) return
         setWsConnected(false)
         reconnectTimeout = window.setTimeout(connect, 2000)
       }
@@ -170,8 +230,14 @@ export function StreamingPage() {
 
     connect()
     return () => {
-      clearTimeout(reconnectTimeout)
-      wsRef.current?.close()
+      disposed = true
+      if (reconnectTimeout !== undefined) window.clearTimeout(reconnectTimeout)
+      const ws = wsRef.current
+      wsRef.current = null
+      if (ws) {
+        ws.onclose = null
+        ws.close()
+      }
     }
   }, [wsUrl])
 
@@ -187,23 +253,36 @@ export function StreamingPage() {
 
   // Start / Stop recording actions
   const startRecording = useCallback(async () => {
+    setStudioError(null)
     try {
-      await fetch(`${API_URL}/api/live/recording/start`, {
+      const res = await fetch(`${API_URL}/api/live/recording/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          performer_height_m: performerHeightM,
+          performer,
+        }),
       })
+      if (!res.ok) {
+        setStudioError(await parseApiError(res, 'Failed to start recording'))
+      }
     } catch (e) {
-      console.error('Failed to start recording:', e)
+      setStudioError(e instanceof Error ? e.message : 'Failed to start recording')
     }
-  }, [])
+  }, [performerHeightM, performer])
 
   const stopRecording = useCallback(async () => {
+    setStudioError(null)
     try {
       const res = await fetch(`${API_URL}/api/live/recording/stop`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ auto_process: false }),
       })
+      if (!res.ok) {
+        setStudioError(await parseApiError(res, 'Failed to stop recording'))
+        return
+      }
       const data = await res.json()
       if (data.ok) {
         setCompletedTake({
@@ -211,19 +290,22 @@ export function StreamingPage() {
           duration_s: data.duration_s,
           cameras: data.cameras,
         })
+        setProcessingState({ status: 'idle', take_id: data.take_id })
+      } else {
+        setStudioError(data.error || 'Failed to stop recording')
       }
     } catch (e) {
-      console.error('Failed to stop recording:', e)
+      setStudioError(e instanceof Error ? e.message : 'Failed to stop recording')
     }
   }, [])
 
   const toggleRecording = useCallback(() => {
-    if (recording) {
+    if (recordingRef.current) {
       void stopRecording()
     } else {
       void startRecording()
     }
-  }, [recording, startRecording, stopRecording])
+  }, [startRecording, stopRecording])
 
   // Hybrid Clap Detector hook
   const { audioArmed, audioLevel } = useClapDetector({
@@ -235,7 +317,8 @@ export function StreamingPage() {
   // Keyboard shortcut: Press R to start/stop take
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       if (e.key === 'r' || e.key === 'R') {
         e.preventDefault()
         toggleRecording()
@@ -247,11 +330,14 @@ export function StreamingPage() {
 
   // Add Camera handler
   const handleAddCamera = async (camId: string, source: string | number, name: string) => {
-    await fetch(`${API_URL}/api/live/cameras/add`, {
+    const res = await fetch(`${API_URL}/api/live/cameras/add`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cam_id: camId, source, name }),
     })
+    if (!res.ok) {
+      throw new Error(await parseApiError(res, 'Failed to add camera'))
+    }
     wsRef.current?.send(JSON.stringify({ action: 'list_devices' }))
   }
 
@@ -259,13 +345,16 @@ export function StreamingPage() {
   const handleRemoveCamera = async (camId: string) => {
     browserIngest.stopStream(camId)
     try {
-      await fetch(`${API_URL}/api/live/cameras/remove`, {
+      const res = await fetch(`${API_URL}/api/live/cameras/remove`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cam_id: camId }),
       })
+      if (!res.ok) {
+        setStudioError(await parseApiError(res, `Failed to remove camera ${camId}`))
+      }
     } catch (e) {
-      console.error('Failed to remove camera on server:', e)
+      setStudioError(e instanceof Error ? e.message : 'Failed to remove camera on server')
     }
     setCameras((prev) => {
       const next = { ...prev }
@@ -276,21 +365,68 @@ export function StreamingPage() {
 
   // Engine switch handler
   const handleSwitchEngine = async (engine: string) => {
+    const prevEngine = modelEngine
+    setStudioError(null)
     setModelEngine(engine)
-    await fetch(`${API_URL}/api/live/model/engine`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_type: engine }),
-    })
+    try {
+      const res = await fetch(`${API_URL}/api/live/model/engine`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_type: engine }),
+      })
+      if (!res.ok) {
+        const msg = await parseApiError(res, `Failed to switch engine to ${engine}`)
+        setModelEngine(prevEngine)
+        setStudioError(msg)
+      }
+    } catch (e) {
+      setModelEngine(prevEngine)
+      setStudioError(e instanceof Error ? e.message : 'Failed to switch tracking engine')
+    }
   }
 
   // T-Pose recalibration handler
   const handleTriggerTPose = async () => {
-    await fetch(`${API_URL}/api/live/tpose/force`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
+    setStudioError(null)
+    try {
+      const res = await fetch(`${API_URL}/api/live/tpose/force`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_height_m: performerHeightM }),
+      })
+      if (!res.ok) {
+        setStudioError(await parseApiError(res, 'Failed to trigger T-pose calibration'))
+      }
+    } catch (e) {
+      setStudioError(e instanceof Error ? e.message : 'Failed to trigger T-pose calibration')
+    }
+  }
+
+  const handlePerformerHeightChange = (nextHeight: number) => {
+    const clamped = Math.max(1.0, Math.min(2.5, Number.isFinite(nextHeight) ? nextHeight : 1.75))
+    setPerformerHeightM(clamped)
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ action: 'set_performer_height', performer_height_m: clamped }))
+    }
+  }
+
+  const handleSmoothingChange = (nextVal: number) => {
+    setSmoothing(nextVal)
+    if (filterTimerRef.current !== null) {
+      window.clearTimeout(filterTimerRef.current)
+    }
+    filterTimerRef.current = window.setTimeout(() => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            action: 'set_filter',
+            enabled: true,
+            min_cutoff: nextVal,
+            beta: 0.15,
+          }),
+        )
+      }
+    }, 120)
   }
 
   // Process take handoff to pipeline
@@ -300,21 +436,46 @@ export function StreamingPage() {
     smoother: string,
   ) => {
     if (!completedTake) return
+    const targetTakeId = completedTake.take_id
+    setStudioError(null)
+    setProcessingState({ status: 'running', take_id: targetTakeId })
+
     const clapTimes: Record<string, number> = {}
     for (const cid of completedTake.cameras) {
       clapTimes[cid] = (offsets[cid] || 0) / 30.0
     }
 
-    await fetch(`${API_URL}/api/live/recording/process`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        take_id: completedTake.take_id,
-        performer_height_m: heightM,
-        smoother,
-        clap_times: clapTimes,
-      }),
-    })
+    try {
+      const res = await fetch(`${API_URL}/api/live/recording/process`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          take_id: targetTakeId,
+          performer_height_m: heightM,
+          smoother,
+          clap_times: clapTimes,
+        }),
+      })
+      if (!res.ok) {
+        const msg = await parseApiError(res, '3D motion processing failed')
+        setProcessingState({ status: 'error', take_id: targetTakeId, error: msg })
+        setStudioError(msg)
+        throw new Error(msg)
+      }
+      const data = await res.json()
+      if (!data?.ok) {
+        const msg = data?.error || '3D motion processing failed'
+        setProcessingState({ status: 'error', take_id: targetTakeId, error: msg })
+        setStudioError(msg)
+        throw new Error(msg)
+      }
+      setProcessingState({ status: 'completed', take_id: targetTakeId })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '3D motion processing failed'
+      setProcessingState({ status: 'error', take_id: targetTakeId, error: msg })
+      setStudioError(msg)
+      throw e instanceof Error ? e : new Error(msg)
+    }
   }
 
   // Merge backend broadcast cameras with active local browser camera streams
@@ -395,15 +556,31 @@ export function StreamingPage() {
               </label>
 
               <label className="field">
+                <span className="field__label">Performer Height (m)</span>
+                <span className="field__hint">Used for T-pose scale and 3D reconstruction.</span>
+                <input
+                  type="number"
+                  className="select"
+                  step="0.01"
+                  min="1.0"
+                  max="2.5"
+                  value={performerHeightM}
+                  onChange={(e) => handlePerformerHeightChange(parseFloat(e.target.value))}
+                />
+              </label>
+
+              <label className="field">
                 <span className="field__label">Tracking Engine</span>
-                <span className="field__hint">Switch between MediaPipe CPU and RTMPose GPU.</span>
+                <span className="field__hint">Switch between MediaPipe CPU and RTMPose ONNX.</span>
                 <select
                   className="select"
                   value={modelEngine}
                   onChange={(e) => handleSwitchEngine(e.target.value)}
                 >
                   <option value="mediapipe">MediaPipe (CPU Default · 33 Keypoints)</option>
-                  <option value="rtmpose">RTMPose (GPU Accelerated · DirectML)</option>
+                  <option value="rtmpose">
+                    RTMPose ({bestGpuDevice && bestGpuDevice !== 'cpu' ? `GPU Accelerated · ${bestGpuDevice}` : 'ONNX CPU Fallback'})
+                  </option>
                 </select>
               </label>
 
@@ -419,7 +596,7 @@ export function StreamingPage() {
                     value={smoothing}
                     style={rangeFill(smoothing, 0.5, 4.0)}
                     aria-label="Smoothing filter"
-                    onChange={(e) => setSmoothing(Number(e.target.value))}
+                    onChange={(e) => handleSmoothingChange(Number(e.target.value))}
                   />
                   <span className="slider__value">{smoothing.toFixed(1)}x</span>
                 </div>
@@ -697,6 +874,26 @@ export function StreamingPage() {
           </div>
         )}
 
+        {studioError && (
+          <div
+            className="alert"
+            role="alert"
+            style={{ borderColor: 'var(--pink)', color: 'var(--pink)' }}
+          >
+            <AlertIcon />
+            <span>{studioError}</span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="iconbtn"
+              aria-label="Dismiss studio error"
+              onClick={() => setStudioError(null)}
+            >
+              <CloseIcon size={16} />
+            </button>
+          </div>
+        )}
+
         {/* Post-Recording Option B Completion Card */}
         {completedTake && (
           <div
@@ -716,24 +913,56 @@ export function StreamingPage() {
             <div className="stack" style={{ gap: 2 }}>
               <strong>Take {completedTake.take_id} Recorded ({completedTake.duration_s}s)</strong>
               <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                Raw camera feeds encoded from live streams. Adjust camera sync if needed.
+                {processingState.take_id === completedTake.take_id && processingState.status === 'running'
+                  ? 'Processing 3D reconstruction and BVH export…'
+                  : processingState.take_id === completedTake.take_id && processingState.status === 'completed'
+                    ? '3D motion reconstruction and BVH export ready.'
+                    : processingState.take_id === completedTake.take_id && processingState.status === 'error'
+                      ? `Processing failed: ${processingState.error}`
+                      : 'Raw camera feeds encoded from live streams. Adjust camera sync if needed.'}
               </span>
             </div>
             <span className="spacer" />
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => setSyncModalOpen(true)}
-            >
-              Adjust Camera Sync
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary btn--sm"
-              onClick={() => handleProcessTake({}, 1.75, 'savgol')}
-            >
-              Process 3D Motion (BVH)
-            </button>
+            {processingState.take_id === completedTake.take_id && processingState.status === 'completed' ? (
+              <>
+                <a
+                  href={`${API_URL}/takes/${completedTake.take_id}/out3d.bvh`}
+                  download={`${completedTake.take_id}.bvh`}
+                  className="btn btn--primary btn--sm"
+                >
+                  Download BVH
+                </a>
+                <Link
+                  to={`/recordings/${completedTake.take_id}`}
+                  className="btn btn--ghost btn--sm"
+                >
+                  View Recording
+                </Link>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={processingState.take_id === completedTake.take_id && processingState.status === 'running'}
+                  onClick={() => setSyncModalOpen(true)}
+                >
+                  Adjust Camera Sync
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  disabled={processingState.take_id === completedTake.take_id && processingState.status === 'running'}
+                  onClick={() => {
+                    void handleProcessTake({}, performerHeightM, 'savgol').catch(() => {})
+                  }}
+                >
+                  {processingState.take_id === completedTake.take_id && processingState.status === 'running'
+                    ? 'Processing…'
+                    : 'Process 3D Motion (BVH)'}
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -826,6 +1055,7 @@ export function StreamingPage() {
           takeId={completedTake.take_id}
           duration={completedTake.duration_s}
           cameras={completedTake.cameras}
+          initialHeightM={performerHeightM}
           onProcess={handleProcessTake}
         />
       )}

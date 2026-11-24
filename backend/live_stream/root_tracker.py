@@ -136,13 +136,18 @@ class RootTracker:
 
         translated_joints = []
         for j in joints_3d:
+            x, y, z = j.get("x"), j.get("y"), j.get("z")
+            vis = j.get("visibility", 1.0)
+            if x is None or y is None or z is None or (vis is not None and vis <= 0.0):
+                translated_joints.append(dict(j))
+                continue
             translated_joints.append({
                 "index": j.get("index", 0),
                 "name": j.get("name", ""),
-                "x": round(float(j.get("x", 0.0)) + dx, 4),
-                "y": round(float(j.get("y", 0.0)) + dy, 4),
-                "z": round(float(j.get("z", 0.0)) + dz, 4),
-                "visibility": j.get("visibility", 1.0),
+                "x": round(float(x) + dx, 4),
+                "y": round(float(y) + dy, 4),
+                "z": round(float(z) + dz, 4),
+                "visibility": vis,
             })
 
         return translated_joints

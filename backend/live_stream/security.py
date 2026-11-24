@@ -182,7 +182,7 @@ def validate_camera_source(source_val: Any) -> Union[int, str]:
       - Non-negative integer (e.g. 0, 1 for local webcams)
       - Numeric string (e.g. "0", "1")
       - The keyword "websocket" (for browser/phone ingest)
-      - Explicit network stream URLs starting with rtsp://, http://, or https://
+      - Explicit network stream URLs starting with rtsp://, rtmp://, rtmps://, udp://, http://, or https://
     Arbitrary local file paths are strictly disallowed.
     """
     if isinstance(source_val, int):
@@ -197,7 +197,7 @@ def validate_camera_source(source_val: Any) -> Union[int, str]:
         if cleaned == "websocket":
             return "websocket"
         cleaned_lower = cleaned.lower()
-        if cleaned_lower.startswith(("rtsp://", "http://", "https://")):
+        if cleaned_lower.startswith(("rtsp://", "rtmp://", "rtmps://", "udp://", "http://", "https://")):
             return cleaned
         raise ValueError(
             f"Invalid camera source: '{source_val}'. Local file paths are not permitted as camera sources."

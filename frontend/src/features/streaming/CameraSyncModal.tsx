@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal } from '@/components/ui/Modal'
 
 interface Props {
@@ -7,6 +7,7 @@ interface Props {
   takeId: string
   duration: number
   cameras: string[]
+  initialHeightM?: number
   onProcess: (offsets: Record<string, number>, heightM: number, smoother: string) => Promise<void>
 }
 
@@ -16,6 +17,7 @@ export function CameraSyncModal({
   takeId,
   duration,
   cameras,
+  initialHeightM = 1.75,
   onProcess,
 }: Props) {
   // Offsets in frames relative to reference camera (cam 0)
@@ -27,10 +29,21 @@ export function CameraSyncModal({
     return init
   })
 
-  const [heightM, setHeightM] = useState(1.75)
+  const [heightM, setHeightM] = useState(initialHeightM)
   const [smoother, setSmoother] = useState('savgol')
   const [processing, setProcessing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const init: Record<string, number> = {}
+    cameras.forEach((cid) => {
+      init[cid] = 0
+    })
+    setOffsets(init)
+    setHeightM(initialHeightM)
+    setError(null)
+  }, [open, takeId, cameras, initialHeightM])
 
   if (!open) return null
 

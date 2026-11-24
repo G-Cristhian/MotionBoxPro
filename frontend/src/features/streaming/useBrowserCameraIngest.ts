@@ -117,6 +117,13 @@ export function useBrowserCameraIngest(sessionId = 'main') {
   // Start capturing and streaming a specific browser video device
   const startStream = useCallback(
     async (camId: string, deviceId: string, label: string) => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        return {
+          success: false,
+          error: 'Browser camera capture requires HTTPS or localhost.',
+        }
+      }
+
       // If already streaming this camId, stop first
       if (activeStreamsRef.current.has(camId)) {
         stopStream(camId)
@@ -235,6 +242,7 @@ export function useBrowserCameraIngest(sessionId = 'main') {
   const startMultipleDevices = useCallback(
     async (selectedList: Array<{ deviceId: string; label: string }>) => {
       const results: Array<{ deviceId: string; camId: string; success: boolean; error?: string }> = []
+      const reservedIds = new Set(activeStreamsRef.current.keys())
 
       for (let i = 0; i < selectedList.length; i++) {
         const item = selectedList[i]
@@ -247,7 +255,15 @@ export function useBrowserCameraIngest(sessionId = 'main') {
           }
         }
 
-        const camId = existingCamId || `cam_${activeStreamsRef.current.size + i}`
+        let camId = existingCamId
+        if (!camId) {
+          let nextIdx = 0
+          while (reservedIds.has(`cam_${nextIdx}`)) {
+            nextIdx++
+          }
+          camId = `cam_${nextIdx}`
+        }
+        reservedIds.add(camId)
         try {
           await startStream(camId, item.deviceId, item.label)
           results.push({ deviceId: item.deviceId, camId, success: true })

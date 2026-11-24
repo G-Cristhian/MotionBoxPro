@@ -1,7 +1,17 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { API_URL } from '@/lib/api'
 import { Modal } from '@/components/ui/Modal'
 import { QRCodeView } from '@/components/ui/QRCodeView'
 import type { BrowserVideoDevice } from './useBrowserCameraIngest'
+
+function newPhoneCamId(): string {
+  return `phone_${Math.floor(1000 + Math.random() * 9000)}`
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase()
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]'
+}
 
 interface Props {
   open: boolean
@@ -32,15 +42,45 @@ export function AddCameraModal({
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([])
   const [customIndex, setCustomIndex] = useState('')
   const [streamUrl, setStreamUrl] = useState('')
-  const [phoneCamId] = useState(() => `phone_${Math.floor(1000 + Math.random() * 9000)}`)
+  const [phoneCamId, setPhoneCamId] = useState(newPhoneCamId)
+  const [phoneOrigin, setPhoneOrigin] = useState(() => window.location.origin)
+  const [lanIps, setLanIps] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [scanning, setScanning] = useState(false)
 
-  // Auto scan browser devices on open or when browser tab is clicked
+  // Generate fresh phone camera ID & discover LAN IP when opening modal
   useEffect(() => {
-    if (open && tab === 'browser' && browserDevices.length === 0 && !scanning) {
+    if (!open) return
+    setPhoneCamId(newPhoneCamId())
+    let cancelled = false
+    fetch(`${API_URL}/api/live/network-info`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (cancelled || !info || !Array.isArray(info.lan_ips)) return
+        setLanIps(info.lan_ips)
+        if (isLoopbackHost(window.location.hostname) && info.lan_ips.length > 0) {
+          const port = window.location.port ? `:${window.location.port}` : ''
+          setPhoneOrigin(`${window.location.protocol}//${info.lan_ips[0]}${port}`)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const hasAutoScannedRef = useRef(false)
+
+  // Auto scan browser devices at most once per modal open on the browser tab
+  useEffect(() => {
+    if (!open) {
+      hasAutoScannedRef.current = false
+      return
+    }
+    if (tab === 'browser' && !hasAutoScannedRef.current && browserDevices.length === 0 && !scanning) {
+      hasAutoScannedRef.current = true
       setScanning(true)
       onScanBrowserDevices().finally(() => setScanning(false))
     }
@@ -49,7 +89,16 @@ export function AddCameraModal({
   if (!open) return null
 
   // Construct mobile ingestion URL
-  const phoneUrl = `${window.location.origin}/stream/cam?cam_id=${phoneCamId}&session=main`
+  const cleanOrigin = phoneOrigin.trim().replace(/\/+$/, '') || window.location.origin
+  const phoneUrl = `${cleanOrigin}/stream/cam?cam_id=${encodeURIComponent(phoneCamId)}&session=main`
+  const phonePointsToLoopback = (() => {
+    try {
+      return isLoopbackHost(new URL(phoneUrl).hostname)
+    } catch {
+      return false
+    }
+  })()
+  const phoneUsesPlainHttpLan = phoneUrl.startsWith('http://') && !phonePointsToLoopback
 
   const handleScan = async () => {
     setScanning(true)
@@ -127,10 +176,19 @@ export function AddCameraModal({
   }
 
   const copyPhoneLink = () => {
-    navigator.clipboard.writeText(phoneUrl).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
+    if (!navigator.clipboard?.writeText) {
+      setError('Clipboard copy requires HTTPS or localhost; copy the URL manually from the box above.')
+      return
+    }
+    navigator.clipboard
+      .writeText(phoneUrl)
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 2000)
+      })
+      .catch(() => {
+        setError('Unable to copy link automatically; copy the URL manually from the box above.')
+      })
   }
 
   const availableBrowserCams = browserDevices.filter((d) => !isStreamingDevice(d.deviceId))
@@ -408,11 +466,59 @@ export function AddCameraModal({
         {tab === 'phone' && (
           <div className="stack" style={{ gap: 14, alignItems: 'center', textAlign: 'center' }}>
             <p className="page-sub" style={{ margin: 0 }}>
-              Scan the QR code with your phone camera (iOS Safari or Android Chrome) to stream wirelessly.
-              Works over university and enterprise Wi-Fi networks with zero app installations.
+              Scan the QR code with your phone on the same Wi-Fi/LAN network (iOS Safari or Android Chrome) to stream wirelessly.
             </p>
 
+            {(phonePointsToLoopback || phoneUsesPlainHttpLan) && (
+              <div
+                role="status"
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '10px 12px',
+                  borderRadius: 'var(--r-md)',
+                  border: '1px solid var(--amber, #f59e0b)',
+                  background: 'var(--surface-2)',
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                }}
+              >
+                {phonePointsToLoopback && (
+                  <div>
+                    <strong>Localhost URL:</strong> Phones cannot reach <code>localhost</code>. Enter your computer&apos;s LAN IP address below
+                    {lanIps.length > 0 ? ` (detected: ${lanIps.join(', ')})` : ''}.
+                  </div>
+                )}
+                {phoneUsesPlainHttpLan && (
+                  <div>
+                    <strong>HTTPS required on phones:</strong> Mobile browsers block camera access over plain <code>http://</code> LAN URLs.
+                    Serve the Studio over <code>https://</code> (or a local TLS proxy/tunnel) before scanning.
+                  </div>
+                )}
+              </div>
+            )}
+
             <QRCodeView text={phoneUrl} size={190} />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+              <input
+                type="text"
+                aria-label="Studio base URL for phone"
+                className="select mono"
+                value={phoneOrigin}
+                onChange={(e) => setPhoneOrigin(e.target.value)}
+                placeholder="https://192.168.1.x:5173"
+                style={{ fontSize: 12.5 }}
+              />
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setPhoneCamId(newPhoneCamId())}
+                title="Generate a fresh camera ID for another phone"
+              >
+                New ID
+              </button>
+            </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
               <input
@@ -420,7 +526,7 @@ export function AddCameraModal({
                 readOnly
                 className="select mono"
                 value={phoneUrl}
-                style={{ fontSize: 13, background: 'var(--surface-2)' }}
+                style={{ fontSize: 12.5, background: 'var(--surface-2)' }}
               />
               <button
                 type="button"
@@ -436,7 +542,7 @@ export function AddCameraModal({
         {tab === 'network' && (
           <div className="stack" style={{ gap: 14 }}>
             <p className="page-sub" style={{ margin: 0 }}>
-              Enter an RTSP or HTTP video stream URL (e.g. IP Camera or OBS Virtual Stream).
+              Enter an RTSP, RTMP, UDP, or HTTP video stream URL (e.g. IP Camera or OBS Virtual Stream).
             </p>
 
             <input
