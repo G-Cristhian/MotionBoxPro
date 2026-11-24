@@ -643,3 +643,162 @@ def test_session_token_and_stream_token(client, monkeypatch):
         assert resp.get("type") == "pong"
 
 
+def test_process_take_sync_offsets_mapping_dict_and_list(tmp_path, monkeypatch):
+    """
+    Verifies that process_take correctly maps camera frame offsets / clap times
+    by camera ID and registered metadata order, rather than arbitrary filename sorting.
+    """
+    import numpy as np
+    recorder = LiveRecorder(base_output_dir=tmp_path / "sync_test_recs")
+    active_cams = {
+        "cam_z": {"name": "Camera Z", "source": 0, "width": 320, "height": 240, "fps": 30.0},
+        "cam_a": {"name": "Camera A", "source": 1, "width": 320, "height": 240, "fps": 30.0},
+    }
+
+    start_res = recorder.start_recording(take_id="sync_take_01", active_cameras=active_cams)
+    assert start_res["ok"] is True
+
+    # Record 5 dummy frames for both cameras
+    for f in range(5):
+        t = f / 30.0
+        frame = np.full((240, 320, 3), 50, dtype=np.uint8)
+        recorder.record_camera_frame("cam_z", frame, recorder.start_time + t)
+        recorder.record_camera_frame("cam_a", frame, recorder.start_time + t)
+
+    stop_res = recorder.stop_recording()
+    assert stop_res["ok"] is True
+
+    captured_calls = []
+
+    def mock_run_pipeline(*args, **kwargs):
+        captured_calls.append(kwargs)
+        Path(kwargs["out_path"]).touch()
+        Path(kwargs["out_path"]).with_suffix(".bvh").touch()
+
+    import mocap_pipeline.run_pipeline
+    monkeypatch.setattr(mocap_pipeline.run_pipeline, "run", mock_run_pipeline)
+
+    # 1. Test dict mapping: cam_z -> 0.5, cam_a -> 0.1
+    recorder.process_take(
+        take_id="sync_take_01",
+        clap_times={"cam_z": 0.5, "cam_a": 0.1},
+    )
+    assert len(captured_calls) == 1
+    call1 = captured_calls[0]
+    v_stems1 = [Path(p).stem for p in call1["video_paths"]]
+    claps1 = call1["clap_times"]
+    assert len(v_stems1) == 2
+    for stem, c in zip(v_stems1, claps1):
+        if stem == "cam_z":
+            assert c == 0.5
+        elif stem == "cam_a":
+            assert c == 0.1
+
+    # 2. Test list mapping: [0.5, 0.1] corresponding to registered order ["cam_z", "cam_a"]
+    captured_calls.clear()
+    recorder.process_take(
+        take_id="sync_take_01",
+        clap_times=[0.5, 0.1],
+    )
+    assert len(captured_calls) == 1
+    call2 = captured_calls[0]
+    v_stems2 = [Path(p).stem for p in call2["video_paths"]]
+    claps2 = call2["clap_times"]
+    assert len(v_stems2) == 2
+    for stem, c in zip(v_stems2, claps2):
+        if stem == "cam_z":
+            assert c == 0.5
+        elif stem == "cam_a":
+            assert c == 0.1
+
+
+def test_disconnected_and_offline_cameras_excluded_from_take(tmp_path, client, monkeypatch):
+    """
+    Verifies that disconnected and offline cameras do not join subsequent takes.
+    """
+    from live_stream import live_router
+
+    recorder = LiveRecorder(base_output_dir=tmp_path / "offline_cams_rec")
+    active_cams = {
+        "cam_online": {"name": "Online Cam", "source": 0, "status": "running", "width": 320, "height": 240},
+        "cam_offline": {"name": "Offline Cam", "source": 1, "status": "offline", "width": 320, "height": 240},
+        "cam_error": {"name": "Error Cam", "source": 2, "status": "error", "width": 320, "height": 240},
+    }
+
+    # start_recording excludes offline and error cameras
+    res = recorder.start_recording(take_id="take_online_only", active_cameras=active_cams)
+    assert res["cameras"] == ["cam_online"]
+    assert "cam_offline" not in recorder.writers
+    assert "cam_error" not in recorder.writers
+
+    recorder.stop_recording()
+
+    # REST endpoint /api/live/recording/start also excludes offline cameras
+    monkeypatch.setattr(live_router, "live_recorder", recorder)
+    live_router.camera_manager.shutdown_all()
+    # Add an offline camera worker
+    live_router.camera_manager.add_camera("test_off", source="websocket", name="Off Cam")
+    w = live_router.camera_manager.get_camera("test_off")
+    assert w is not None
+    w.status = "offline"
+
+    # Start recording endpoint should fail if only offline camera exists
+    r = client.post("/api/live/recording/start", json={})
+    assert r.status_code == 400
+    assert "No active cameras" in r.json()["detail"]
+
+
+def test_zero_frame_camera_pruned_and_clap_mismatch_handled(tmp_path, monkeypatch):
+    """
+    Verifies that:
+    1. If a camera wrote 0 frames, it is pruned from completed take metadata.
+    2. If there are more clap times than videos (e.g. from disconnected cameras),
+       process_take gracefully handles the mismatch without crashing.
+    """
+    import numpy as np
+    recorder = LiveRecorder(base_output_dir=tmp_path / "zero_frame_test")
+    active_cams = {
+        "cam_active1": {"name": "Active 1", "source": 0, "width": 320, "height": 240, "fps": 30.0},
+        "cam_active2": {"name": "Active 2", "source": 1, "width": 320, "height": 240, "fps": 30.0},
+        "cam_ghost": {"name": "Ghost Cam", "source": 2, "width": 320, "height": 240, "fps": 30.0},
+    }
+
+    start_res = recorder.start_recording(take_id="prune_take_01", active_cameras=active_cams)
+    assert start_res["ok"] is True
+
+    # Record frames for active cameras only, 0 frames for cam_ghost
+    for f in range(5):
+        t = f / 30.0
+        frame = np.full((240, 320, 3), 60, dtype=np.uint8)
+        recorder.record_camera_frame("cam_active1", frame, recorder.start_time + t)
+        recorder.record_camera_frame("cam_active2", frame, recorder.start_time + t)
+
+    stop_res = recorder.stop_recording()
+    assert stop_res["ok"] is True
+    # cam_ghost must be pruned
+    assert "cam_ghost" not in stop_res["cameras"]
+    assert set(stop_res["cameras"]) == {"cam_active1", "cam_active2"}
+
+    # Simulate client sending clap_times with 3 items (including ghost camera)
+    captured_calls = []
+
+    def mock_run_pipeline(*args, **kwargs):
+        captured_calls.append(kwargs)
+        Path(kwargs["out_path"]).touch()
+        Path(kwargs["out_path"]).with_suffix(".bvh").touch()
+
+    import mocap_pipeline.run_pipeline
+    monkeypatch.setattr(mocap_pipeline.run_pipeline, "run", mock_run_pipeline)
+
+    # 3 clap times for 2 videos
+    recorder.process_take(
+        take_id="prune_take_01",
+        clap_times=[0.1, 0.2, 0.3],
+    )
+    assert len(captured_calls) == 1
+    call = captured_calls[0]
+    # Length of clap_times passed to mocap_pipeline must match number of videos (2)
+    assert len(call["clap_times"]) == len(call["video_paths"]) == 2
+
+
+

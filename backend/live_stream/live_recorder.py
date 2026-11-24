@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple, Union
 
 import secrets
 import cv2
@@ -214,6 +214,12 @@ class LiveRecorder:
 
             # Pre-validate active camera IDs before mutating filesystem state
             active_cameras = active_cameras or {}
+            # Exclude offline, stopped, or error cameras from recording
+            active_cameras = {
+                cid: s for cid, s in active_cameras.items()
+                if s.get("status") not in ("offline", "error", "stopped")
+            }
+
             for cid in active_cameras.keys():
                 validate_safe_id(cid, field_name="cam_id")
                 video_file = (target_dir / f"{cid}.mp4").resolve()
@@ -359,11 +365,32 @@ class LiveRecorder:
                     self.camera_metadata[cid]["video_file"] = str(writer.file_path)
                     self.camera_metadata[cid]["frames_written"] = writer.frames_written
 
+            # Identify cameras that actually wrote frames and generated valid video files
+            valid_cameras = [
+                cid for cid, w in self.writers.items()
+                if w.frames_written > 0 and w.file_path.exists()
+            ]
+            if valid_cameras:
+                self.camera_metadata = {
+                    cid: meta for cid, meta in self.camera_metadata.items()
+                    if cid in valid_cameras
+                }
+                self.frame_counts = {
+                    cid: count for cid, count in self.frame_counts.items()
+                    if cid in valid_cameras
+                }
+
             take_id = self.current_take_id
             take_dir = self.current_take_dir
 
             self._save_take_info("completed")
             logger.info(f"Stopped recording take '{take_id}': duration {duration}s, frames: {self.frame_counts}")
+
+            ret_cameras = valid_cameras if valid_cameras else list(self.writers.keys())
+            ret_video_paths = [
+                str(self.writers[cid].file_path) for cid in ret_cameras
+                if cid in self.writers and self.writers[cid].file_path.exists()
+            ]
 
             return {
                 "ok": True,
@@ -371,8 +398,8 @@ class LiveRecorder:
                 "take_dir": str(take_dir),
                 "duration_s": duration,
                 "frame_counts": dict(self.frame_counts),
-                "cameras": list(self.writers.keys()),
-                "video_paths": [str(w.file_path) for w in self.writers.values()],
+                "cameras": ret_cameras,
+                "video_paths": ret_video_paths,
             }
 
     def _save_take_info(self, status: str):
@@ -419,7 +446,7 @@ class LiveRecorder:
         calibration_path: Optional[str] = None,
         performer_height_m: float = 1.75,
         smoother: str = "savgol",
-        clap_times: Optional[List[float]] = None,
+        clap_times: Optional[Union[List[float], Dict[str, float]]] = None,
     ) -> Dict[str, Any]:
         """
         Processes recorded footage the same way as mocap_pipeline and exports it as a BVH file.
@@ -447,10 +474,35 @@ class LiveRecorder:
             # Discover video files in take directory
             video_extensions = (".mp4", ".avi", ".mov", ".mkv")
             found_videos = [p for p in take_dir.iterdir() if p.suffix.lower() in video_extensions]
-            found_videos.sort()
-
             if not found_videos:
                 raise FileNotFoundError(f"No video files found in take directory {take_dir}")
+
+            # Order videos according to registered take cameras metadata if available, else sorted
+            take_cameras = list(take_info.get("cameras", {}).keys()) if isinstance(take_info.get("cameras"), dict) else []
+            if take_cameras:
+                cam_order = {cid: idx for idx, cid in enumerate(take_cameras)}
+                found_videos.sort(key=lambda p: (cam_order.get(p.stem, 9999), p.name))
+            else:
+                found_videos.sort()
+
+            # Map clap times / frame sync offsets per video
+            if isinstance(clap_times, dict):
+                clap_times_sync = [float(clap_times.get(v.stem, 0.0)) for v in found_videos]
+            elif isinstance(clap_times, list):
+                if take_cameras and len(clap_times) == len(take_cameras):
+                    mapping = {cid: float(t) for cid, t in zip(take_cameras, clap_times)}
+                    clap_times_sync = [mapping.get(v.stem, 0.0) for v in found_videos]
+                elif len(clap_times) == len(found_videos):
+                    clap_times_sync = [float(t) for t in clap_times]
+                elif take_cameras:
+                    mapping = {cid: float(t) for cid, t in zip(take_cameras, clap_times)}
+                    clap_times_sync = [mapping.get(v.stem, 0.0) for v in found_videos]
+                else:
+                    clap_times_sync = [float(t) for t in clap_times[:len(found_videos)]]
+                    while len(clap_times_sync) < len(found_videos):
+                        clap_times_sync.append(0.0)
+            else:
+                clap_times_sync = [0.0] * len(found_videos)
 
             logger.info(f"Processing take '{target_id}' with {len(found_videos)} video(s)...")
 
@@ -479,7 +531,6 @@ class LiveRecorder:
                             cal_to_use = str(default_cal)
 
                     video_paths_str = [str(v) for v in found_videos]
-                    clap_times_sync = clap_times if clap_times is not None else [0.0] * len(found_videos)
 
                     run_pipeline_stages(
                         video_paths=video_paths_str,

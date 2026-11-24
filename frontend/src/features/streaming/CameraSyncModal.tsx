@@ -63,7 +63,7 @@ export function CameraSyncModal({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         <p className="page-sub" style={{ margin: 0 }}>
           Fine-tune the synchronization between camera tracks before running full 3D reconstruction.
-          Clap detection has aligned the tracks automatically; nudge individual camera frames if needed.
+          Live camera streams are captured simultaneously; nudge individual camera frames if needed to account for stream latency.
         </p>
 
         <div className="stack" style={{ gap: 14 }}>

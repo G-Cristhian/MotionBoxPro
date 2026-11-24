@@ -10,7 +10,7 @@ import base64
 import json
 import logging
 import time
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Union
 from pathlib import Path
 
 import cv2
@@ -104,7 +104,7 @@ class StopRecordingRequest(BaseModel):
     auto_process: bool = False
     performer_height_m: Optional[float] = 1.75
     smoother: Optional[str] = "savgol"
-    clap_times: Optional[List[float]] = None
+    clap_times: Optional[Union[List[float], Dict[str, float]]] = None
 
 
 class ProcessTakeRequest(BaseModel):
@@ -112,7 +112,7 @@ class ProcessTakeRequest(BaseModel):
     performer_height_m: Optional[float] = 1.75
     smoother: Optional[str] = "savgol"
     calibration_path: Optional[str] = None
-    clap_times: Optional[List[float]] = None
+    clap_times: Optional[Union[List[float], Dict[str, float]]] = None
 
 
 class TPoseResetRequest(BaseModel):
@@ -321,7 +321,11 @@ async def start_recording_endpoint(req: StartRecordingRequest = Body(default_fac
             validate_safe_id(take_id, field_name="take_id")
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-    active_cams = camera_manager.get_all_snapshots()
+    all_snaps = camera_manager.get_all_snapshots()
+    active_cams = {
+        cid: s for cid, s in all_snaps.items()
+        if s.get("status") not in ("offline", "error", "stopped")
+    }
     if not active_cams:
         raise HTTPException(status_code=400, detail="No active cameras available to record")
 

@@ -137,6 +137,14 @@ export function StreamingPage() {
             if (data.recording?.is_recording !== undefined) {
               setRecording(data.recording.is_recording)
             }
+          } else if (data.type === 'camera_removed') {
+            if (data.cam_id) {
+              setCameras((prev) => {
+                const next = { ...prev }
+                delete next[data.cam_id]
+                return next
+              })
+            }
           } else if (data.type === 'recording_started') {
             setRecording(true)
             setElapsed(0)
@@ -292,7 +300,10 @@ export function StreamingPage() {
     smoother: string,
   ) => {
     if (!completedTake) return
-    const clapTimes = completedTake.cameras.map((cid) => (offsets[cid] || 0) / 30.0)
+    const clapTimes: Record<string, number> = {}
+    for (const cid of completedTake.cameras) {
+      clapTimes[cid] = (offsets[cid] || 0) / 30.0
+    }
 
     await fetch(`${API_URL}/api/live/recording/process`, {
       method: 'POST',
@@ -705,7 +716,7 @@ export function StreamingPage() {
             <div className="stack" style={{ gap: 2 }}>
               <strong>Take {completedTake.take_id} Recorded ({completedTake.duration_s}s)</strong>
               <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                Raw camera feeds encoded. Cameras automatically synchronized at clap frame.
+                Raw camera feeds encoded from live streams. Adjust camera sync if needed.
               </span>
             </div>
             <span className="spacer" />

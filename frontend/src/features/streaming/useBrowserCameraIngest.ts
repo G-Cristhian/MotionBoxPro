@@ -96,6 +96,11 @@ export function useBrowserCameraIngest(sessionId = 'main') {
       setDevices((prev) =>
         prev.map((d) => (d.deviceId === entry.deviceId ? { ...d, inUse: false } : d)),
       )
+      void fetch(`${API_URL}/api/live/cameras/remove`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cam_id: camId }),
+      }).catch(() => {})
     }
   }, [])
 
@@ -150,6 +155,18 @@ export function useBrowserCameraIngest(sessionId = 'main') {
         const canvas = document.createElement('canvas')
         const wsUrl = `${wsBaseUrl}/${camId}?name=${encodeURIComponent(label)}`
         const ws = new WebSocket(wsUrl)
+
+        ws.onclose = () => {
+          stopStream(camId)
+        }
+        ws.onerror = () => {
+          stopStream(camId)
+        }
+        stream.getVideoTracks().forEach((track) => {
+          track.onended = () => {
+            stopStream(camId)
+          }
+        })
 
         let animId = 0
         let lastSend = 0
