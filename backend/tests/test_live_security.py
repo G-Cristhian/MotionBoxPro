@@ -32,6 +32,28 @@ def client():
         yield c
 
 
+class MockDetector:
+    """Mock detector to prevent MediaPipe / RTMPose background runtime initialization in unit tests."""
+    def __init__(self, model_type="mediapipe", variant="full", device="cpu"):
+        self.model_name = model_type
+        self.model_variant = variant
+        self.device = device or "cpu"
+
+    def detect(self, rgb_frame, frame_ms):
+        return [], []
+
+    def close(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def mock_live_detector(monkeypatch):
+    monkeypatch.setattr(
+        "live_stream.camera_stream.create_live_detector",
+        lambda model_type="mediapipe", variant="full", device="auto": MockDetector(model_type, variant, device),
+    )
+
+
 # ==============================================================================
 # 1. WebSocket Origin and Session Security
 # ==============================================================================
@@ -204,17 +226,43 @@ def test_live_recorder_rejects_cam_id_traversal(tmp_path):
         recorder.record_camera_frame("../cam_bad", mock_frame, 0.0)
 
 
-def test_calibration_load_rejects_path_traversal(client):
-    """POST /api/live/calibration/load rejects paths attempting to read arbitrary files."""
-    # Attempt to load outside file
+def test_calibration_load_rejects_path_traversal(client, tmp_path):
+    """
+    POST /api/live/calibration/load rejects paths attempting to read arbitrary files.
+    Uses a valid rig file placed outside base_dir to guarantee the test fails if
+    validate_calibration_path is removed or bypassed.
+    """
+    from mocap_pipeline.io import save_rig
+    from tests.conftest import make_rig
+    from live_stream import live_router
+
+    # Create a valid calibration file outside the live_recorder.base_dir
+    output_dir = tmp_path / "app_output"
+    output_dir.mkdir()
+    live_router.live_recorder.base_dir = output_dir
+
+    outside_file = tmp_path / "valid_outside_rig.json"
+    rig = make_rig()
+    save_rig(rig, str(outside_file))
+    assert outside_file.exists()
+
+    # 1. Direct unit test of validate_calibration_path
+    with pytest.raises(ValueError, match="Calibration path traversal detected"):
+        validate_calibration_path(str(outside_file), output_dir)
+
+    with pytest.raises(ValueError, match="not found or not a JSON file"):
+        validate_calibration_path("non_existent.json", output_dir)
+
+    # 2. Endpoint check with valid external JSON (fails with 200 if security check removed)
     res = client.post(
         "/api/live/calibration/load",
-        json={"path": "../../../../etc/passwd"},
+        json={"path": str(outside_file)},
         headers={"Origin": "http://localhost:5173"},
     )
     assert res.status_code == 400
+    assert "traversal detected" in res.json().get("detail", "").lower() or "outside output directory" in res.json().get("detail", "").lower()
 
-    # Non-json file
+    # 3. Non-json file
     res2 = client.post(
         "/api/live/calibration/load",
         json={"path": "/etc/passwd"},
@@ -257,3 +305,186 @@ def test_camera_source_allows_valid_types():
     assert validate_camera_source("rtsp://192.168.1.10:554/live") == "rtsp://192.168.1.10:554/live"
     assert validate_camera_source("http://192.168.1.10:8080/video") == "http://192.168.1.10:8080/video"
     assert validate_camera_source("https://example.com/stream.m3u8") == "https://example.com/stream.m3u8"
+
+
+# ==============================================================================
+# 5. Live Router WebSockets & Phone Ingest Path (live_router.py:416, :536)
+# ==============================================================================
+
+def test_websocket_live_desktop_actions(client):
+    """
+    Tests live_router.py:416 handle_desktop_ws message protocol:
+    init, list_devices, set_filter, and ping.
+    """
+    import json
+    with client.websocket_connect("/ws/live", headers={"origin": "http://localhost:5173"}) as ws:
+        # 1. Init payload
+        init_data = ws.receive_json()
+        assert init_data.get("type") == "init"
+        assert "connections" in init_data
+        assert "landmark_names" in init_data
+        assert "devices" in init_data
+        assert "model_type" in init_data
+        assert "tpose" in init_data
+
+        # 2. Ping
+        ws.send_text(json.dumps({"action": "ping"}))
+        pong = ws.receive_json()
+        assert pong.get("type") == "pong"
+        assert "time" in pong
+
+        # 3. List devices
+        ws.send_text(json.dumps({"action": "list_devices"}))
+        devs = ws.receive_json()
+        assert devs.get("type") == "devices"
+        assert "devices" in devs
+
+        # 4. Set filter preset
+        ws.send_text(json.dumps({"action": "set_filter", "enabled": True, "preset": "fast"}))
+        f_resp = ws.receive_json()
+        assert f_resp.get("type") == "filter_updated"
+        assert f_resp.get("enabled") is True
+        assert f_resp.get("preset") == "fast"
+
+
+def test_websocket_phone_ingest_and_phone_path(client):
+    """
+    Tests live_router.py:536 handle_phone_ingest_ws and phone virtual camera path:
+    auto-adds virtual worker, receives JPEG frames, handles metadata, and sets offline on disconnect.
+    """
+    import json
+    import cv2
+    import numpy as np
+    from live_stream import live_router
+
+    cam_id = "phone_ingest_test"
+    with client.websocket_connect(f"/ws/live/ingest/main/{cam_id}", headers={"origin": "http://localhost:5173"}) as ws:
+        worker = live_router.camera_manager.get_camera(cam_id)
+        assert worker is not None
+        assert worker.is_virtual is True
+
+        # Send control metadata to rename phone
+        ws.send_text(json.dumps({"action": "set_name", "name": "Studio iPhone 15"}))
+
+        # Send binary JPEG frame over the phone path
+        dummy_frame = np.full((240, 320, 3), 110, dtype=np.uint8)
+        ok, encoded = cv2.imencode(".jpg", dummy_frame)
+        assert ok is True
+        ws.send_bytes(encoded.tobytes())
+
+        # Sync with ping to ensure message processing
+        ws.send_text(json.dumps({"action": "ping"}))
+        pong = ws.receive_json()
+        assert pong.get("type") == "pong"
+
+        # Verify virtual worker updated from ingested frame
+        assert worker.name == "Studio iPhone 15"
+        assert worker.frame_width == 320
+        assert worker.frame_height == 240
+        assert worker.status == "running"
+
+        snap = worker.get_snapshot()
+        assert snap["error"] is None
+        assert snap["name"] == "Studio iPhone 15"
+
+    # On disconnect, worker transitions to offline
+    import time
+    for _ in range(30):
+        if worker.status == "offline":
+            break
+        time.sleep(0.02)
+    assert worker.status == "offline"
+
+
+# ==============================================================================
+# 6. Website live_recorder.py (start, stop, process take, and endpoints)
+# ==============================================================================
+
+def test_live_recorder_start_stop_process_lifecycle(tmp_path):
+    """
+    Tests website copy of live_recorder.py:
+    start_recording, frame and 3D pose trajectory ingestion, stop_recording,
+    process_take BVH/JSON export, and listing.
+    """
+    import numpy as np
+    from tests.synthetic_scene import pose_at
+    from live_stream.live_recorder import CameraVideoWriter
+
+    # Video writer test
+    video_path = tmp_path / "test_writer.mp4"
+    writer = CameraVideoWriter(video_path, fps=30.0, width=320, height=240)
+    for _ in range(10):
+        writer.write_frame(np.full((240, 320, 3), 90, dtype=np.uint8))
+    writer.close()
+    assert video_path.exists()
+    assert writer.frames_written == 10
+
+    # Live recorder lifecycle
+    recorder = LiveRecorder(base_output_dir=tmp_path / "recordings")
+    active_cams = {
+        "cam0": {"name": "Camera 0", "source": 0, "width": 320, "height": 240, "fps": 30.0},
+        "cam1": {"name": "Camera 1", "source": 1, "width": 320, "height": 240, "fps": 30.0},
+    }
+
+    start_res = recorder.start_recording(take_id="rec_take_01", active_cameras=active_cams)
+    assert start_res["ok"] is True
+    assert recorder.is_recording is True
+
+    take_dir = Path(start_res["take_dir"])
+    assert take_dir.exists()
+
+    for f in range(20):
+        t = f / 30.0
+        frame0 = np.full((240, 320, 3), 40 + f, dtype=np.uint8)
+        frame1 = np.full((240, 320, 3), 70 + f, dtype=np.uint8)
+        raw_pts = pose_at(t)
+        joints_3d = [
+            {"index": j, "x": float(raw_pts[j, 0]), "y": float(raw_pts[j, 1]), "z": float(raw_pts[j, 2]), "visibility": 1.0}
+            for j in range(33)
+        ]
+        recorder.record_camera_frame("cam0", frame0, recorder.start_time + t, world_landmarks_3d=joints_3d)
+        recorder.record_camera_frame("cam1", frame1, recorder.start_time + t, world_landmarks_3d=joints_3d)
+        recorder.record_live_pose_3d(joints_3d, recorder.start_time + t)
+
+    stop_res = recorder.stop_recording()
+    assert stop_res["ok"] is True
+    assert recorder.is_recording is False
+    assert (take_dir / "cam0.mp4").exists()
+    assert (take_dir / "cam1.mp4").exists()
+    assert (take_dir / "take_info.json").exists()
+
+    proc_res = recorder.process_take(take_id="rec_take_01", performer_height_m=1.75, smoother="savgol")
+    assert proc_res["ok"] is True
+    assert proc_res["bvh_exists"] is True
+    assert Path(proc_res["bvh_path"]).exists()
+    assert Path(proc_res["json_path"]).exists()
+
+    takes = recorder.list_recordings()
+    assert len(takes) >= 1
+    assert any(t["take_id"] == "rec_take_01" and t["has_bvh"] for t in takes)
+
+
+def test_recording_rest_endpoints(client, tmp_path, monkeypatch):
+    """Tests /api/live/recording REST endpoints for status and listing."""
+    from live_stream import live_router
+
+    test_rec = LiveRecorder(base_output_dir=tmp_path / "server_recs")
+    monkeypatch.setattr(live_router, "live_recorder", test_rec)
+    live_router.camera_manager.set_recorder(test_rec)
+
+    # Health status includes recording info
+    res = client.get("/api/live/health")
+    assert res.status_code == 200
+    assert "recording" in res.json()
+    assert res.json()["recording"]["is_recording"] is False
+
+    # Status endpoint
+    status_res = client.get("/api/live/recording/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["is_recording"] is False
+
+    # Recordings list endpoint
+    list_res = client.get("/api/live/recordings")
+    assert list_res.status_code == 200
+    assert "takes" in list_res.json()
+

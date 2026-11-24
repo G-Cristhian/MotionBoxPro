@@ -595,12 +595,13 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
                     pass
     except WebSocketDisconnect:
         logger.info(f"Mobile camera '{cam_id}' disconnected")
+    except Exception as e:
+        logger.warning(f"Error on mobile camera ingest for '{cam_id}': {e}")
+    finally:
         worker = camera_manager.get_camera(cam_id)
         if worker:
             worker.status = "offline"
             worker.error_message = "Phone camera disconnected"
-    except Exception as e:
-        logger.warning(f"Error on mobile camera ingest for '{cam_id}': {e}")
 
 
 # ==============================================================================
