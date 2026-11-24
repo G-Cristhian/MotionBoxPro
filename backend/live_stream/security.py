@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import threading
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -34,6 +35,8 @@ def is_allowed_origin(origin: Optional[str]) -> bool:
     Non-browser clients (Electron, native curl/scripts) don't send Origin header,
     so origin is None.
     Browsers always send Origin for cross-origin requests and WebSockets.
+    Supports '*' in MOCAP_CORS_ORIGINS to allow any non-null origin (useful when
+    the UI is served over LAN via VITE_API_URL).
     """
     if origin is None:
         return True
@@ -44,7 +47,7 @@ def is_allowed_origin(origin: Optional[str]) -> bool:
 
     raw_origins = os.getenv("MOCAP_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
     allowed_list = [o.strip() for o in raw_origins.split(",") if o.strip()]
-    if origin_str in allowed_list:
+    if "*" in allowed_list or origin_str in allowed_list:
         return True
 
     try:
@@ -59,9 +62,66 @@ def is_allowed_origin(origin: Optional[str]) -> bool:
     return False
 
 
+def extract_hostname(host_header: Optional[str]) -> str:
+    """Extracts the hostname portion from a Host header (stripping port and brackets)."""
+    if not host_header:
+        return ""
+    host = host_header.strip()
+    if host.startswith("["):
+        end = host.find("]")
+        if end != -1:
+            return host[1:end].lower()
+    return host.split(":")[0].strip().lower()
+
+
+def is_allowed_host(host_header: Optional[str]) -> bool:
+    """
+    Validates whether the Host header matches localhost or configured origins,
+    preventing DNS rebinding attacks on live streaming/recording endpoints.
+    """
+    if not host_header:
+        return False
+
+    hostname = extract_hostname(host_header)
+    if not hostname:
+        return False
+
+    # Standard loopback and testclient hosts
+    if hostname in ("localhost", "127.0.0.1", "::1", "testserver"):
+        return True
+
+    raw_origins = os.getenv("MOCAP_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
+    allowed_list = [o.strip() for o in raw_origins.split(",") if o.strip()]
+
+    # Wildcard allows all hosts
+    if "*" in allowed_list:
+        return True
+
+    for origin in allowed_list:
+        try:
+            parsed = urlparse(origin if "://" in origin else f"http://{origin}")
+            if parsed.hostname and hostname == parsed.hostname.lower():
+                return True
+        except Exception:
+            continue
+
+    return False
+
+
+def verify_host(request: Request) -> None:
+    """
+    FastAPI dependency that validates the Host header against permitted hosts.
+    Protects against DNS rebinding attacks on live routes.
+    """
+    host = request.headers.get("host")
+    if not is_allowed_host(host):
+        logger.warning(f"Rejected request with forbidden host: {host}")
+        raise HTTPException(status_code=403, detail="Forbidden host")
+
+
 def register_session(session_id: str) -> bool:
     """Registers an active session ID."""
-    if not session_id or not SAFE_ID_RE.match(session_id):
+    if not session_id or not SAFE_ID_RE.fullmatch(session_id):
         return False
     with _session_lock:
         ACTIVE_SESSIONS.add(session_id)
@@ -74,17 +134,41 @@ def unregister_session(session_id: str) -> None:
         ACTIVE_SESSIONS.discard(session_id)
 
 
-def is_valid_session(session_id: str) -> bool:
-    """Validates that a session_id is well-formed and actively registered."""
-    if not session_id or not SAFE_ID_RE.match(session_id):
+def create_session(session_id: Optional[str] = None) -> str:
+    """
+    Creates and registers a dynamic session token.
+    Provides secure, unguessable tokens for wireless camera phone ingestion.
+    """
+    sid = session_id or secrets.token_hex(16)
+    validate_safe_id(sid, field_name="session_id")
+    with _session_lock:
+        ACTIVE_SESSIONS.add(sid)
+    return sid
+
+
+def is_valid_session(session_id: str, token: Optional[str] = None) -> bool:
+    """
+    Validates that a session_id is well-formed and actively registered.
+    If MOCAP_STREAM_TOKEN is configured in the environment, callers must provide
+    a matching token (via parameter or as the session_id) to authenticate,
+    preventing arbitrary devices on the network from driving the ingest flow.
+    """
+    if not session_id or not SAFE_ID_RE.fullmatch(session_id):
         return False
+
+    stream_token = os.getenv("MOCAP_STREAM_TOKEN", "").strip()
+    if stream_token:
+        candidate = token or session_id
+        if not secrets.compare_digest(candidate, stream_token):
+            return False
+
     with _session_lock:
         return session_id in ACTIVE_SESSIONS
 
 
 def validate_safe_id(val: str, field_name: str = "identifier") -> str:
     """Validates that a string contains only safe identifier characters (no path traversal)."""
-    if not isinstance(val, str) or not SAFE_ID_RE.match(val):
+    if not isinstance(val, str) or not SAFE_ID_RE.fullmatch(val):
         raise ValueError(
             f"Invalid {field_name}: '{val}'. Must be 1-64 alphanumeric characters, dashes, or underscores."
         )
@@ -146,11 +230,14 @@ def validate_calibration_path(path_str: str, base_dir: Path) -> Path:
 def verify_csrf_and_origin(request: Request) -> None:
     """
     FastAPI dependency that protects state-modifying POST/PUT/DELETE routes against CSRF:
-    1. Validates the Origin header (present on all cross-origin browser requests).
-    2. Validates Referer as a fallback if Origin is absent.
-    3. Blocks simple-request Content-Types (form posts: application/x-www-form-urlencoded,
+    1. Validates the Host header against permitted hosts.
+    2. Validates the Origin header (present on all cross-origin browser requests).
+    3. Validates Referer as a fallback if Origin is absent.
+    4. Blocks simple-request Content-Types (form posts: application/x-www-form-urlencoded,
        multipart/form-data, text/plain) and requires application/json.
     """
+    verify_host(request)
+
     origin = request.headers.get("origin")
     if origin is not None:
         if not is_allowed_origin(origin):

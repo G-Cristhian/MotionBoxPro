@@ -16,6 +16,9 @@ from fastapi.testclient import TestClient
 import api
 from live_stream.security import (
     is_allowed_origin,
+    is_allowed_host,
+    extract_hostname,
+    create_session,
     is_valid_session,
     validate_safe_id,
     validate_camera_source,
@@ -487,4 +490,156 @@ def test_recording_rest_endpoints(client, tmp_path, monkeypatch):
     list_res = client.get("/api/live/recordings")
     assert list_res.status_code == 200
     assert "takes" in list_res.json()
+
+
+# ==============================================================================
+# 7. Additional Security Hardening Tests (Review Findings on PR #150)
+# ==============================================================================
+
+def test_safe_id_rejects_trailing_newline():
+    """SAFE_ID_RE must reject strings ending in newlines (preventing regex $ match-before-newline bypass)."""
+    with pytest.raises(ValueError, match="Invalid identifier"):
+        validate_safe_id("take_01\n")
+
+    with pytest.raises(ValueError, match="Invalid cam_id"):
+        validate_safe_id("cam0\n", field_name="cam_id")
+
+    assert is_valid_session("main\n") is False
+    assert register_session("session_123\n") is False
+
+
+def test_websocket_wildcard_cors_origins(monkeypatch, client):
+    """MOCAP_CORS_ORIGINS=* allows any non-null origin on WebSockets."""
+    monkeypatch.setenv("MOCAP_CORS_ORIGINS", "*")
+    assert is_allowed_origin("http://192.168.1.105:5173") is True
+    assert is_allowed_origin("http://random-domain.internal:3000") is True
+    # 'null' origin from sandboxed iframe is still rejected
+    assert is_allowed_origin("null") is False
+
+    with client.websocket_connect(
+        "/ws/live", headers={"origin": "http://192.168.1.105:5173"}
+    ) as ws:
+        data = ws.receive_json()
+        assert data.get("type") == "init"
+
+
+def test_get_routes_reject_forbidden_host(client):
+    """GET routes under /api/live reject requests with forbidden Host headers (DNS rebinding protection)."""
+    # 1. /api/live/recording/status
+    res = client.get("/api/live/recording/status", headers={"host": "attacker.com"})
+    assert res.status_code == 403
+    assert res.json()["detail"] == "Forbidden host"
+
+    # 2. /api/live/recordings
+    res = client.get("/api/live/recordings", headers={"host": "evil.org"})
+    assert res.status_code == 403
+
+    # 3. /api/live/stream/cam0
+    res = client.get("/api/live/stream/cam0", headers={"host": "rebinding.attacker.xyz"})
+    assert res.status_code == 403
+
+    # 4. Valid host (localhost or testserver) succeeds
+    res_valid = client.get("/api/live/recording/status", headers={"host": "localhost:8000"})
+    assert res_valid.status_code == 200
+
+
+def test_websocket_rejects_forbidden_host(client):
+    """WebSockets reject handshake if Host header is unauthorized."""
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("/ws/live", headers={"host": "evil.com"}):
+            pass
+    assert exc_info.value.code == 1008
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("/ws/live/ingest/main/cam0", headers={"host": "evil.com"}):
+            pass
+    assert exc_info.value.code == 1008
+
+
+def test_live_recorder_refuses_existing_take_overwrite(tmp_path):
+    """LiveRecorder refuses to overwrite an existing take directory."""
+    rec_dir = tmp_path / "recordings"
+    recorder = LiveRecorder(base_output_dir=rec_dir)
+
+    res1 = recorder.start_recording(take_id="take_dup_01", active_cameras={})
+    assert res1["ok"] is True
+    recorder.stop_recording()
+
+    # Second start with same take_id must raise FileExistsError
+    with pytest.raises(FileExistsError, match="already exists"):
+        recorder.start_recording(take_id="take_dup_01", active_cameras={})
+
+
+def test_start_recording_endpoint_refuses_existing_take(client, tmp_path, monkeypatch):
+    """POST /api/live/recording/start returns 409 Conflict if take_id already exists."""
+    from live_stream import live_router
+
+    test_rec = LiveRecorder(base_output_dir=tmp_path / "server_recs")
+    monkeypatch.setattr(live_router, "live_recorder", test_rec)
+    live_router.camera_manager.set_recorder(test_rec)
+
+    monkeypatch.setattr(
+        live_router.camera_manager,
+        "get_all_snapshots",
+        lambda: {"cam0": {"width": 640, "height": 480, "fps": 30.0}},
+    )
+
+    # Start first time
+    res1 = client.post("/api/live/recording/start", json={"take_id": "take_exist_test"})
+    assert res1.status_code == 200
+    assert res1.json()["ok"] is True
+
+    # Stop recording
+    client.post("/api/live/recording/stop", json={})
+
+    # Start second time with same take_id
+    res2 = client.post("/api/live/recording/start", json={"take_id": "take_exist_test"})
+    assert res2.status_code == 409
+    assert "already exists" in res2.json()["detail"]
+
+
+def test_session_token_and_stream_token(client, monkeypatch):
+    """
+    Tests dynamic session token creation and MOCAP_STREAM_TOKEN enforcement:
+    1. /api/live/session/new issues a random session token.
+    2. Phone ingest accepts the registered dynamic session token.
+    3. When MOCAP_STREAM_TOKEN is set, connections without the token are rejected.
+    """
+    # 1. Create dynamic session token
+    res = client.post("/api/live/session/new", json={})
+    assert res.status_code == 200
+    token = res.json()["session_id"]
+    assert len(token) >= 16
+    assert is_valid_session(token) is True
+
+    # Ingest works with dynamic session token
+    with client.websocket_connect(
+        f"/ws/live/ingest/{token}/phone_test",
+        headers={"origin": "http://localhost:5173"},
+    ) as ws:
+        ws.send_text('{"action": "ping"}')
+        resp = ws.receive_json()
+        assert resp.get("type") == "pong"
+
+    # 2. Configure MOCAP_STREAM_TOKEN
+    monkeypatch.setenv("MOCAP_STREAM_TOKEN", "secret123")
+
+    # Ingest without token is rejected
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(
+            "/ws/live/ingest/main/phone_test",
+            headers={"origin": "http://localhost:5173"},
+        ):
+            pass
+    assert exc_info.value.code == 1008
+
+    # Ingest with token query param succeeds
+    with client.websocket_connect(
+        "/ws/live/ingest/main/phone_test?token=secret123",
+        headers={"origin": "http://localhost:5173"},
+    ) as ws:
+        ws.send_text('{"action": "ping"}')
+        resp = ws.receive_json()
+        assert resp.get("type") == "pong"
+
 

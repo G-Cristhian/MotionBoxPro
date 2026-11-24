@@ -28,7 +28,10 @@ from .auto_tpose import AutoTPoseCalibrator
 from .root_tracker import RootTracker
 from .security import (
     is_allowed_origin,
+    is_allowed_host,
+    verify_host,
     is_valid_session,
+    create_session,
     validate_safe_id,
     validate_camera_source,
     validate_calibration_path,
@@ -52,7 +55,7 @@ current_device = "auto"
 filter_enabled = True
 _broadcast_task: Optional[asyncio.Task] = None
 
-router = APIRouter(prefix="/api/live", tags=["live_stream"])
+router = APIRouter(prefix="/api/live", tags=["live_stream"], dependencies=[Depends(verify_host)])
 
 
 # ==============================================================================
@@ -283,7 +286,7 @@ async def set_root_motion_endpoint(req: RootMotionRequest):
     return {"ok": True, "mode": req.mode}
 
 
-@router.get("/stream/{cam_id}")
+@router.get("/stream/{cam_id}", dependencies=[Depends(verify_host)])
 def mjpeg_stream(cam_id: str):
     try:
         safe_cam_id = validate_safe_id(cam_id, field_name="cam_id")
@@ -324,6 +327,8 @@ async def start_recording_endpoint(req: StartRecordingRequest = Body(default_fac
 
     try:
         res = live_recorder.start_recording(take_id=take_id, active_cameras=active_cams)
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     await broadcast_message({"type": "recording_started", **res})
@@ -399,14 +404,21 @@ async def process_take_endpoint(req: ProcessTakeRequest):
     return proc_res
 
 
-@router.get("/recording/status")
+@router.get("/recording/status", dependencies=[Depends(verify_host)])
 def recording_status_endpoint():
     return live_recorder.get_status()
 
 
-@router.get("/recordings")
+@router.get("/recordings", dependencies=[Depends(verify_host)])
 def list_recordings_endpoint():
     return {"takes": live_recorder.list_recordings()}
+
+
+@router.post("/session/new", dependencies=[Depends(verify_csrf_and_origin)])
+def new_session_endpoint():
+    """Generates a secure dynamic session token for phone camera ingestion."""
+    sid = create_session()
+    return {"ok": True, "session_id": sid}
 
 
 # ==============================================================================
@@ -419,6 +431,11 @@ async def handle_desktop_ws(websocket: WebSocket):
     if not is_allowed_origin(origin):
         logger.warning(f"Rejected desktop WebSocket connection from unauthorized origin: {origin}")
         await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        logger.warning(f"Rejected desktop WebSocket connection from unauthorized host: {host}")
+        await websocket.close(code=1008, reason="Forbidden host")
         return
 
     await websocket.accept()
@@ -546,7 +563,14 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
         await websocket.close(code=1008, reason="Forbidden origin")
         return
 
-    if not is_valid_session(session_id):
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        logger.warning(f"Rejected ingest WebSocket connection from unauthorized host: {host}")
+        await websocket.close(code=1008, reason="Forbidden host")
+        return
+
+    token = websocket.query_params.get("token")
+    if not is_valid_session(session_id, token=token):
         logger.warning(f"Rejected ingest WebSocket with invalid session_id: {session_id}")
         await websocket.close(code=1008, reason="Invalid or inactive session_id")
         return

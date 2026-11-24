@@ -197,15 +197,33 @@ class LiveRecorder:
                     "take_dir": str(self.current_take_dir),
                 }
 
-            now_dt = datetime.now()
-            take_id = take_id or f"{now_dt:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
-            validate_safe_id(take_id, field_name="take_id")
-            target_dir = (self.base_dir / take_id).resolve()
-            if not target_dir.is_relative_to(self.base_dir.resolve()):
-                raise ValueError(f"take_id path traversal detected: {take_id}")
+            if not take_id:
+                while True:
+                    now_dt = datetime.now()
+                    take_id = f"{now_dt:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+                    target_dir = (self.base_dir / take_id).resolve()
+                    if not target_dir.exists():
+                        break
+            else:
+                validate_safe_id(take_id, field_name="take_id")
+                target_dir = (self.base_dir / take_id).resolve()
+                if not target_dir.is_relative_to(self.base_dir.resolve()):
+                    raise ValueError(f"take_id path traversal detected: {take_id}")
+                if target_dir.exists():
+                    raise FileExistsError(f"Take '{take_id}' already exists")
+
+            # Pre-validate active camera IDs before mutating filesystem state
+            active_cameras = active_cameras or {}
+            for cid in active_cameras.keys():
+                validate_safe_id(cid, field_name="cam_id")
+                video_file = (target_dir / f"{cid}.mp4").resolve()
+                if not video_file.is_relative_to(target_dir.resolve()):
+                    raise ValueError(f"cam_id path traversal detected: {cid}")
+
             self.current_take_id = take_id
             self.current_take_dir = target_dir
-            self.current_take_dir.mkdir(parents=True, exist_ok=True)
+            self.base_dir.mkdir(parents=True, exist_ok=True)
+            self.current_take_dir.mkdir(parents=False, exist_ok=False)
 
             self.start_time = time.time()
             self.stop_time = 0.0
@@ -216,15 +234,11 @@ class LiveRecorder:
             self.recorded_world_3d.clear()
             self.recorded_poses_3d.clear()
 
-            active_cameras = active_cameras or {}
             for cid, s in active_cameras.items():
-                validate_safe_id(cid, field_name="cam_id")
                 w = s.get("width") or 1280
                 h = s.get("height") or 720
                 fps = s.get("fps") or 30.0
                 video_file = (self.current_take_dir / f"{cid}.mp4").resolve()
-                if not video_file.is_relative_to(self.current_take_dir.resolve()):
-                    raise ValueError(f"cam_id path traversal detected: {cid}")
 
                 self.writers[cid] = CameraVideoWriter(video_file, fps=fps, width=w, height=h)
                 self.frame_counts[cid] = 0
