@@ -163,11 +163,10 @@ def out3d_as_csv(frames) -> str:
     33 MediaPipe joints, in_joint_order), with empty cells where no camera saw a joint.
     """
     frames = in_joint_order(frames)
-    joints = []
-    for frame in frames:
-        for name in frame["landmarks"]:
-            if name not in joints:
-                joints.append(name)
+    seen = {name for frame in frames for name in frame["landmarks"]}
+    # every name any frame has, in the pipeline's order, so one that a frame lacks keeps its place
+    joints = [name for name in MEDIAPIPE_JOINTS if name in seen]
+    joints += sorted(seen - set(MEDIAPIPE_JOINTS))
 
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")

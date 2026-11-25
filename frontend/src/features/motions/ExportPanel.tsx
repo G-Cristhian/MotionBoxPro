@@ -14,6 +14,9 @@ interface ExportPanelProps {
   version: ApiMotionVersion | null
   /** the newest finished version, if any: named when the shown one can't be exported */
   latestDone?: ApiMotionVersion | null
+  /** the chosen format, kept by the page so it survives switching versions */
+  format: ExportFormat
+  onFormatChange: (format: ExportFormat) => void
 }
 
 function duration(seconds: number) {
@@ -41,8 +44,14 @@ function blockedReason(version: ApiMotionVersion | null, latestDone: ApiMotionVe
  * The Export tab: download the version the viewer shows as BVH, JSON or CSV. Shows that version's
  * real frame rate and length, says why the button is off when it is, and reports a failed download.
  */
-export function ExportPanel({ motionUuid, motionName, version, latestDone = null }: ExportPanelProps) {
-  const [format, setFormat] = useState<ExportFormat>('bvh')
+export function ExportPanel({
+  motionUuid,
+  motionName,
+  version,
+  latestDone = null,
+  format,
+  onFormatChange,
+}: ExportPanelProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
@@ -93,7 +102,7 @@ export function ExportPanel({ motionUuid, motionName, version, latestDone = null
           id={formatId}
           className="select"
           value={format}
-          onChange={(e) => setFormat(e.target.value as ExportFormat)}
+          onChange={(e) => onFormatChange(e.target.value as ExportFormat)}
         >
           {EXPORT_FORMATS.map((f) => (
             <option key={f.value} value={f.value}>

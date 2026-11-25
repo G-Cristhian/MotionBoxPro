@@ -17,6 +17,7 @@ import {
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
+  type ExportFormat,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
@@ -85,6 +86,8 @@ export function MotionPage() {
   const [rendering, setRendering] = useState(false)
   const [renderError, setRenderError] = useState<string | null>(null)
   const versions = detail?.versions ?? []
+  // the Export tab's format, here so it survives the tab's reset when another version is shown
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
   // the version being rendered: queued or running. The server renders one per motion at a time
   const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
@@ -794,6 +797,8 @@ export function MotionPage() {
               motionName={motionName}
               version={current}
               latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+              format={exportFormat}
+              onFormatChange={setExportFormat}
             />
           )}
         </aside>
