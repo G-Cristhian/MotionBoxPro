@@ -5,6 +5,8 @@ import type { Recording } from '@/types'
 export interface ApiRecording {
   uuid: string
   name: string
+  /** the motions it is a camera of, oldest first */
+  motions: { uuid: string; name: string }[]
   performer: number | null
   performer_height: number | null
   has_thumbnail: boolean
@@ -35,12 +37,12 @@ function formatDuration(seconds: number) {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-/** Maps an API recording to the shape the screens use. Motions are not linked yet, so none is set. */
+/** Maps an API recording to the shape the screens use. An upload's answer has no motions: it is in none yet. */
 function toRecording(api: Pick<ApiRecording, 'uuid' | 'name'> & Partial<ApiRecording>): Recording {
   return {
     id: api.uuid,
     name: api.name || 'Untitled recording',
-    motionId: null,
+    motions: (api.motions ?? []).map((m) => ({ id: m.uuid, name: m.name })),
     duration: api.duration_s ? formatDuration(api.duration_s) : '—',
     camera: 'Upload',
     origin: 'upload',

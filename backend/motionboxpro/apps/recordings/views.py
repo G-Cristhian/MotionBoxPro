@@ -69,7 +69,12 @@ class OwnRecordingsMixin:
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Recording.objects.filter(owner=self.request.user).order_by("-created_at")
+        # each recording lists its motions (RecordingSerializer.get_motions): one query for all of them
+        return (
+            Recording.objects.filter(owner=self.request.user)
+            .prefetch_related("motion_links__motion")
+            .order_by("-created_at")
+        )
 
 
 class RecordingListCreateView(OwnRecordingsMixin, generics.ListCreateAPIView):

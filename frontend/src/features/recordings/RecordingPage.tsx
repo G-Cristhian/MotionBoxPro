@@ -50,7 +50,7 @@ function formatFrameRate(fps: number | null | undefined) {
 export function RecordingPage() {
   const { recordingId } = useParams()
   const { user } = useAuth()
-  const { recordings, recordingsLoading, recordingsError, refreshRecordings, motions } = useStudio()
+  const { recordings, recordingsLoading, recordingsError, refreshRecordings } = useStudio()
   const isNew = recordingId === 'new'
   const found = isNew ? undefined : recordings.find((r) => r.id === recordingId)
   // Always fetch the recording itself: the studio list may be pending, failed, missing a recent upload,
@@ -81,7 +81,8 @@ export function RecordingPage() {
   const recording = fresh ?? found
   // The performer form reads its values once, so it waits for the fresh copy (the list's copy if the fetch failed)
   const performerSource = fresh ?? (fetchError ? found : undefined)
-  const motion = motions.find((m) => m.id === recording?.motionId)
+  // the motions this recording is a camera of, as the server listed them
+  const inMotions = recording?.motions ?? []
   const camera = cameras[0]
   const accountName = user ? displayName(user) : ''
 
@@ -151,7 +152,11 @@ export function RecordingPage() {
       <nav className="recording__crumbs" aria-label="Breadcrumb">
         <Link to="/recordings">Recordings</Link>
         <span style={{ color: 'var(--muted-2)' }}>/</span>
-        {motion ? <Link to={`/motions/${motion.id}`}>{motion.name}</Link> : <span>Not in a motion yet</span>}
+        {inMotions[0] ? (
+          <Link to={`/motions/${inMotions[0].id}`}>{inMotions[0].name}</Link>
+        ) : (
+          <span>Not in a motion yet</span>
+        )}
       </nav>
 
       <div className="page-head" style={{ marginTop: 16 }}>
@@ -211,8 +216,17 @@ export function RecordingPage() {
             )}
             <dt>Duration</dt>
             <dd>{isNew ? '—' : recording?.duration}</dd>
-            <dt>Motion</dt>
-            <dd>{motion ? <Link to={`/motions/${motion.id}`}>{motion.name}</Link> : 'Not in a motion yet'}</dd>
+            <dt>{inMotions.length > 1 ? 'Motions' : 'Motion'}</dt>
+            <dd>
+              {inMotions.length === 0
+                ? 'Not in a motion yet'
+                : inMotions.map((m, i) => (
+                    <span key={m.id}>
+                      {i > 0 && ', '}
+                      <Link to={`/motions/${m.id}`}>{m.name}</Link>
+                    </span>
+                  ))}
+            </dd>
           </dl>
 
           {performerSource ? (

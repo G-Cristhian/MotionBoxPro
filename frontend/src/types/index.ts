@@ -35,7 +35,8 @@ export interface Motion {
 export interface Recording {
   id: string
   name: string
-  motionId: string | null
+  /** The motions this recording is a camera of, oldest first; empty when it is in none */
+  motions: { id: string; name: string }[]
   duration: string
   camera: string
   origin: 'upload' | 'stream'

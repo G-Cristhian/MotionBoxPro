@@ -122,7 +122,7 @@ export function RecordingsPage() {
       ) : (
         <div className="grid-cards">
           {searchDisplay.map((recording) => (
-            <RecordingCard key={recording.id} recording={recording} motionName={null} />
+            <RecordingCard key={recording.id} recording={recording} />
           ))}
         </div>
       )}
