@@ -83,6 +83,17 @@
   justify-content: space-between;
   gap: 10px;
 }
+/* The text beside a row's button. min-width: 0 lets it shrink below its longest word (an email, say),
+   so the button keeps its size and place, and a long name is cut short with "…" on one line. */
+.takelist__text {
+  flex: 1;
+  min-width: 0;
+}
+.takelist__text .takelist__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* beats `.takelist button`, which is for full-width list rows */
 .takelist button.takelist__action {
   width: auto;
