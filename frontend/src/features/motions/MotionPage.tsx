@@ -476,9 +476,9 @@ export function MotionPage() {
                     {/* a long name is cut short with "…"; the title shows all of it on hover */}
                     <p
                       className="takelist__name"
-                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'None'}`}
+                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
                     >
-                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'None'}
+                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
                     </p>
                     <p className="takelist__specs">
                       {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}

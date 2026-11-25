@@ -27,12 +27,15 @@ interface Props {
   onDetailsSaved?: () => void
 }
 
-/** What's wrong with a performer's name and height as typed. Height is text; empty means none. */
-function checkPerformer(name: string, height: string) {
+/**
+ * What's wrong with a performer's name and height as typed. Height is text; empty means none. A new
+ * performer needs a height; an existing one's details don't (D-072: a performer's height is optional).
+ */
+function checkPerformer(name: string, height: string, heightRequired: boolean) {
   const value = Number(height)
   const result = {
     nameMissing: name.trim() === '',
-    heightMissing: height === '',
+    heightMissing: heightRequired && height === '',
     heightOutOfRange: height !== '' && (value < 1 || value > 2.5),
   }
   return { ...result, ok: !result.nameMissing && !result.heightMissing && !result.heightOutOfRange }
@@ -90,8 +93,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
   // A new performer, and the chosen performer's details, need a name and a height from 1.00 to 2.50 m.
   // Save stays clickable: a click with a problem saves nothing, marks the problem fields red and moves
   // focus to the first one. Each field's red is worked out from its current value, so it clears once fixed.
-  const newCheck = checkPerformer(name, height)
-  const detailsCheck = checkPerformer(draft.full_name, draft.height)
+  const newCheck = checkPerformer(name, height, true)
+  const detailsCheck = checkPerformer(draft.full_name, draft.height, false)
   const [newChecked, setNewChecked] = useState(false)
   const [detailsChecked, setDetailsChecked] = useState(false)
   const newNameRef = useRef<HTMLInputElement>(null)
@@ -128,6 +131,25 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [choice, accountName])
+
+  // The same while editing the chosen performer's details: Escape leaves the edit (like its Cancel button),
+  // dropping the unsaved changes, and keeps the dialog open.
+  useEffect(() => {
+    if (!editing) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const form = formRef.current
+      const scope = form?.closest('[role="dialog"]') ?? form
+      if (!scope || !(event.target instanceof Node) || !scope.contains(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setEditing(false)
+      setDetailsChecked(false)
+      selectRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [editing])
 
   useEffect(() => {
     listPerformers()
@@ -180,6 +202,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
       setSavedId(target)
       setSavedHeight(saved.performerHeight ?? null)
       setOwnHeight(saved.performerHeight != null ? String(saved.performerHeight) : '')
+      // Save turns itself off once saved, which would drop focus out of the dialog: it goes to the dropdown
+      selectRef.current?.focus()
       onSaved(saved)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer.')
@@ -251,11 +275,11 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
           // only move the highlight until Enter. Keys pressed while the list is open never reach the page.
           onKeyDown={(e) => {
             if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) return
-            e.preventDefault()
             try {
               e.currentTarget.showPicker()
+              e.preventDefault()
             } catch {
-              // a browser without showPicker on selects: the key just does nothing; Enter or Space opens the list
+              // a browser without showPicker on selects: the key keeps its normal job (changing the choice)
             }
           }}
         >
@@ -336,10 +360,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
             />
           </label>
           <label className="field">
-            <span className="field__label">
-              Height (m)
-              <RequiredMark />
-            </span>
+            {/* optional here, as on the server (D-072); only a new performer must have one */}
+            <span className="field__label">Height (m)</span>
             <input
               ref={draftHeightRef}
               className="input"
@@ -348,7 +370,6 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
               max="2.5"
               step="0.01"
               placeholder="e.g. 1.75"
-              aria-required="true"
               aria-invalid={detailsChecked && (detailsCheck.heightMissing || detailsCheck.heightOutOfRange)}
               value={draft.height}
               onChange={(e) => setDraft({ ...draft, height: e.target.value })}

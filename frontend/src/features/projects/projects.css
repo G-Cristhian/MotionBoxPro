@@ -84,15 +84,13 @@
   gap: 10px;
 }
 /* The text beside a row's button. min-width: 0 lets it shrink below its longest word (an email, say),
-   so the button keeps its size and place, and a long name is cut short with "…" on one line. */
+   so the button keeps its size and place; a long name wraps, even inside a word, so all of it shows. */
 .takelist__text {
   flex: 1;
   min-width: 0;
 }
 .takelist__text .takelist__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 /* beats `.takelist button`, which is for full-width list rows */
 .takelist button.takelist__action {
@@ -313,7 +311,8 @@
 }
 @media (max-width: 1080px) {
   .ws {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...): a long unbroken name can't widen the column past the screen */
+    grid-template-columns: minmax(0, 1fr);
   }
   .ws__left,
   .ws__right {
