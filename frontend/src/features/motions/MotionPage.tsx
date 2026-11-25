@@ -473,7 +473,7 @@ export function MotionPage() {
               {detail.recordings.map((r) => (
                 <div key={r.uuid} className="takelist__row takelist__row--action">
                   <div className="takelist__text">
-                    {/* a long name is cut short with "…"; the title shows all of it on hover */}
+                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
                     <p
                       className="takelist__name"
                       title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}

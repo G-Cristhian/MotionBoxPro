@@ -97,6 +97,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
   const detailsCheck = checkPerformer(draft.full_name, draft.height, false)
   const [newChecked, setNewChecked] = useState(false)
   const [detailsChecked, setDetailsChecked] = useState(false)
+  // the details height field held text that isn't a number when Save details was pressed
+  const [detailsHeightUnreadable, setDetailsHeightUnreadable] = useState(false)
   const newNameRef = useRef<HTMLInputElement>(null)
   const newHeightRef = useRef<HTMLInputElement>(null)
   const draftNameRef = useRef<HTMLInputElement>(null)
@@ -207,6 +209,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
       onSaved(saved)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer.')
+      // Save was off while saving, so focus may have dropped out of the panel: it goes to the dropdown
+      selectRef.current?.focus()
     } finally {
       setSaving(false)
     }
@@ -226,8 +230,12 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
   // Saves the chosen performer's details. Separate from Save performer, which only assigns them to this recording.
   async function onSaveDetails() {
     if (!selected) return
-    if (!detailsCheck.ok) {
+    // A number field reports text it can't read ("1.75m", "175cm") as empty. Now that the height is optional
+    // here, that would quietly erase the saved height, so it counts as an out-of-range height instead.
+    const unreadableHeight = draftHeightRef.current?.validity.badInput ?? false
+    if (!detailsCheck.ok || unreadableHeight) {
       setDetailsChecked(true)
+      if (unreadableHeight) setDetailsHeightUnreadable(true)
       ;(detailsCheck.nameMissing ? draftNameRef : draftHeightRef).current?.focus()
       return
     }
@@ -244,6 +252,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
       onDetailsSaved?.()
       setPerformers(await listPerformers())
       setEditing(false)
+      // the details form, and the button that had focus, are gone: focus stays in the panel
+      selectRef.current?.focus()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer details.')
     } finally {
@@ -370,11 +380,21 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
               max="2.5"
               step="0.01"
               placeholder="e.g. 1.75"
-              aria-invalid={detailsChecked && (detailsCheck.heightMissing || detailsCheck.heightOutOfRange)}
+              aria-invalid={
+                detailsChecked && (detailsCheck.heightMissing || detailsCheck.heightOutOfRange || detailsHeightUnreadable)
+              }
               value={draft.height}
-              onChange={(e) => setDraft({ ...draft, height: e.target.value })}
+              onChange={(e) => {
+                setDraft({ ...draft, height: e.target.value })
+                setDetailsHeightUnreadable(false)
+              }}
             />
           </label>
+          {detailsChecked && detailsHeightUnreadable && (
+            <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+              Height must be a number of metres, like 1.75.
+            </p>
+          )}
           {detailsChecked && detailsCheck.heightOutOfRange && (
             <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
               Height must be between 1.00 and 2.50 m.
@@ -407,7 +427,14 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
             >
               {detailsSaving ? 'Saving…' : 'Save details'}
             </button>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditing(false)}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                setEditing(false)
+                selectRef.current?.focus()
+              }}
+            >
               Cancel
             </button>
           </div>
