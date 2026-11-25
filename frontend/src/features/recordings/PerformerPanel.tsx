@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPerformer, listPerformers, updatePerformer, type Performer } from '@/lib/performers'
 import { updateRecordingPerformer } from '@/lib/recordings'
 import type { Recording } from '@/types'
@@ -50,6 +50,35 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
   const isSaved =
     choice === (savedId != null ? String(savedId) : NONE) && (choice !== NONE || ownHeightValue === savedHeight)
   const heightInvalid = choice === NONE && ownHeightValue != null && (ownHeightValue < 1 || ownHeightValue > 2.5)
+
+  const formRef = useRef<HTMLFormElement>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  // What was picked before "Add new performer…", which Escape goes back to
+  const choiceBeforeNewRef = useRef(choice)
+
+  // While adding a new performer, Escape leaves that step instead of closing the dialog: the choice goes
+  // back to what it was, the new performer's fields are cleared, and focus returns to the dropdown. It
+  // listens in the capture phase on window, so it runs before the dialog's own Escape and stops it. It only
+  // acts on keys pressed inside the dialog around this panel, or inside the panel when there's no dialog.
+  useEffect(() => {
+    if (choice !== NEW) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const form = formRef.current
+      const scope = form?.closest('[role="dialog"]') ?? form
+      if (!scope || !(event.target instanceof Node) || !scope.contains(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setChoice(choiceBeforeNewRef.current)
+      setName(accountName)
+      setHeight('')
+      setEmail('')
+      setPhone('')
+      selectRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [choice, accountName])
 
   useEffect(() => {
     listPerformers()
@@ -132,14 +161,16 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
   const canSaveDetails = !detailsSaving && draft.full_name.trim() !== ''
 
   return (
-    <form className="performer-panel" onSubmit={onSave}>
+    <form className="performer-panel" onSubmit={onSave} ref={formRef}>
       <label className="field">
         <span className="field__label">Performer</span>
         <select
+          ref={selectRef}
           className="select"
           value={choice}
           disabled={performers === null}
           onChange={(e) => {
+            if (e.target.value === NEW && choice !== NEW) choiceBeforeNewRef.current = choice
             setChoice(e.target.value)
             setEditing(false)
           }}
