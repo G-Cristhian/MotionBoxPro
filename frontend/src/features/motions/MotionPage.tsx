@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import {
   AlertIcon,
-  ExportIcon,
   InfoIcon,
   PauseIcon,
   PlayIcon,
@@ -18,8 +17,10 @@ import {
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
+  type ExportFormat,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
+import { ExportPanel } from './ExportPanel'
 import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
 import type { Source } from '@/types'
@@ -85,6 +86,8 @@ export function MotionPage() {
   const [rendering, setRendering] = useState(false)
   const [renderError, setRenderError] = useState<string | null>(null)
   const versions = detail?.versions ?? []
+  // the Export tab's format, here so it survives the tab's reset when another version is shown
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
   // the version being rendered: queued or running. The server renders one per motion at a time
   const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
@@ -785,42 +788,18 @@ export function MotionPage() {
             </div>
           )}
 
-          {tab === 'export' && (
-            <div className="stack" style={{ gap: 18 }}>
-              <h3 style={{ fontSize: 17 }}>Export take</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                {take?.name} · {take?.duration} · 60 fps
-              </p>
-              <label className="field">
-                <span className="field__label">Format</span>
-                <select className="select" defaultValue="fbx">
-                  <option value="fbx">FBX — skeleton and animation</option>
-                  <option value="bvh">BVH — animation only</option>
-                  <option value="csv">CSV — joint positions per frame</option>
-                  <option value="glb">glTF / GLB</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label">Frame rate</span>
-                <select className="select" defaultValue="60">
-                  <option value="60">60 fps (native)</option>
-                  <option value="30">30 fps</option>
-                  <option value="24">24 fps</option>
-                </select>
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Bake the rotation offsets
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Include parts marked “needs review”
-              </label>
-              <button className="btn btn--primary">
-                <ExportIcon />
-                Export take
-              </button>
-            </div>
+          {tab === 'export' && motionId && (
+            // keyed on the version, so a download still running for another version can't leave its
+            // message or its busy button on this one
+            <ExportPanel
+              key={current?.uuid ?? 'none'}
+              motionUuid={motionId}
+              motionName={motionName}
+              version={current}
+              latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+              format={exportFormat}
+              onFormatChange={setExportFormat}
+            />
           )}
         </aside>
       </div>

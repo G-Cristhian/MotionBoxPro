@@ -42,9 +42,15 @@ class Motion(models.Model):
     @property
     def status(self):
         """Progress of the latest pipeline run, or draft if the motion has never been processed."""
-        latest = self.versions.filter(source=MotionVersion.Source.PIPELINE).order_by("-created_at").first()
+        # only the status column: a version's outputs are megabytes, and this runs for every motion listed
+        latest = (
+            self.versions.filter(source=MotionVersion.Source.PIPELINE)
+            .order_by("-created_at")
+            .values_list("status", flat=True)
+            .first()
+        )
 
-        return latest.status if latest else Motion.Status.DRAFT
+        return latest if latest else Motion.Status.DRAFT
 
     @property
     def recording_count(self):
