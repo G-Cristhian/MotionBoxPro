@@ -1,5 +1,5 @@
 /**
- * The limbs the motion page lists and the 3D viewer highlights. `joints` are the viewport joint ids
+ * The limbs the 3D viewer highlights (there is no Rig tab, D-062 and D-103). `joints` are the viewport joint ids
  * (features/viewer/motion.ts maps the file's joints onto them), so clicking a joint selects its limb.
  * How accurately each limb was captured is not measured per limb yet, so a limb carries no score.
  */

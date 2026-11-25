@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import { useStudio } from '@/app/StudioProvider'
-import { AlertIcon, InfoIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
+import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   getMotion,
@@ -107,8 +107,8 @@ export function MotionPage() {
     new Set(detail?.recordings.map((r) => r.performer_height).filter((h) => h !== null)).size > 1
   const motionName = detail?.name ?? ''
   const [viewer, setViewer] = useState<ViewerState>({ message: 'Loading motion…' })
-  const [tab, setTab] = useState<'rig' | 'export'>('rig')
-  const [selectedPart, setSelectedPart] = useState('left-forearm')
+  // the limb picked by clicking a joint in the viewer, highlighted there; none at first
+  const [selectedPart, setSelectedPart] = useState('')
   const [playing, setPlaying] = useState(false)
   const [frozen, setFrozen] = useState(settings.freezeViewport)
   const [position, setPosition] = useState(0)
@@ -349,7 +349,6 @@ export function MotionPage() {
     )
   }
 
-  const part = LIMBS.find((p) => p.id === selectedPart) ?? LIMBS[0]
   const clock = (seconds: number) => {
     const n = Math.floor(seconds)
     return `${Math.floor(n / 60)
@@ -595,44 +594,7 @@ export function MotionPage() {
 
         {/* ---------------- inspector ---------------- */}
         <aside className="ws__right">
-          <div className="tabs" role="tablist" aria-label="Inspector">
-            <button role="tab" aria-selected={tab === 'rig'} onClick={() => setTab('rig')}>
-              Rig
-            </button>
-            <button role="tab" aria-selected={tab === 'export'} onClick={() => setTab('export')}>
-              Export
-            </button>
-          </div>
-
-          {tab === 'rig' && (
-            <>
-              <h3 style={{ fontSize: 17 }}>Rig parts</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 4 }}>
-                Pick a part, or click a joint in the viewer, to highlight it.
-              </p>
-              <div className="rigparts">
-                {LIMBS.map((p) => (
-                  <button key={p.id} aria-pressed={p.id === selectedPart} onClick={() => setSelectedPart(p.id)}>
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-
-              <div className="partcard">
-                <div className="partcard__head">
-                  <h3 style={{ fontSize: 17 }}>{part.name}</h3>
-                </div>
-                <div className="note">
-                  <InfoIcon />
-                  <span>
-                    How accurately each part was captured isn't measured per part yet.
-                  </span>
-                </div>
-              </div>
-            </>
-          )}
-
-          {tab === 'export' && motionId && (
+          {motionId && (
             // keyed on the version, so a download still running for another version can't leave its
             // message or its busy button on this one
             <ExportPanel

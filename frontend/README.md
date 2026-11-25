@@ -39,7 +39,7 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/stream/cam` | — | The phone camera page the QR code opens; it streams the phone's camera to the FastAPI server. |
 | `/projects` | 5 | Project cards and a New project dialog. |
 | `/projects/:projectId` | — | One project's motions and a New motion dialog. |
-| `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Rig / Export inspector. |
+| `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Export panel. |
 | `/motions` | — | Every motion across all projects. |
 | `/recordings` | — | The user's recordings, with **Upload recording**. `/recordings/:recordingId` plays one. `/recordings/new` and `/record` redirect to `/recordings` (recording in the browser isn't built). |
 | `/settings/:section` | 8 | Settings: `accessibility`, the screen in the deck. Any other section opens it too. |
@@ -68,10 +68,9 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 - Every nav link, card, breadcrumb and back link routes for real.
 - **Streaming** — add and remove cameras (browser, server USB, phone by QR code, stream address), record
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
-- **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
-  stay in sync), scrub and play the transport, add a recording,
-  set each camera's performer or height, switch to the Export tab, and download a
-  finished version from the Export tab as BVH (centimetres), JSON or CSV (metres).
+- **Motion workspace** — pick a version, click a joint in the viewport to highlight its limb,
+  scrub and play the transport, add a recording, set each camera's performer or height, and download a
+  finished version from the Export panel as BVH (centimetres), JSON or CSV (metres).
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
   “Freeze the 3D viewport” changes how the workspace viewport starts.

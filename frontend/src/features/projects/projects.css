@@ -42,7 +42,8 @@
 }
 .ws__right {
   border-left: 1px solid var(--line);
-  padding: 0 22px 26px;
+  /* top padding: the panel used to start with a row of tabs */
+  padding: 22px 22px 26px;
   display: flex;
   flex-direction: column;
 }
