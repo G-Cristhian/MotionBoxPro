@@ -537,6 +537,9 @@ export function MotionPage() {
                 onMotionLoaded={(info) => {
                   setMotion(info)
                   setPosition(0)
+                  // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
+                  // skeleton doesn't start on its own
+                  if (!info) setPlaying(false)
                 }}
                 src={viewer.src}
                 message={viewer.message}

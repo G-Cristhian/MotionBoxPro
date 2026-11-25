@@ -26,12 +26,9 @@ interface Layout {
 function ShortcutList() {
   return (
     <dl className="topnav__shortcuts">
+      {/* only shortcuts that exist: R is handled on the Streaming page (StreamingPage.tsx) */}
       <dt>R</dt>
-      <dd>Start / stop a take</dd>
-      <dt>Space</dt>
-      <dd>Play or pause the viewport</dd>
-      <dt>C</dt>
-      <dd>Recalibrate the suit</dd>
+      <dd>Start / stop a take on the Streaming page</dd>
     </dl>
   )
 }

@@ -207,10 +207,10 @@ export function SettingsPage() {
               <div className="settings__preview">
                 <p style={{ fontWeight: 700 }}>Preview</p>
                 <div className="settings__previewbox">
-                  <h4>Sprint cycle, take 4</h4>
+                  <h4>Sample heading</h4>
                   <p>
-                    Filmed with three phones. The pose model found the joints in each video and the
-                    pipeline built the skeleton from them.
+                    This is how body text looks with these settings. Change the size and spacing on the
+                    left to see it here.
                   </p>
                 </div>
               </div>

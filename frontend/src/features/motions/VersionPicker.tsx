@@ -97,8 +97,8 @@ export function VersionPicker({
             </button>
           ) : (
             <p className="version__note">
-              Start rendering to save the first result as version 1. After that you can render again with another pose
-              model, or make a manual edit of a finished version.
+              Start rendering to save the first result as version 1. After that you can render again, for example with
+              another pose model.
             </p>
           )}
         </div>

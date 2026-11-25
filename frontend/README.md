@@ -1,8 +1,8 @@
 # Hybrid Mocap — frontend
 
 The web app, grown from a React prototype of the screens in `refs/Hybrid-Mocap-Screens.pdf` (the Home
-and Motion Library screens were dropped). The cameras on the `/streaming` setup and a few seed recordings
-are mocked in `src/lib/data.ts`. Login, projects, motions, their versions
+and Motion Library screens were dropped). `src/lib/data.ts` keeps only a mock camera list, used by the recording
+page's unbuilt "new recording" view. Login, projects, motions, their versions
 and recordings come from the Django API (`src/lib/auth.ts`, `projects.ts`, `motions.ts`,
 `recordings.ts`), at `VITE_DJANGO_URL` or http://localhost:8000. The live-stream pages
 talk to the FastAPI server (`src/lib/api.ts`), at `VITE_API_URL` or http://localhost:8000.
@@ -86,7 +86,7 @@ src/
   features/     one folder per screen: landing, auth, projects, motions, library (recordings list),
                 recordings, streaming, settings; home holds the not-found page
   lib/          API clients: Django (auth, projects, motions, recordings, performers), api.ts
-  lib/data.ts   mock cameras (streaming setup), seed recordings
+  lib/data.ts   one mock camera (the unbuilt new-recording view)
   styles/       tokens.css (colours, radii, accessibility variables) + global.css
   types/        shared types
 ```
