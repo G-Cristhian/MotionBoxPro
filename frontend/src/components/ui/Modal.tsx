@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import './Modal.css'
 
 const FOCUSABLE = [
@@ -9,6 +10,25 @@ const FOCUSABLE = [
   'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
+
+/**
+ * Where every dialog is drawn: a box at the end of <body>, outside the app, so the app can be made
+ * inert while a dialog is open without making the dialog inert too. Made once and kept.
+ */
+function modalRoot(): HTMLElement {
+  let root = document.getElementById('modal-root')
+  if (!root) {
+    root = document.createElement('div')
+    root.id = 'modal-root'
+    document.body.appendChild(root)
+  }
+  return root
+}
+
+/** True while a dialog is open. Page-wide keyboard shortcuts check it, so a key typed in a dialog stays there. */
+export function isDialogOpen(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+}
 
 export function Modal({
   title,
@@ -40,11 +60,20 @@ export function Modal({
   // it. That is read during the first render, before an autoFocus field inside moves focus. It goes back
   // only once the dialog has left the page (StrictMode's practice unmount leaves it there), only if focus
   // was in the dialog or dropped to the page, and only if the opener is still on the page.
+  //
+  // While it is open, everything else on the page is inert (issue #182, as the phone menu does with
+  // D-087): no focus, clicks or screen-reader reading behind it. Only what this dialog made inert is
+  // released when it closes, so an element that was already inert stays so.
   const [opener] = useState(() => document.activeElement as HTMLElement | null)
   useEffect(() => {
     const dialog = dialogRef.current
+    const root = modalRoot()
+    const behind = Array.from(document.body.children).filter((el) => el !== root && !el.hasAttribute('inert'))
+    behind.forEach((el) => el.setAttribute('inert', ''))
     if (dialog && !dialog.contains(document.activeElement)) dialog.focus()
     return () => {
+      // first, so the opener can take focus again
+      behind.forEach((el) => el.removeAttribute('inert'))
       if (!dialog || dialog.isConnected) return
       const active = document.activeElement
       const focusWasOurs = !active || active === document.body || dialog.contains(active)
@@ -85,7 +114,7 @@ export function Modal({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  return (
+  return createPortal(
     <div className="modal__backdrop" onClick={onClose}>
       <div
         ref={dialogRef}
@@ -100,6 +129,7 @@ export function Modal({
         {subtitle && <p className="modal__sub">{subtitle}</p>}
         {children}
       </div>
-    </div>
+    </div>,
+    modalRoot(),
   )
 }
