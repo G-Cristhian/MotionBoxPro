@@ -1,0 +1,124 @@
+import { useEffect, useId, useState } from 'react'
+import { ExportIcon } from '@/components/ui/Icons'
+import {
+  downloadVersionExport,
+  EXPORT_FORMATS,
+  type ApiMotionVersion,
+  type ExportFormat,
+} from '@/lib/motions'
+
+interface ExportPanelProps {
+  motionUuid: string
+  motionName: string
+  /** the version the viewer shows; null when the motion has none yet */
+  version: ApiMotionVersion | null
+}
+
+function duration(seconds: number) {
+  const m = Math.floor(seconds / 60)
+  const s = seconds - m * 60
+  return `${m}:${s.toFixed(1).padStart(4, '0')}`
+}
+
+/** Why the chosen version can't be exported, or null when it can. */
+function blockedReason(version: ApiMotionVersion | null): string | null {
+  if (!version) return 'Process the motion first; there is nothing to export yet.'
+  if (version.status === 'failed') return `Version ${version.number} failed, so it has nothing to export.`
+  if (version.status !== 'done') {
+    return `Version ${version.number} is still processing. It can be exported once it is done.`
+  }
+  return null
+}
+
+/**
+ * The Export tab: download the version the viewer shows as BVH, JSON or CSV. Shows that version's
+ * real frame rate and length, says why the button is off when it is, and reports a failed download.
+ */
+export function ExportPanel({ motionUuid, motionName, version }: ExportPanelProps) {
+  const [format, setFormat] = useState<ExportFormat>('bvh')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const reasonId = useId()
+  const formatId = useId()
+  const blocked = blockedReason(version)
+
+  // a message about one version doesn't carry over to another
+  useEffect(() => {
+    setError(null)
+    setSaved(null)
+  }, [version?.uuid, version?.status])
+
+  const facts = version
+    ? [
+        `Version ${version.number}`,
+        version.duration_s != null ? duration(version.duration_s) : null,
+        version.fps != null ? `${Math.round(version.fps * 10) / 10} fps` : null,
+        version.frame_count != null ? `${version.frame_count} frames` : null,
+      ].filter(Boolean)
+    : []
+
+  async function onExport() {
+    if (!version || blocked) return
+    setBusy(true)
+    setError(null)
+    setSaved(null)
+    try {
+      setSaved(await downloadVersionExport(motionUuid, motionName, version.number, format))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack" style={{ gap: 18 }}>
+      <h3 style={{ fontSize: 17 }}>Export take</h3>
+      <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
+        {[motionName, ...facts].join(' · ')}
+      </p>
+      <div className="field">
+        <label className="field__label" htmlFor={formatId}>
+          Format
+        </label>
+        <select
+          id={formatId}
+          className="select"
+          value={format}
+          onChange={(e) => setFormat(e.target.value as ExportFormat)}
+        >
+          {EXPORT_FORMATS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        className="btn btn--primary"
+        onClick={onExport}
+        disabled={blocked !== null || busy}
+        aria-describedby={blocked ? reasonId : undefined}
+        aria-busy={busy}
+      >
+        <ExportIcon />
+        {busy ? 'Exporting…' : 'Export take'}
+      </button>
+      {blocked && (
+        <p id={reasonId} style={{ color: 'var(--muted)', fontSize: 13 }}>
+          {blocked}
+        </p>
+      )}
+      {error && (
+        <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+          The export failed: {error}
+        </p>
+      )}
+      <p role="status" style={{ color: 'var(--muted)', fontSize: 13 }}>
+        {saved ? `Saved ${saved}.` : ''}
+      </p>
+    </div>
+  )
+}

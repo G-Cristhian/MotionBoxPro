@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import {
   AlertIcon,
-  ExportIcon,
   InfoIcon,
   PauseIcon,
   PlayIcon,
@@ -20,6 +19,7 @@ import {
   type ApiMotionRecording,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
+import { ExportPanel } from './ExportPanel'
 import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
 import type { Source } from '@/types'
@@ -785,42 +785,8 @@ export function MotionPage() {
             </div>
           )}
 
-          {tab === 'export' && (
-            <div className="stack" style={{ gap: 18 }}>
-              <h3 style={{ fontSize: 17 }}>Export take</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                {take?.name} · {take?.duration} · 60 fps
-              </p>
-              <label className="field">
-                <span className="field__label">Format</span>
-                <select className="select" defaultValue="fbx">
-                  <option value="fbx">FBX — skeleton and animation</option>
-                  <option value="bvh">BVH — animation only</option>
-                  <option value="csv">CSV — joint positions per frame</option>
-                  <option value="glb">glTF / GLB</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label">Frame rate</span>
-                <select className="select" defaultValue="60">
-                  <option value="60">60 fps (native)</option>
-                  <option value="30">30 fps</option>
-                  <option value="24">24 fps</option>
-                </select>
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Bake the rotation offsets
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Include parts marked “needs review”
-              </label>
-              <button className="btn btn--primary">
-                <ExportIcon />
-                Export take
-              </button>
-            </div>
+          {tab === 'export' && motionId && (
+            <ExportPanel motionUuid={motionId} motionName={motionName} version={current} />
           )}
         </aside>
       </div>
