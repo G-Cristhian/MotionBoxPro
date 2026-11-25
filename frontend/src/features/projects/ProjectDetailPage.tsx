@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { MotionCard } from '@/components/ui/MotionCard'
@@ -9,7 +9,11 @@ import './projects.css'
 
 export function ProjectDetailPage() {
   const { projectId } = useParams()
-  const { projects, motions } = useStudio()
+  const { projects, motions, refreshMotions } = useStudio()
+  // the cards show each motion's status, which may have changed since the list was loaded
+  useEffect(() => {
+    void refreshMotions()
+  }, [refreshMotions])
   const [dialog, setDialog] = useState(false)
 
   const project = projects.find((p) => p.id === projectId)
