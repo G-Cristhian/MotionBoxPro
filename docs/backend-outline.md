@@ -1200,6 +1200,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
 | `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
+| `motions/<uuid>/versions/<n>/export/<format>/` | GET | one finished version as a file to download: `bvh`, `json` or `csv` |
 | `recordings/` | GET, POST | the user's recordings; upload one video, within the plan's size and storage limits |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
