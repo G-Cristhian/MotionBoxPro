@@ -19,8 +19,10 @@ class RecordingMotionsTests(TestCase):
         self.jump = Motion.objects.create(owner=self.user, name="Jump")
         MotionRecording.objects.create(motion=self.walk, recording=self.in_two, camera_slot=0)
         MotionRecording.objects.create(motion=self.jump, recording=self.in_two, camera_slot=1)
-        # someone else's motion never shows up in this user's answers
-        Motion.objects.create(owner=other, name="Theirs")
+        # someone else's recording, in their own motion, never shows up in this user's answers
+        theirs = Motion.objects.create(owner=other, name="Theirs")
+        their_video = Recording.objects.create(owner=other, name="Theirs", video="videos/theirs.mp4")
+        MotionRecording.objects.create(motion=theirs, recording=their_video, camera_slot=0)
         self.client.force_login(self.user)
 
     def test_a_recording_used_in_motions_names_them_on_the_list_and_its_own_page(self):
@@ -28,6 +30,7 @@ class RecordingMotionsTests(TestCase):
         expected = [{"uuid": str(self.walk.uuid), "name": "Walk"}, {"uuid": str(self.jump.uuid), "name": "Jump"}]
         self.assertEqual(listed["Front"]["motions"], expected)              # oldest motion first
         self.assertEqual(listed["Spare"]["motions"], [])
+        self.assertEqual(set(listed), {"Front", "Spare"})
 
         one = self.client.get(f"/api/v1/recordings/{self.in_two.uuid}/").json()
         self.assertEqual(one["motions"], expected)

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
+import { useStudio } from '@/app/StudioProvider'
 import { AlertIcon, InfoIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
@@ -53,6 +54,7 @@ function waitingMessage(position: number) {
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
+  const { refreshRecordings } = useStudio()
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
   // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
@@ -660,7 +662,11 @@ export function MotionPage() {
         <AddRecordingDialog
           motionId={motionId}
           inMotion={detail.recordings.map((r) => r.recording)}
-          onSaved={() => void reloadDetail('user')}
+          onSaved={() => {
+            void reloadDetail('user')
+            // the recordings list and pages show which motions each recording is in
+            void refreshRecordings()
+          }}
           onClose={() => setAddingRecording(false)}
         />
       )}

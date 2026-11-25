@@ -86,7 +86,7 @@ src/
   features/     one folder per screen: landing, auth, projects, motions, library (recordings list),
                 recordings, streaming, settings; home holds the not-found page
   lib/          API clients: Django (auth, projects, motions, recordings, performers), api.ts
-  lib/data.ts   one mock camera (the unbuilt new-recording view)
+  lib/data.ts   a mock camera list (the unbuilt new-recording view)
   styles/       tokens.css (colours, radii, accessibility variables) + global.css
   types/        shared types
 ```
