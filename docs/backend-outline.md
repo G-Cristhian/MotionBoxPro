@@ -1107,8 +1107,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
-| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin, then hands the connection to the live-stream package's `handle_desktop_ws` |
-| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the session id and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin and the host, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the host, the session id (and the `token` query parameter when `MOCAP_STREAM_TOKEN` is set) and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1325,8 +1325,13 @@ synthetic videos in which it finds nobody).
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
-- `test_live_security.py`: the live-stream endpoints' origin, session and
-  camera id checks, form-post rejection, path checks and camera sources.
+- `test_live_security.py`: the live-stream endpoints' origin, host, session and
+  camera id checks, form-post rejection, path checks and camera sources, and
+  the live recorder from start to processed take.
+- `test_auto_tpose.py`, `test_root_tracker.py`,
+  `test_live_triangulation_and_global_tracking.py`, `test_multicamera_rtmpose.py`:
+  the live stream's T-pose calibration, root tracking, triangulation, filter,
+  and several cameras switching pose models at once.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 

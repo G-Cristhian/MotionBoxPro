@@ -1,6 +1,6 @@
 """
 Multi-camera stream manager and high-performance decoupled capture workers.
-Supports USB/built-in webcams and network streams (RTSP / HTTP URLs).
+Supports USB/built-in webcams and network streams (RTSP / RTMP / UDP / HTTP URLs).
 Decoupled capture + inference threading prevents lag and maximizes FPS.
 """
 from __future__ import annotations
