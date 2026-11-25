@@ -1,8 +1,8 @@
 # Hybrid Mocap — frontend
 
 The web app, grown from a React prototype of the screens in `refs/Hybrid-Mocap-Screens.pdf` (the Home
-and Motion Library screens were dropped). Cameras, rig parts
-and saved devices are mocked in `src/lib/data.ts`. Login, projects, motions, their versions
+and Motion Library screens were dropped). The cameras on the `/streaming` setup and a few seed recordings
+are mocked in `src/lib/data.ts`. Login, projects, motions, their versions
 and recordings come from the Django API (`src/lib/auth.ts`, `projects.ts`, `motions.ts`,
 `recordings.ts`), at `VITE_DJANGO_URL` or http://localhost:8000. The live-stream pages
 talk to the FastAPI server (`src/lib/api.ts`), at `VITE_API_URL` or http://localhost:8000.
@@ -39,10 +39,10 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/stream/cam` | — | The phone camera page the QR code opens; it streams the phone's camera to the FastAPI server. |
 | `/projects` | 5 | Project cards and a New project dialog. |
 | `/projects/:projectId` | — | One project's motions and a New motion dialog. |
-| `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Rig / Cameras / Streaming / Export inspector. |
+| `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Rig / Export inspector. |
 | `/motions` | — | Every motion across all projects. |
-| `/recordings` | — | The user's recordings, with upload. `/recordings/new` mocks recording from one camera (a timer, no camera access); `/recordings/:recordingId` plays one. `/record` redirects to `/recordings/new`. |
-| `/settings/:section` | 8 | Settings. `accessibility` is the screen in the deck; `devices`, `calibration` and `api` are the other three sections in the sidebar. |
+| `/recordings` | — | The user's recordings, with **Upload recording**. `/recordings/:recordingId` plays one. `/recordings/new` and `/record` redirect to `/recordings` (recording in the browser isn't built). |
+| `/settings/:section` | 8 | Settings: `accessibility`, the screen in the deck. Any other section opens it too. |
 
 Every route except `/`, `/stream/cam` and the auth pages needs a logged-in user. Anything not routed falls through to a friendly not-found page.
 
@@ -56,10 +56,11 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
   **Open .bvh / .json** (bottom right of the viewport) or drag a file onto it to play another take,
   e.g. `backend/output/out3d.bvh`, `backend/output/out3d.json`, or the test file
   `public/samples/sample_take.bvh` (made by `backend/mocap_pipeline` from simulated cameras).
-- The transport bar plays, pauses and scrubs the file; joints are coloured by rig part, the legend dims a
-  source, and clicking a joint selects its rig part.
-- Joint and legend colours live in `JOINT_COLORS` (`src/features/viewer/viewerState.ts`); joints outside every
-  rig part are grey. The old 2D `SkeletonViewport.tsx` is still in the tree but nothing imports it.
+- The transport bar plays, pauses and scrubs the file, and is off until a skeleton has loaded. Joints in a
+  limb (`LIMBS`, `src/features/motions/limbs.ts`) share one colour, the picked limb is pink, and clicking a
+  joint picks its limb. Accuracy per limb isn't measured yet, so the colours say nothing about quality.
+- Joint colours live in `JOINT_COLORS` (`src/features/viewer/viewerState.ts`); joints outside every
+  limb are grey. The old 2D `SkeletonViewport.tsx` is still in the tree but nothing imports it.
 - Needs WebGL; without it the viewport shows a message instead of the scene.
 
 ## What is interactive
@@ -68,8 +69,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 - **Streaming** — add and remove cameras (browser, server USB, phone by QR code, stream address), record
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport or a part in the Rig list (they
-  stay in sync), toggle the legend to dim a motion source, scrub and play the transport, add a recording,
-  set each camera's performer or height, switch to the Cameras, Streaming and Export tabs, and download a
+  stay in sync), scrub and play the transport, add a recording,
+  set each camera's performer or height, switch to the Export tab, and download a
   finished version from the Export tab as BVH (centimetres), JSON or CSV (metres).
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
@@ -85,7 +86,7 @@ src/
   features/     one folder per screen: landing, auth, projects, motions, library (recordings list),
                 recordings, streaming, settings; home holds the not-found page
   lib/          API clients: Django (auth, projects, motions, recordings, performers), api.ts
-  lib/data.ts   mock cameras, rig parts, devices, seed recordings
+  lib/data.ts   mock cameras (streaming setup), seed recordings
   styles/       tokens.css (colours, radii, accessibility variables) + global.css
   types/        shared types
 ```
@@ -98,6 +99,6 @@ and `public/favicon.svg`.
 
 ## Not built yet
 
-Recording on `/recordings/new` (a timer only); the Cameras tab,
-Start streaming and Manual edit on the motion page, which are placeholders; the keyboard
+Recording from the browser on the recordings page; manual editing of a version; per-camera 2D views and
+live streaming from the motion page (the live studio is `/streaming`); accuracy per limb; the keyboard
 shortcuts the help menu lists.
