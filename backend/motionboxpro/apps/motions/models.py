@@ -10,7 +10,7 @@ from motionboxpro.utils.files import file_path
 class Motion(models.Model):
     """
     One motion: 2 to 4 recordings of the same performance, processed together by the
-    pipeline into a skeleton you can play back and export as .bvh. The recordings it
+    pipeline into a skeleton you can play back and export as .bvh, .json or .csv. The recordings it
     uses are in MotionRecording; the project it sits in is in ProjectMotion. Its outputs,
     the pipeline runs and any manual edits, are MotionVersion rows.
     """
