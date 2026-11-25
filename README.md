@@ -100,6 +100,11 @@ The production stack serves Django over ASGI with gunicorn managing uvicorn work
 nginx reverse-proxies to that socket (`proxy_pass`).
 
 #### Protected media on nginx
+Recording videos go through Django's ownership check, then nginx sends the file. To turn this on, start the app with
+`DJANGO_ENV=prod` (settings are then read from `backend/.env_prod`) and set `MEDIA_ACCEL_PREFIX=/protected_media`
+in that file, matching the nginx location below. Left empty, as in development, Django sends the videos itself.
+Do not set it in `.env_dev`: with no nginx in front, videos come back empty.
+
 location /protected_media/ {
     internal;
     alias /absolute/path/to/backend/media/;   # must equal MEDIA_ROOT in Django settings
