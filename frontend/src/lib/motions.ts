@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson, errorMessage } from '@/lib/django'
+import { DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
 import type { Accent, Motion } from '@/types'
 
 /** A performer, as a motion lists them. */
@@ -171,9 +171,10 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
 
 /** The files a finished version can be downloaded as (the server's export address). */
 export const EXPORT_FORMATS = [
-  { value: 'bvh', label: 'BVH: skeleton animation' },
-  { value: 'json', label: 'JSON: 3D joint positions' },
-  { value: 'csv', label: 'CSV: joint positions table' },
+  // units and axes as the pipeline writes them: bvh_writer.py (centimetres) and io.save_pose3d_json (metres)
+  { value: 'bvh', label: 'BVH: skeleton animation (cm, Y up)' },
+  { value: 'json', label: 'JSON: 3D joint positions (m, Y up)' },
+  { value: 'csv', label: 'CSV: joint positions table (m, Y up)' },
 ] as const
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]['value']
 
@@ -212,9 +213,11 @@ export async function downloadVersionExport(
   try {
     response = await fetch(`${BASE}${motionUuid}/versions/${number}/export/${format}/`, { credentials: 'include' })
   } catch {
-    throw new Error(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new Error(SOMETHING_WENT_WRONG)
   }
   if (response.status === 401 || response.status === 403) {
+    // the same as every other call: the app goes back to the sign-in page if the login has ended
+    reportSessionLost()
     throw new Error('You are signed out. Sign in again to export.')
   }
   if (!response.ok) {

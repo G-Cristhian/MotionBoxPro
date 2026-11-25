@@ -70,6 +70,11 @@ export function onSessionLost(handler: (() => void) | null): void {
   sessionLostHandler = handler
 }
 
+/** Tells AuthProvider the login may have ended, for calls made outside djangoJson (file downloads). */
+export function reportSessionLost(): void {
+  sessionLostHandler?.()
+}
+
 /**
  * Calls a Django JSON endpoint with the login cookie and, for unsafe methods, the CSRF token.
  * A JSON body is sent as JSON; a FormData body is sent as is. Throws an ApiError with a readable message,

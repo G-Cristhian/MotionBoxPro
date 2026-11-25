@@ -120,7 +120,9 @@ class MotionSerializer(serializers.ModelSerializer):
         return {"height_m": link.recording.effective_height, "camera_slot": link.camera_slot}
 
     def get_versions(self, obj):
-        versions = list(obj.versions.order_by("number"))
+        # only the small fields below are read, so the big outputs of each version (megabytes per
+        # take) stay in the database: motion pages and the polls during a render load quickly
+        versions = list(obj.versions.order_by("number").defer("out3d", "bvh", "log", "calibration", "metrics"))
         # a version waiting for a render slot gets its place in the server-wide line, 1 = next to start.
         # The line is only read when this motion has a version in it
         line = []

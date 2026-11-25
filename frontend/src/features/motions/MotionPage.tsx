@@ -786,7 +786,15 @@ export function MotionPage() {
           )}
 
           {tab === 'export' && motionId && (
-            <ExportPanel motionUuid={motionId} motionName={motionName} version={current} />
+            // keyed on the version, so a download still running for another version can't leave its
+            // message or its busy button on this one
+            <ExportPanel
+              key={current?.uuid ?? 'none'}
+              motionUuid={motionId}
+              motionName={motionName}
+              version={current}
+              latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+            />
           )}
         </aside>
       </div>

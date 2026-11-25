@@ -13,6 +13,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from mocap_pipeline.joints import MEDIAPIPE_JOINTS
+
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
 from .serializers import (
@@ -135,12 +137,32 @@ EXPORT_FORMATS = {
 }
 
 
+def in_joint_order(frames):
+    """
+    The out3d frames with each frame's joints in the pipeline's order (the 33 MediaPipe
+    joints, mocap_pipeline.joints.MEDIAPIPE_JOINTS), then any other names in the order
+    they were stored. The pipeline writes that order (io.save_pose3d_json), but PostgreSQL,
+    the production database, stores a JSONField as jsonb, which does not keep the order of
+    object keys, so the order has to be put back here.
+    """
+    known = set(MEDIAPIPE_JOINTS)
+    ordered = []
+    for frame in frames:
+        landmarks = frame["landmarks"]
+        joints = [name for name in MEDIAPIPE_JOINTS if name in landmarks]
+        joints += [name for name in landmarks if name not in known]
+        ordered.append({**frame, "landmarks": {name: landmarks[name] for name in joints}})
+
+    return ordered
+
+
 def out3d_as_csv(frames) -> str:
     """
     The pipeline's out3d.json frames as a table: one row per frame, the time in seconds
-    from the clap, then x, y and z in metres for each joint in the file's own order (the
-    33 MediaPipe joints), with empty cells where no camera saw a joint.
+    from the clap, then x, y and z in metres for each joint in the pipeline's order (the
+    33 MediaPipe joints, in_joint_order), with empty cells where no camera saw a joint.
     """
+    frames = in_joint_order(frames)
     joints = []
     for frame in frames:
         for name in frame["landmarks"]:
@@ -185,7 +207,7 @@ class MotionVersionExportView(OneMotionMixin, APIView):
         elif version.out3d is None:
             body = ""
         elif file_format == "json":
-            body = json.dumps(version.out3d)
+            body = json.dumps(in_joint_order(version.out3d))
         else:
             body = out3d_as_csv(version.out3d)
         if not body:

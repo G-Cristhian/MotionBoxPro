@@ -12,36 +12,43 @@ interface ExportPanelProps {
   motionName: string
   /** the version the viewer shows; null when the motion has none yet */
   version: ApiMotionVersion | null
+  /** the newest finished version, if any: named when the shown one can't be exported */
+  latestDone?: ApiMotionVersion | null
 }
 
 function duration(seconds: number) {
-  const m = Math.floor(seconds / 60)
-  const s = seconds - m * 60
+  // rounded to tenths before splitting, so 59.97 s reads 1:00.0, not 0:60.0
+  const tenths = Math.round(seconds * 10)
+  const m = Math.floor(tenths / 600)
+  const s = (tenths - m * 600) / 10
   return `${m}:${s.toFixed(1).padStart(4, '0')}`
 }
 
-/** Why the chosen version can't be exported, or null when it can. */
-function blockedReason(version: ApiMotionVersion | null): string | null {
+/** Why the chosen version can't be exported, or null when it can. Points to a finished version if there is one. */
+function blockedReason(version: ApiMotionVersion | null, latestDone: ApiMotionVersion | null): string | null {
   if (!version) return 'Process the motion first; there is nothing to export yet.'
-  if (version.status === 'failed') return `Version ${version.number} failed, so it has nothing to export.`
-  if (version.status !== 'done') {
-    return `Version ${version.number} is still processing. It can be exported once it is done.`
-  }
-  return null
+  if (version.status === 'done') return null
+  const reason =
+    version.status === 'failed'
+      ? `Version ${version.number} failed, so it has nothing to export.`
+      : `Version ${version.number} is still processing. It can be exported once it is done.`
+  return latestDone && latestDone.uuid !== version.uuid
+    ? `${reason} Version ${latestDone.number} is finished: pick it in the version menu at the top to export it.`
+    : reason
 }
 
 /**
  * The Export tab: download the version the viewer shows as BVH, JSON or CSV. Shows that version's
  * real frame rate and length, says why the button is off when it is, and reports a failed download.
  */
-export function ExportPanel({ motionUuid, motionName, version }: ExportPanelProps) {
+export function ExportPanel({ motionUuid, motionName, version, latestDone = null }: ExportPanelProps) {
   const [format, setFormat] = useState<ExportFormat>('bvh')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const reasonId = useId()
   const formatId = useId()
-  const blocked = blockedReason(version)
+  const blocked = blockedReason(version, latestDone)
 
   // a message about one version doesn't carry over to another
   useEffect(() => {

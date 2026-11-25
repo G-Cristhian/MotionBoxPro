@@ -672,6 +672,28 @@ class ExportTests(TestCase):
         self.assertEqual(rows[2][:4], ["0.0333", "", "", ""])          # NOSE missing: empty cells
         self.assertEqual(float(rows[2][header.index("LEFT_EYE_INNER_x")]), 0.1)
 
+    def test_downloads_list_the_joints_in_the_pipeline_order_on_the_production_database(self):
+        # PostgreSQL, the production database, keeps a JSONField as jsonb, which reorders object
+        # keys (shorter names first, then by bytes). Store the joints the way it hands them back:
+        # the CSV columns and the JSON keys must still come out in the pipeline's order
+        jsonb_order = [
+            {"t": f["t"], "landmarks": dict(sorted(f["landmarks"].items(), key=lambda kv: (len(kv[0]), kv[0])))}
+            for f in out3d()
+        ]
+        self.assertNotEqual(list(jsonb_order[0]["landmarks"]), MEDIAPIPE_JOINTS)
+        self.done.out3d = jsonb_order
+        self.done.save()
+
+        rows = list(csv.reader(io.StringIO(self.client.get(self.url(2, "csv")).content.decode())))
+        self.assertEqual(rows[0], ["t"] + [f"{name}_{axis}" for name in MEDIAPIPE_JOINTS for axis in "xyz"])
+        self.assertEqual(rows[2][:4], ["0.0333", "", "", ""])          # NOSE, missing in frame 1
+        shoulder = rows[0].index("LEFT_SHOULDER_x")
+        self.assertEqual(float(rows[1][shoulder]), 0.1 * MEDIAPIPE_JOINTS.index("LEFT_SHOULDER"))
+
+        data = json.loads(self.client.get(self.url(2, "json")).content)
+        self.assertEqual([list(f["landmarks"]) for f in data], [MEDIAPIPE_JOINTS] * 2)
+        self.assertEqual(data, out3d())                                  # same values, the pipeline's order
+
     def test_problem_states_answer_with_a_reason(self):
         # check 12
         failed = self.client.get(self.url(1, "bvh"))
