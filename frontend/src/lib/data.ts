@@ -28,14 +28,14 @@ export const cameras: Camera[] = [
 ]
 
 export const rigParts: RigPart[] = [
-  { id: 'head', name: 'Head and neck', status: 'ai', confidence: 91, origin: 'Inferred from three cameras — the suit has no head sensor.', joints: ['head', 'neck'] },
-  { id: 'spine', name: 'Spine and hips', status: 'suit', confidence: 99, origin: 'Read straight from the suit spine and hip markers.', joints: ['chest', 'pelvis', 'l-shoulder', 'r-shoulder'] },
-  { id: 'left-forearm', name: 'Left forearm', status: 'ai', confidence: 87, origin: 'Blended from the shoulder marker and two cameras.', joints: ['l-elbow', 'l-wrist'] },
-  { id: 'right-forearm', name: 'Right forearm', status: 'ai', confidence: 84, origin: 'Blended from the shoulder marker and two cameras.', joints: ['r-elbow', 'r-wrist'] },
-  { id: 'left-leg', name: 'Left leg', status: 'suit', confidence: 98, origin: 'Suit thigh and shin markers, no gap filling needed.', joints: ['l-knee'] },
-  { id: 'right-leg', name: 'Right leg', status: 'suit', confidence: 97, origin: 'Suit thigh and shin markers, no gap filling needed.', joints: ['r-knee'] },
+  { id: 'head', name: 'Head and neck', status: 'ai', confidence: 91, origin: 'Inferred from three cameras.', joints: ['head', 'neck'] },
+  { id: 'spine', name: 'Spine and hips', status: 'ai', confidence: 99, origin: 'Seen clearly by three cameras the whole take.', joints: ['chest', 'pelvis', 'l-shoulder', 'r-shoulder'] },
+  { id: 'left-forearm', name: 'Left forearm', status: 'ai', confidence: 87, origin: 'Inferred from two cameras.', joints: ['l-elbow', 'l-wrist'] },
+  { id: 'right-forearm', name: 'Right forearm', status: 'ai', confidence: 84, origin: 'Inferred from two cameras.', joints: ['r-elbow', 'r-wrist'] },
+  { id: 'left-leg', name: 'Left leg', status: 'ai', confidence: 98, origin: 'Seen clearly by three cameras, no gap filling needed.', joints: ['l-knee'] },
+  { id: 'right-leg', name: 'Right leg', status: 'ai', confidence: 97, origin: 'Seen clearly by three cameras, no gap filling needed.', joints: ['r-knee'] },
   { id: 'left-foot', name: 'Left foot', status: 'review', confidence: 52, origin: 'Camera 3 dropped for 1.4s — the foot slides through the floor.', joints: ['l-foot'] },
-  { id: 'right-foot', name: 'Right foot', status: 'suit', confidence: 96, origin: 'Suit ankle marker with floor lock applied.', joints: ['r-foot'] },
+  { id: 'right-foot', name: 'Right foot', status: 'ai', confidence: 96, origin: 'Seen by three cameras with floor lock applied.', joints: ['r-foot'] },
 ]
 
 export const savedDevices = [

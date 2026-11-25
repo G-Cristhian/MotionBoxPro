@@ -263,9 +263,6 @@
   background: var(--purple-50);
   font-weight: 700;
 }
-.rigparts .spacer {
-  flex: 1;
-}
 
 .partcard {
   border: 1px solid var(--line);

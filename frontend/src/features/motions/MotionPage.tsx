@@ -32,9 +32,9 @@ const MotionViewport = lazy(() =>
   import('@/features/viewer/MotionViewport').then((m) => ({ default: m.MotionViewport })),
 )
 
+// No suit entry: every rig part comes from the cameras now, so a part is either fine or needs checking
 const LEGEND: { source: Source; label: string }[] = [
-  { source: 'suit', label: 'Suit-driven' },
-  { source: 'ai', label: 'AI-inferred' },
+  { source: 'ai', label: 'High confidence' },
   { source: 'review', label: 'Needs review' },
 ]
 
@@ -689,10 +689,13 @@ export function MotionPage() {
                     onClick={() => setSelectedPart(p.id)}
                   >
                     {p.name}
-                    <span className="spacer" />
-                    <span className={`badge badge--${p.status}`}>
-                      {p.status === 'review' ? 'Review' : p.status === 'ai' ? 'AI' : 'Suit'}
-                    </span>
+                    {/* every part is AI now, so only a part that needs checking gets a tag */}
+                    {p.status === 'review' && (
+                      <>
+                        <span className="spacer" />
+                        <span className="badge badge--review">Review</span>
+                      </>
+                    )}
                   </button>
                 ))}
               </div>
@@ -700,9 +703,7 @@ export function MotionPage() {
               <div className="partcard">
                 <div className="partcard__head">
                   <h3 style={{ fontSize: 17 }}>{part.name}</h3>
-                  <span className={`badge badge--${part.status}`}>
-                    {part.status === 'review' ? 'Review' : part.status === 'ai' ? 'AI' : 'Suit'}
-                  </span>
+                  {part.status === 'review' && <span className="badge badge--review">Review</span>}
                 </div>
 
                 <div>

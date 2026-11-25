@@ -246,6 +246,18 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
             setNewChecked(false)
             setEditing(false)
           }}
+          // On a closed select, Chrome on Windows and Linux makes these keys pick the next option at once,
+          // which switches the step below on every press. They open the list instead, where the arrows
+          // only move the highlight until Enter. Keys pressed while the list is open never reach the page.
+          onKeyDown={(e) => {
+            if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) return
+            e.preventDefault()
+            try {
+              e.currentTarget.showPicker()
+            } catch {
+              // a browser without showPicker on selects: the key just does nothing; Enter or Space opens the list
+            }
+          }}
         >
           <option value={NONE}>No performer</option>
           {performers?.map((p) => (
