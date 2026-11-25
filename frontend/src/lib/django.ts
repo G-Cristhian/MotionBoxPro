@@ -30,7 +30,7 @@ export async function csrfHeaderFor(method: string): Promise<Record<string, stri
 }
 
 /** Field errors look like { email: ["..."] }, other errors like { detail: "..." }. */
-function errorMessage(body: unknown, status: number): string {
+export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
     const data = body as Record<string, unknown>
     if (typeof data.detail === 'string') return data.detail
@@ -68,6 +68,11 @@ let sessionLostHandler: (() => void) | null = null
 /** AuthProvider registers this. It runs when the API answers 401 or 403, which can mean the login has ended. */
 export function onSessionLost(handler: (() => void) | null): void {
   sessionLostHandler = handler
+}
+
+/** Tells AuthProvider the login may have ended, for calls made outside djangoJson (file downloads). */
+export function reportSessionLost(): void {
+  sessionLostHandler?.()
 }
 
 /**

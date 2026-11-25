@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson } from '@/lib/django'
+import { DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
 import type { Accent, Motion } from '@/types'
 
 /** A performer, as a motion lists them. */
@@ -33,6 +33,10 @@ export interface ApiMotionVersion {
   status: string
   /** why the render failed, when it did */
   error: string
+  /** from the version's out3d.json once it is done; null before */
+  fps: number | null
+  frame_count: number | null
+  duration_s: number | null
   created_at: string
   /**
    * while the version waits for one of the server's render slots: its place in the server-wide line,
@@ -163,4 +167,74 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
     method: 'PUT',
     body: JSON.stringify({ recordings: recordingUuids }),
   })
+}
+
+/** The files a finished version can be downloaded as (the server's export address). */
+export const EXPORT_FORMATS = [
+  // units and axes as the pipeline writes them: bvh_writer.py (centimetres) and io.save_pose3d_json (metres)
+  { value: 'bvh', label: 'BVH: skeleton animation (cm, Y up)' },
+  { value: 'json', label: 'JSON: 3D joint positions (m, Y up)' },
+  { value: 'csv', label: 'CSV: joint positions table (m, Y up)' },
+] as const
+export type ExportFormat = (typeof EXPORT_FORMATS)[number]['value']
+
+/** The file name the server would give, for when its header can't be read: walk-v2.bvh */
+export function exportFileName(motionName: string, number: number, format: ExportFormat): string {
+  const slug = motionName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/[-\s]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+  return `${slug || 'motion'}-v${number}.${format}`
+}
+
+/** The file name in a Content-Disposition header, if it has one. */
+function fileNameFrom(header: string | null): string | null {
+  const match = header?.match(/filename="([^"]+)"/)
+  return match ? match[1] : null
+}
+
+/**
+ * Downloads one finished version as a file and saves it in the browser. The request carries the
+ * login cookie, which a plain link to another origin would not, so the file is fetched first and
+ * then saved under the name the server chose (fallback: exportFileName). Returns that name.
+ * Throws an Error with a readable message: server unreachable, signed out, or the server's reason.
+ */
+export async function downloadVersionExport(
+  motionUuid: string,
+  motionName: string,
+  number: number,
+  format: ExportFormat,
+): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/export/${format}/`, { credentials: 'include' })
+  } catch {
+    throw new Error(SOMETHING_WENT_WRONG)
+  }
+  if (response.status === 401 || response.status === 403) {
+    // the same as every other call: the app goes back to the sign-in page if the login has ended
+    reportSessionLost()
+    throw new Error('You are signed out. Sign in again to export.')
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null)
+    throw new Error(errorMessage(body, response.status))
+  }
+
+  const name = fileNameFrom(response.headers.get('Content-Disposition')) ?? exportFileName(motionName, number, format)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // give the browser a moment to start the download before the data is freed
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+  return name
 }

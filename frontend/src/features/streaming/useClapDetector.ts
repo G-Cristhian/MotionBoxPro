@@ -25,6 +25,12 @@ export function useClapDetector({
   const lastVisualClapTimeRef = useRef<number>(0)
   const lastWristDistRef = useRef<number | null>(null)
   const lastTriggerTimeRef = useRef<number>(0)
+  const audioArmedRef = useRef<boolean>(false)
+  const landmarks2DRef = useRef(landmarks2D)
+  const onClapRef = useRef(onClap)
+
+  landmarks2DRef.current = landmarks2D
+  onClapRef.current = onClap
 
   // 1. Audio Transient Clap Detection (Web Audio API)
   useEffect(() => {
@@ -41,7 +47,16 @@ export function useClapDetector({
         cancelAnimationFrame(animFrameRef.current)
         animFrameRef.current = null
       }
+      audioArmedRef.current = false
       setAudioArmed(false)
+      setAudioLevel(0)
+      return
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      audioArmedRef.current = false
+      setAudioArmed(false)
+      setAudioLevel(0)
       return
     }
 
@@ -73,6 +88,7 @@ export function useClapDetector({
         source.connect(filter)
         filter.connect(analyser)
 
+        audioArmedRef.current = true
         setAudioArmed(true)
 
         const buffer = new Uint8Array(analyser.frequencyBinCount)
@@ -106,11 +122,13 @@ export function useClapDetector({
         animFrameRef.current = requestAnimationFrame(analyzeAudio)
       })
       .catch(() => {
+        audioArmedRef.current = false
         setAudioArmed(false)
       })
 
     return () => {
       isMounted = false
+      audioArmedRef.current = false
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop())
@@ -171,13 +189,15 @@ export function useClapDetector({
     const isHybridMatch = audioSpikeAge < 200 && visualClapAge < 200
 
     // Or fallback to audio-only if no visual landmarks present, or visual-only if no mic permission
-    const isAudioOnlyValid = audioArmed && audioSpikeAge < 100 && !landmarks2D
-    const isVisualOnlyValid = !audioArmed && visualClapAge < 100
+    const isAudioArmed = audioArmedRef.current
+    const hasVisual = Boolean(landmarks2DRef.current && landmarks2DRef.current.length > 0)
+    const isAudioOnlyValid = isAudioArmed && audioSpikeAge < 100 && !hasVisual
+    const isVisualOnlyValid = !isAudioArmed && visualClapAge < 100
 
     if (isHybridMatch || isAudioOnlyValid || isVisualOnlyValid) {
       lastTriggerTimeRef.current = now
       setLastClapTime(now)
-      onClap()
+      onClapRef.current()
     }
   }
 

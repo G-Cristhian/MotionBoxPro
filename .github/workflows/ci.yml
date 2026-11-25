@@ -62,14 +62,9 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - id: pytest
-        run: python -m coverage run -m pytest tests -q -rs --ignore tests/test_live_security.py
+        run: python -m coverage run -m pytest tests -q -rs
       # The steps below also run when that one has failing tests (but not when it never ran),
       # so one failure does not hide the rest of the results or the coverage table.
-      # Without coverage for now: under coverage's slowdown this file crashes inside MediaPipe
-      # when the test app shuts down (#186). Put it back in the line above once that is fixed,
-      # and drop the note about it in the summary below.
-      - if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
-        run: python -m pytest tests/test_live_security.py -q -rs
       # The Django apps' tests (motionboxpro/apps/*/tests.py) use Django's own
       # runner, not pytest, so they need their own step. Only the Django
       # packages and psutil (the render queue reads free memory with it) are
@@ -106,8 +101,6 @@ jobs:
             echo
             echo 'Lines and branches the tests run: a map of untested code, not a target (no minimum).'
             echo 'Missing lists the lines no test ran (a-b is a range of lines; a->b is a branch from line a to line b that no test took).'
-            echo
-            echo '`tests/test_live_security.py` runs without coverage for now (#186), so `live_stream/security.py`, `live_stream/live_router.py` and `api.py` read lower here than they are.'
             echo
             python -m coverage report --format=markdown
           } >> "$GITHUB_STEP_SUMMARY"
