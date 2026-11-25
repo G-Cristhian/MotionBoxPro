@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import './Modal.css'
 
 const FOCUSABLE = [
@@ -35,10 +35,22 @@ export function Modal({
   // Moves focus into the dialog when it opens. The dialog box itself takes it, not its first control,
   // because some content arrives after it opens (a loading line becomes a form), so the first control
   // isn't known yet. A field that asked for focus itself (autoFocus) keeps it.
+  //
+  // On close, focus goes back to whatever had it when the dialog opened, usually the button that opened
+  // it. That is read during the first render, before an autoFocus field inside moves focus. It goes back
+  // only once the dialog has left the page (StrictMode's practice unmount leaves it there), only if focus
+  // was in the dialog or dropped to the page, and only if the opener is still on the page.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null)
   useEffect(() => {
     const dialog = dialogRef.current
     if (dialog && !dialog.contains(document.activeElement)) dialog.focus()
-  }, [])
+    return () => {
+      if (!dialog || dialog.isConnected) return
+      const active = document.activeElement
+      const focusWasOurs = !active || active === document.body || dialog.contains(active)
+      if (focusWasOurs && opener && opener !== document.body && opener.isConnected) opener.focus()
+    }
+  }, [opener])
 
   // Keeps Tab and Shift+Tab inside the dialog. The list is read on each press because the
   // content changes while it is open (a loading line becomes a form, a choice adds fields).
