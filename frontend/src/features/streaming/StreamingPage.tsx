@@ -308,10 +308,15 @@ export function StreamingPage() {
     }
   }, [startRecording, stopRecording])
 
+  // a clap while a dialog is open (Add Cameras, camera sync) doesn't start or stop a take behind it
+  const onClapOutsideDialogs = useCallback(() => {
+    if (!isDialogOpen()) toggleRecording()
+  }, [toggleRecording])
+
   // Hybrid Clap Detector hook
   const { audioArmed, audioLevel } = useClapDetector({
     enabled: clapEnabled,
-    onClap: toggleRecording,
+    onClap: onClapOutsideDialogs,
     landmarks2D: primaryLandmarks,
   })
 

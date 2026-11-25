@@ -25,9 +25,12 @@ function modalRoot(): HTMLElement {
   return root
 }
 
-/** True while a dialog is open. Page-wide keyboard shortcuts check it, so a key typed in a dialog stays there. */
+/**
+ * True while a dialog is open. Page-wide shortcuts and triggers check it, so they don't act behind a dialog.
+ * Looks only in #modal-root: the phone menu sheet in TopNav is always on the page with role="dialog".
+ */
 export function isDialogOpen(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+  return document.getElementById('modal-root')?.querySelector('[role="dialog"]') != null
 }
 
 export function Modal({
