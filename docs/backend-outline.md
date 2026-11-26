@@ -876,15 +876,19 @@ the pose.
 - **`LIMB_RULES`**: for the upper arms, forearms, thighs and shins, the axis
   that follows the bone. Their twist comes from the roll method
   (`ROLL_METHODS`, `config.ROLL`): "smooth" carries the previous frame's twist
-  forward and eases it 15% a frame toward the natural twist; "per-frame" uses
-  the natural twist, the smallest turn from the T-pose direction. Both work in
-  the parent's frame, so a limb still relative to a turning body keeps its
-  twist. The old rule (twist from body up or the hip line) flipped by up to
+  forward in world coordinates and eases it 15% a frame toward the natural
+  twist; "per-frame" uses the natural twist, the smallest turn from the T-pose
+  direction in the parent's frame. Carrying the smooth twist in the world keeps
+  the torso's jittery measured orientation out of the arms; the cost is that a
+  limb held still on a spinning body trails the spin and catches up after it
+  stops (decision of 2026-11-26). The old rule (twist from body up or the hip line) flipped by up to
   180 degrees as an arm passed straight down (issue #88).
 - **`DETAIL_RULES`**: the ankles (heel to toe, shin up), wrists (wrist to
   knuckles, pinky to index) and head (ear line, nose forward), from the detail
   landmarks; a frame without them copies the parent. **`PALM_RULES`**: the
-  forearm takes its twist from the palm where it is seen.
+  forearm takes its twist from the palm where it is seen ("smooth" eases
+  toward it by `config.PALM_PULL` a frame, since MediaPipe's hand points are
+  noisy).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the

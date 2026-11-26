@@ -172,22 +172,52 @@ def test_limb_directions_survive_both_roll_methods(tmp_path):
             assert error.max() < 0.1, f"{roll}: {a}-{b} off by {error.max():.3f} degrees"
 
 
-def test_limbs_still_relative_to_a_turning_body_keep_their_twist():
-    # Why the smooth roll is carried in the parent's frame, not the world's: a performer
-    # spinning half a turn a second (6 degrees a frame at 30 fps) with arms and legs held
-    # still relative to the body. Carried in the world, the twist would trail the body by
-    # about 34 degrees (6 x 0.85 / 0.15); here the limbs' local rotations do not change.
-    rig, left, up, fwd = _standing(1)
+def _arms_held_in_the_world(frames):
+    """Standing frames with both arms reaching forward and down, elbows bent, the same in the world."""
+    rig, left, up, fwd = _standing(frames)
     arm = _unit(-up + 0.3 * fwd + 0.2 * left)
     _place_limb(rig, "LeftShoulder", "LeftElbow", "LeftWrist", arm, _unit(arm + 0.5 * fwd))
     _place_limb(rig, "RightShoulder", "RightElbow", "RightWrist", arm - 0.4 * left, _unit(arm + 0.5 * fwd))
+    return rig, left, up, fwd
+
+
+ARMS = ["LeftShoulder", "LeftElbow", "RightShoulder", "RightElbow"]
+
+
+def test_the_arms_stay_steady_when_the_torso_reading_jitters():
+    # Why the smooth twist is carried in world coordinates (Gianni, 2026-11-26, "3 a"): the
+    # torso's orientation is measured from the shoulder points and the neck, and it jitters
+    # on real footage. Carried in the torso's frame, the arms' twist took that jitter with
+    # it. Here the arms stay put in the world while the neck point wobbles 2 cm forward and
+    # back each frame (a torso tilt of several degrees); the arms' world rotations must turn
+    # under 3 degrees a frame. Carried in the torso's frame they turned 5 to 6.
+    rig, left, up, fwd = _arms_held_in_the_world(60)
+    wobble = np.random.default_rng(0).uniform(-0.02, 0.02, 60)
+    rig[:, RIG["Neck"]] += wobble[:, None] * fwd
+    _, local, _, _ = rotations.solve_rotations(rig, None, roll="smooth")
+    steps = np.stack([_steps(_world(local, n)[:, None])[:, 0] for n in ARMS], axis=1)
+    assert steps.max() < 3.0, dict(zip(ARMS, steps.max(axis=0).round(2)))
+
+
+def test_an_arm_held_still_on_a_spinning_body_trails_then_catches_up():
+    # The cost of carrying the twist in the world: a performer spinning half a turn a second
+    # (6 degrees a frame at 30 fps) for three seconds with the arms held still relative to
+    # the body, then standing still for one second. The arms' twist trails the body by about
+    # 34 degrees (6 x 0.85 / 0.15). Once the spin stops, the upper arms catch up within half
+    # a second; the forearms, whose natural twist is read against the still trailing upper
+    # arms, within a second.
+    rig, left, up, fwd = _arms_held_in_the_world(1)
     hip = rig[0, RIG["Hip"]]
-    turns = Rotation.from_rotvec(np.radians(6.0) * np.arange(90)[:, None] * up).as_matrix()
+    turned = np.radians(6.0) * np.minimum(np.arange(120), 89)
+    turns = Rotation.from_rotvec(turned[:, None] * up).as_matrix()
     spinning = hip + np.einsum("fij,rj->fri", turns, rig[0] - hip)
     _, local, _, _ = rotations.solve_rotations(spinning, None, roll="smooth")
-    limbs = [ROTATING.index(n) for n in LIMBS]
-    drift = _angle_between(local[:, limbs], local[:1, limbs])
-    assert drift.max() < 0.01, dict(zip(LIMBS, drift.max(axis=0).round(3)))
+    arms = [ROTATING.index(n) for n in ARMS]
+    lag = _angle_between(local[:, arms], local[:1, arms])
+    assert lag[:90].max() < 40.0, dict(zip(ARMS, lag[:90].max(axis=0).round(1)))
+    upper = [ARMS.index("LeftShoulder"), ARMS.index("RightShoulder")]
+    assert lag[89 + 15:, upper].max() < 3.0, dict(zip(ARMS, lag[89 + 15].round(1)))
+    assert lag[89 + 30:].max() < 2.0, dict(zip(ARMS, lag[89 + 30].round(1)))
 
 
 # --- feet (check 1) ---------------------------------------------------------------
@@ -254,37 +284,67 @@ def test_missing_heel_or_toe_copies_the_shin_and_is_counted(tmp_path):
 
 # --- hands (checks 2 and 3) -------------------------------------------------------
 
-def test_hands_bend_at_the_wrist_and_the_forearm_turns_with_the_palm():
-    # Check 2: the wrist used to copy the forearm. Frame 0: each hand bent 40 degrees at the
-    # wrist (about the forearm's z axis), palm as the forearm frame E has it. Frame 1: the
-    # same forearm direction with the palm turned 90 degrees about it. The forearm (elbow
-    # joint) must take its twist from the palm (E, then E turned 90 degrees) and the wrist's
-    # local rotation must be the bend alone in both frames, whichever roll method runs.
-    rig, _, _, _ = _standing(2)
-    bend = Rotation.from_euler("z", 40, degrees=True).as_matrix()
+def _hands(frames, palm_turns_degrees, bend_degrees=40.0):
+    """
+    Rig positions and hand points with each hand bent `bend_degrees` at the wrist (about
+    the forearm's z axis) and the palm turned about the forearm by palm_turns_degrees[f] in
+    frame f, from the forearm frame E. Returns (rig, details, {side: E per frame turned}).
+    """
+    rig, _, _, _ = _standing(frames)
+    bend = Rotation.from_euler("z", bend_degrees, degrees=True).as_matrix()
+    turns = Rotation.from_euler("x", np.asarray(palm_turns_degrees)[:, None], degrees=True).as_matrix()
     details, expected = {}, {}
     for side, sign in (("Left", 1.0), ("Right", -1.0)):
         elbow, wrist = rig[0, RIG[side + "Elbow"]], rig[0, RIG[side + "Wrist"]]
         x = sign * _unit(wrist - elbow)                # the forearm frame's x axis (T-pose +X)
         z = _unit(np.cross(x, (0.3, 0.2, 0.9)))
         E = np.column_stack([x, np.cross(z, x), z])
-        frames = [E, E @ Rotation.from_euler("x", 90, degrees=True).as_matrix()]
-        hand = np.stack([sign * (F @ bend)[:, 0] for F in frames])       # wrist to knuckles
-        across = np.stack([(F @ bend)[:, 2] for F in frames])           # pinky to index
+        forearm = E @ turns
+        hand = sign * (forearm @ bend)[:, :, 0]        # wrist to knuckles
+        across = (forearm @ bend)[:, :, 2]             # pinky to index
         knuckles = wrist + 0.085 * hand
         details[side + "Index"], details[side + "Pinky"] = knuckles + 0.025 * across, knuckles - 0.025 * across
         details[side + "Knuckles"] = knuckles
-        expected[side] = np.stack(frames)
+        expected[side] = forearm
+    return rig, details, expected, bend
 
-    for roll in ("smooth", "per-frame"):
+
+def test_hands_bend_at_the_wrist_and_the_forearm_turns_with_the_palm():
+    # Check 2: the wrist used to copy the forearm. Each hand bent 40 degrees at the wrist,
+    # palm as the forearm frame E has it, then the palm turned 90 degrees about the forearm
+    # and held there for 30 frames. The forearm (elbow joint) takes its twist from the palm:
+    # per-frame at once, smooth by config.PALM_PULL a frame, so within 30 frames it is there
+    # too. Where the forearm has caught up, the wrist's local rotation is the bend alone.
+    turns = np.r_[0.0, np.full(30, 90.0)]
+    rig, details, expected, bend = _hands(len(turns), turns)
+    for roll, settled in (("per-frame", slice(None)), ("smooth", slice(-1, None))):
         _, local, unsolved, copied = rotations.solve_rotations(rig, None, roll=roll, details=details)
         assert not unsolved.any()
         for side in ("Left", "Right"):
-            forearm = _angle_between(_world(local, side + "Elbow"), expected[side])
+            forearm = _angle_between(_world(local, side + "Elbow"), expected[side])[settled]
             assert forearm.max() < 1.0, f"{roll} {side}: forearm twist off by {forearm.max():.2f} degrees"
-            wrist = _angle_between(local[:, ROTATING.index(side + "Wrist")], bend)
+            wrist = _angle_between(local[settled, ROTATING.index(side + "Wrist")], bend)
             assert wrist.max() < 1.0, f"{roll} {side}: wrist off by {wrist.max():.2f} degrees"
             assert not copied[:, ROTATING.index(side + "Wrist")].any()
+
+
+def test_a_noisy_palm_does_not_flip_the_forearm():
+    # MediaPipe's index and pinky points are noisy: on the 14 November three-iPhone take,
+    # taking the palm's twist at once flipped the elbows by up to 158 degrees between
+    # frames. Here the palm wobbles up to 30 degrees either way about a still forearm for
+    # two seconds, then really turns 90 degrees and stays. With the smooth roll the forearm
+    # must turn less than 10 degrees between frames while the palm wobbles, and still end
+    # up following the real turn.
+    wobble = np.random.default_rng(1).uniform(-30.0, 30.0, 60)
+    turns = np.r_[wobble, np.full(30, 90.0)]
+    rig, details, expected, _ = _hands(len(turns), turns)
+    _, local, _, _ = rotations.solve_rotations(rig, None, roll="smooth", details=details)
+    for side in ("Left", "Right"):
+        forearm = _world(local, side + "Elbow")
+        steps = _steps(forearm[:60, None])[:, 0]
+        assert steps.max() < 10.0, f"{side}: forearm turned {steps.max():.1f} degrees in one frame"
+        last = _angle_between(forearm[-1], expected[side][-1])
+        assert last < 2.0, f"{side}: forearm still {last:.1f} degrees from the turned palm"
 
 
 def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(tmp_path, capsys):

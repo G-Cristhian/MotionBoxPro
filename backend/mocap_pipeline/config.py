@@ -181,6 +181,12 @@ BUTTER_ORDER = 2
 # --roll overrides it per run.
 ROLL = "smooth"
 ROLL_PULL = 0.15
+# With the smooth roll, how far the forearm turns toward the twist the palm
+# measures (index to pinky) each frame, instead of taking it at once:
+# MediaPipe's hand points are noisy enough that taking it at once flipped the
+# elbows by up to 158 degrees on the 14 November three-iPhone take. Chosen by
+# measuring 10, 15, 30 and 50% on that take (Gianni, 2026-11-26, "2 a").
+PALM_PULL = 0.15
 
 # ---- Placement tool (Rahimian & Kearney 2015) ------------------------------
 # Two cameras can triangulate a point only if their viewing rays meet at an

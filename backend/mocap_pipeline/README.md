@@ -49,10 +49,10 @@ $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --dete
 ## Arm and leg twist
 `--roll smooth|per-frame` picks how the `.bvh` twists the upper arms, forearms, thighs and shins about their bones, which joint positions alone cannot measure (default `smooth`, `config.ROLL`).
 
-- `smooth`: the previous frame's twist is carried forward with the smallest turn that follows the bone, then eased 15% a frame (`ROLL_PULL`) toward the natural twist. It never flips; a quick real twist shows up a few frames late.
+- `smooth`: the previous frame's twist is carried forward, in world coordinates, with the smallest turn that follows the bone, then eased 15% a frame (`ROLL_PULL`) toward the natural twist. It never flips, and jitter in the torso's measured orientation does not reach the arms; a quick real twist shows up a few frames late, and an arm held still on a spinning body trails the spin by about 34 degrees at half a turn a second, catching up within a second after.
 - `per-frame`: the natural twist alone, the smallest turn from the T-pose direction, so every frame stands on its own and two runs of the same pose always agree. It can turn quickly when a limb passes close to pointing back along its T-pose direction.
 
-Where MediaPipe sees the hand, the forearm's twist comes from the palm instead, whichever is chosen. The metrics record the choice as `rig.roll`.
+Where MediaPipe sees the hand, the forearm's twist comes from the palm instead: `per-frame` takes it at once, `smooth` eases toward it 15% a frame (`PALM_PULL`), because MediaPipe's hand points are noisy enough to flip the forearm between frames. The metrics record the choice as `rig.roll`.
 
 ## Choosing the smoother
 `--smoother savgol|butterworth` picks the stage 2c filter that removes jitter from the 3D joints (default `savgol`). Both live in `stage2_reconstruct/smooth.py`; the constants are in `config.py`.

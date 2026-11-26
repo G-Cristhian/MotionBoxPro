@@ -39,7 +39,10 @@ Hands: the wrist's orientation comes from the wrist-to-knuckles direction
 (its x axis, along the arm in the T-pose) and the palm's width, pinky to
 index (its z axis: forward in the T-pose, palms down, thumbs forward). The
 forearm's twist then comes from the palm too (PALM_RULES), so turning the
-palm turns the forearm and the wrist only bends. RTMPose's body model has no
+palm turns the forearm and the wrist only bends. With the smooth roll the
+forearm follows the palm config.PALM_PULL of the way each frame rather than
+at once, because MediaPipe's index and pinky points are noisy enough to flip
+the forearm between frames. RTMPose's body model has no
 hand points, so its hands keep copying the forearm.
 Head: a joint at the centre of the ears, its orientation from the ear line
 (x, right to left) and the nose (z, forward), relative to the Neck. No
@@ -60,9 +63,17 @@ straight down (issue #88) or a leg reached the hip line (#123 part 3). Now
 the twist comes from one of two methods (the `roll` setting, config.ROLL):
 the natural roll ("per-frame": the smallest turn from the T-pose direction,
 relative to the parent) or that roll approached smoothly ("smooth": the
-previous frame's twist carried forward with the smallest turn that follows
-the bone, pulled config.ROLL_PULL of the way toward the natural roll each
-frame). Both are still a guess at the real twist; they only stop the flips.
+previous frame's twist carried forward in world coordinates with the
+smallest turn that follows the bone, pulled config.ROLL_PULL of the way
+toward the natural roll each frame). Both are still a guess at the real
+twist; they only stop the flips. The smooth twist is carried in the world,
+not in the parent's frame (Gianni, 2026-11-26, "3 a"): the torso's measured
+orientation comes from two shoulder points and jitters, and a twist carried
+in its frame passes that jitter into the arms. The cost: an arm held still
+on a spinning body trails the body's turn (about 34 degrees at half a turn
+a second with a 15% pull); once the spin stops the upper arm catches up
+within about half a second and the forearm, read against the upper arm,
+within about a second.
 
 A frame where a joint's directions can't define an orientation (a bone of
 zero length, or every candidate secondary direction parallel to the primary,
@@ -243,7 +254,7 @@ def _turn_about(axis, angle):
     return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
 
 
-def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None):
+def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pull=None):
     """
     Local rotations (F, 3, 3) of one limb joint relative to its parent, and
     solved (F,): False where the bone has no direction (zero length or NaN),
@@ -253,20 +264,25 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None):
     The bone's direction in the parent's frame fixes the joint's bone axis
     (`bone_axis`, "x" or "y"); `roll` decides the twist about it:
       "per-frame": natural roll, the smallest turn from the T-pose axis onto
-                   the bone (bone_rotation), frame by frame.
-      "smooth":    the previous frame's rotation turned by the smallest turn
-                   from the previous bone direction onto this one, then turned
-                   about the bone by `pull` of the angle between its twist and
-                   the natural one. The first solved frame starts at the
-                   natural roll.
-    Working in the parent's frame means a limb at rest relative to its parent
-    keeps its twist when the parent turns (an arm hanging still while the
-    body turns).
+                   the bone in the parent's frame (bone_rotation), frame by
+                   frame.
+      "smooth":    in world coordinates, the previous frame's rotation turned
+                   by the smallest turn from the previous bone direction onto
+                   this one, then turned about the bone by `pull` of the angle
+                   between its twist and the natural one. The first solved
+                   frame starts at the natural roll. Carried in the world, so
+                   jitter in the parent's measured orientation does not pass
+                   into the limb's twist; a limb held still on a turning
+                   parent trails it and catches up (module docstring).
     twist, if given, is (axis, directions (F, 3) in world coordinates): on
     frames where that direction is seen and not along the bone, the twist is
-    measured (that axis as close to it as the bone allows) and both methods
-    use it as it is; the roll method only fills the other frames.
+    measured (that axis as close to it as the bone allows). "per-frame" uses
+    it as it is; "smooth" pulls toward it by `twist_pull` (config.PALM_PULL
+    when None) instead of `pull`, so a noisy measurement cannot flip the limb
+    between frames, and fills the other frames as usual.
     """
+    if twist_pull is None:
+        twist_pull = config.PALM_PULL
     i = AXES[bone_axis]
     ref = 1 if i == 0 else 0                  # the axis whose direction measures the twist
     rest = np.eye(3)[i]
@@ -287,21 +303,23 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None):
     if roll == "per-frame":
         return _hold(natural, solved), solved
 
+    target = parent_world @ natural            # what to approach, in world coordinates
     out = np.empty_like(natural)
-    previous, previous_d = None, None
+    previous_local, previous, previous_d = None, None, None
     for f in range(len(d)):
         if not solved[f]:
-            out[f] = np.eye(3) if previous is None else previous
+            out[f] = np.eye(3) if previous_local is None else previous_local
             continue
-        if previous is None or measured[f]:
-            R = natural[f]
+        d_world = target[f][:, i]
+        if previous is None:
+            R = target[f]
         else:
-            R = bone_rotation(previous_d, d[f]) @ previous
-            a, b = R[:, ref], natural[f][:, ref]
-            gap = np.arctan2(np.dot(np.cross(a, b), d[f]), np.dot(a, b))
-            R = _turn_about(d[f], pull * gap) @ R
-        out[f] = previous = R
-        previous_d = d[f]
+            R = bone_rotation(previous_d, d_world) @ previous
+            a, b = R[:, ref], target[f][:, ref]
+            gap = np.arctan2(np.dot(np.cross(a, b), d_world), np.dot(a, b))
+            R = _turn_about(d_world, (twist_pull if measured[f] else pull) * gap) @ R
+        previous, previous_d = R, d_world
+        out[f] = previous_local = parent_world[f].T @ R
     return out, solved
 
 
