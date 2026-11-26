@@ -1,5 +1,5 @@
 """
-Stage 3 rotation quality (SPEC.md done checks 1 to 7): the angle numbers in the
+Stage 3 rotation quality (docs/specs/rotations/SPEC.md done checks 1 to 7): the angle numbers in the
 BVH, the twist of arms and legs, and the new foot, hand and head rotations.
 """
 import numpy as np

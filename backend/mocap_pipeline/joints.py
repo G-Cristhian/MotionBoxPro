@@ -39,7 +39,7 @@ CALIBRATION_JOINTS = [
 #   Neck  = halfway between the thorax and the centre of the ears
 #   Head  = the centre of the ears, where the head turns (H36M's Head was the
 #           top of the head and did not rotate; changed 2026-11-14 so the
-#           head can turn and nod, decision "1a" in the build's SPEC.md)
+#           head can turn and nod, decision "1a" in docs/specs/rotations/SPEC.md)
 #   HeadTop = top of the head: the centre of the ears, raised along the
 #           thorax-to-ears line by 2/3 of that distance (~12 cm on an adult)
 RIG_JOINT_SOURCES = {
