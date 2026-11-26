@@ -7,10 +7,30 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runPipeline, type RunHandle } from './pipeline'
+import { BACKEND_DIR, runCheck, runPipeline } from './pipeline'
+import { createQuitGuard } from './quit'
+import { createRunKeeper } from './runs'
 import type { RunOptions, VideoFile } from '../shared/types'
 
-let running: RunHandle | null = null
+const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
+// the run going now and the stops still finishing (on Windows, taskkill can outlast its run): see runs.ts
+const runs = createRunKeeper(STOP_WAIT_MS)
+// stops a run, waiting for it and every unfinished stop (see stopAndWait), before the app exits
+const quitGuard = createQuitGuard({
+  isRunning: () => runs.busy(),
+  stop: () => runs.stopForQuit(),
+  // the window may be gone (closing it is one way to quit), so the warning cannot go in its log
+  warn: async (text) => {
+    await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Mocap backend tester',
+      message: 'Check Task Manager before you run again',
+      detail: text,
+      buttons: ['OK'],
+    })
+  },
+  quit: () => app.quit(),
+})
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -43,7 +63,7 @@ ipcMain.handle('list-videos', (_event, dir: string): Promise<VideoFile[]> => lis
 ipcMain.handle('default-out-dir', async (_event, videoDir: string): Promise<string> => defaultOutDir(BACKEND_DIR, videoDir))
 
 ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: number) => {
-  if (running) throw new Error('A run is already in progress')
+  runs.refuseNewWork()
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
@@ -51,25 +71,23 @@ ipcMain.handle('check-videos', async (event, videos: string[], clapThreshold: nu
 })
 
 ipcMain.handle('run', async (event, options: RunOptions) => {
-  if (running) throw new Error('A run is already in progress')
-  await fs.mkdir(options.outDir, { recursive: true })
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
-  running = runPipeline(
-    options,
-    (line) => send('log', line),
-    (progress) => send('progress', progress),
+  // reserved before the output folder is made, so a Cancel or Quit meanwhile stops it before it starts
+  return runs.track(
+    () =>
+      runPipeline(
+        options,
+        (line) => send('log', line),
+        (progress) => send('progress', progress),
+      ),
+    () => fs.mkdir(options.outDir, { recursive: true }),
   )
-  try {
-    return await running.done
-  } finally {
-    running = null
-  }
 })
 
 ipcMain.handle('cancel', async () => {
-  running?.cancel()
+  runs.cancel()
 })
 
 ipcMain.handle('read-text', async (_event, file: string): Promise<string> => {
@@ -88,7 +106,15 @@ app.whenReady().then(() => {
   })
 })
 
+// Quit (Cmd+Q, the app menu, the Dock) ends the app without closing the window first, so it must stop
+// a run too, and wait for it: otherwise the pipeline's detection workers keep going with no window,
+// still writing their joints files into the output folder. A second Quit during that wait waits too
+app.on('before-quit', (event) => {
+  if (quitGuard.holdQuit()) event.preventDefault()
+})
+
 app.on('window-all-closed', () => {
-  running?.cancel()
-  if (process.platform !== 'darwin') app.quit()
+  // macOS keeps the app open without a window: cancel the run, nothing exits
+  if (process.platform === 'darwin') runs.cancel()
+  else quitGuard.stopThenQuit()
 })

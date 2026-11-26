@@ -1,6 +1,8 @@
 /** The page: pick videos, check them, run, watch the bar, then play the result and read the numbers. */
 import { parseClapTimes } from '../shared/clapTimes'
 import { metricSections, summarise, type RunSummary } from '../shared/metrics'
+import { errorText } from '../shared/errors'
+import { videosAfterStop } from '../shared/progress'
 import type { Backend, CheckResult, Progress, RunOptions, Smoother, VideoFile } from '../shared/types'
 import { BvhViewer } from './viewer'
 
@@ -31,6 +33,8 @@ const resultError = $('result-error')
 const timeSlider = $<HTMLInputElement>('time')
 const clockLabel = $('clock')
 const playButton = $<HTMLButtonElement>('play')
+const viewerBox = $('viewer')
+const transport = $('transport')
 const metricsBox = $('metrics')
 const runsBox = $('runs-box')
 const runsTable = $<HTMLTableElement>('runs')
@@ -511,7 +515,7 @@ checkButton.addEventListener('click', async () => {
   try {
     result = await backend.checkVideos(chosenVideos(), checkedThreshold)
   } catch (e) {
-    result = { ok: false, videos: [], across: [], output: '', error: e instanceof Error ? e.message : String(e) }
+    result = { ok: false, videos: [], across: [], output: '', error: errorText(e) }
   } finally {
     offLog()
     checking = false
@@ -529,7 +533,7 @@ checkButton.addEventListener('click', async () => {
 function showProgress(p: Progress): void {
   bar.value = Math.round(p.fraction * 1000)
   stageLabel.textContent = p.stage
-  stageLabel.className = `pill ${p.stage === 'done' || p.stage === 'failed' ? p.stage : ''}`
+  stageLabel.className = `pill ${p.stage === 'done' || p.stage === 'failed' || p.stage === 'cancelled' ? p.stage : ''}`
   detailLabel.textContent = p.detail
   videoProgress.replaceChildren()
   for (const v of p.videos ?? []) {
@@ -554,6 +558,10 @@ function appendLog(line: string): void {
   log.scrollTop = log.scrollHeight
 }
 
+function fileName(path: string): string {
+  return path.replace(/\\/g, '/').split('/').pop() ?? path
+}
+
 async function startRun(options: RunOptions): Promise<void> {
   // the main process refuses a second run too, but by then the live run's Cancel and options would be
   // overwritten here, and its numbers filed under the wrong take
@@ -576,14 +584,27 @@ async function startRun(options: RunOptions): Promise<void> {
     log.textContent = ''
     // a Rerun dropped while its read was stalled may have left its label: this run's result owns the button
     rerunButton.textContent = RERUN_LABEL
-    showProgress({ stage: 'starting', fraction: 0, detail: 'Starting the pipeline', videos: [] })
+    resultError.classList.remove('note')
+    // the previous take's skeleton, play row and runs table stay hidden until this run has a good result
+    showTakeResult(false)
+    // and the previous run's quality numbers: a run that finishes without a skeleton must not show them as its own
+    metricsBox.replaceChildren()
+    // fresh rows, one per chosen video: a run that stops before its first progress line must not show
+    // the previous run's bar and files
+    latestProgress = {
+      stage: 'starting',
+      fraction: 0,
+      detail: 'Starting the pipeline',
+      videos: options.videos.map((v) => ({ name: fileName(v), state: 'waiting', detail: '' })),
+    }
+    showProgress(latestProgress)
     $<HTMLButtonElement>('cancel').disabled = false
     lastOptions = options
     offLog = backend.onLog(appendLog)
     offProgress = backend.onProgress(showProgress)
     result = await backend.run(options)
   } catch (e) {
-    result = { ok: false, exitCode: null, error: e instanceof Error ? e.message : String(e) }
+    result = { ok: false, exitCode: null, error: errorText(e) }
   } finally {
     offLog()
     offProgress()
@@ -591,8 +612,26 @@ async function startRun(options: RunOptions): Promise<void> {
   }
   $<HTMLButtonElement>('cancel').disabled = true
 
+  if (result.cancelled) {
+    // the person's own stop, not a failure: no red, and the log stays as they left it
+    const videos = videosAfterStop(currentProgress().videos, 'cancelled')
+    showProgress({ ...currentProgress(), videos, stage: 'cancelled', detail: 'Cancelled' })
+    preview.hidden = false
+    resultError.classList.add('note')
+    // workers left running come first: they must be ended before the "run again" below
+    resultError.textContent = result.notStarted
+      ? 'The run was cancelled before the pipeline started: nothing ran.'
+      : (result.stopWarning ? `${result.stopWarning}\n\n` : '') +
+        'The run was cancelled. The stages it had finished are kept in the output folder: tick Resume and run again to continue from them.'
+    metricsBox.replaceChildren()
+    rerunButton.disabled = true
+    return
+  }
   if (!result.ok) {
-    showProgress({ ...currentProgress(), stage: 'failed', detail: result.error ?? 'Failed' })
+    // videos being detected when the run died did not finish; queued ones never ran (videosAfterStop)
+    const videos = videosAfterStop(currentProgress().videos, 'failed')
+    // the first line only: the whole message is in the result box below
+    showProgress({ ...currentProgress(), videos, stage: 'failed', detail: (result.error ?? 'Failed').split('\n')[0] })
     preview.hidden = false
     resultError.textContent = result.error ?? 'The pipeline failed. The log above has the details.'
     $<HTMLDetailsElement>('log-box').open = true
@@ -601,7 +640,9 @@ async function startRun(options: RunOptions): Promise<void> {
     return
   }
   showProgress({ ...currentProgress(), stage: 'done', fraction: 1, detail: 'Finished' })
-  await showResult(result.bvhPath, result.metricsPath)
+  // a Cancel that came after the skeleton was saved keeps the result, but may still have left the workers
+  const note = [result.stopWarning, result.note].filter(Boolean).join(' ') || undefined
+  await showResult(result.bvhPath, result.metricsPath, note)
 }
 
 let latestProgress: Progress = { stage: 'starting', fraction: 0, detail: '', videos: [] }
@@ -634,42 +675,88 @@ function fmt(t: number): string {
   return t.toFixed(2)
 }
 
-async function showResult(bvhPath?: string, metricsPath?: string): Promise<void> {
-  preview.hidden = false
-  resultError.textContent = ''
-  rerunButton.disabled = false
-  if (!viewer) {
-    viewer = new BvhViewer($('viewer'))
-    if (!inElectron) (window as unknown as { viewer?: BvhViewer }).viewer = viewer   // for poking at it in the browser preview
-    viewer.onTime = (t) => {
-      timeSlider.value = String(Math.round((t / viewer!.duration) * 1000))
-      clockLabel.textContent = `${fmt(t)} / ${fmt(viewer!.duration)} s`
-    }
+/**
+ * Shows or hides the skeleton and its play row. They belong to the last good result, so they are hidden
+ * while a run goes and after a failure or Cancel, and shown again by the next good one. Hiding also hides
+ * the runs table; only showMetrics shows it again, once this run's own numbers are in it.
+ */
+function showTakeResult(visible: boolean): void {
+  if (!visible) {
+    viewer?.pause()
+    playButton.textContent = 'Play'
+    runsBox.hidden = true
   }
+  viewerBox.hidden = !visible
+  transport.hidden = !visible
+}
+
+/** A good run: its skeleton, then its quality numbers, which show even when the skeleton cannot. */
+async function showResult(bvhPath?: string, metricsPath?: string, note?: string): Promise<void> {
+  preview.hidden = false
+  rerunButton.disabled = false
+  // a note (a Cancel after the skeleton was saved) is not a failure: plain text, not red
+  resultError.classList.toggle('note', Boolean(note))
+  resultError.textContent = note ?? ''
+  await showSkeleton(bvhPath, (problem) => {
+    resultError.classList.remove('note')
+    resultError.textContent = note ? `${problem}\n${note}` : problem
+  })
+  await showMetrics(metricsPath)
+}
+
+async function showSkeleton(bvhPath: string | undefined, problem: (text: string) => void): Promise<void> {
   if (!bvhPath) {
-    resultError.textContent = 'The run finished but printed no BVH path (was --no-bvh used?).'
+    showTakeResult(false)
+    problem('The run finished but printed no BVH path (was --no-bvh used?).')
     return
   }
+  if (!viewer) {
+    try {
+      viewer = new BvhViewer(viewerBox)
+    } catch (e) {
+      // no WebGL here (an old or missing graphics driver, a remote desktop, a virtual machine): the run
+      // itself is fine, so say where its skeleton is; the next good run tries again
+      showTakeResult(false)
+      problem(
+        `The skeleton cannot be shown on this computer because 3D drawing (WebGL) could not start: ${errorText(e)}\n` +
+          `The run itself finished: the skeleton is saved as ${bvhPath}.`,
+      )
+      return
+    }
+    const v = viewer
+    if (!inElectron) (window as unknown as { viewer?: BvhViewer }).viewer = v   // for poking at it in the browser preview
+    v.onTime = (t) => {
+      timeSlider.value = String(Math.round((t / v.duration) * 1000))
+      clockLabel.textContent = `${fmt(t)} / ${fmt(v.duration)} s`
+    }
+  }
   try {
+    showTakeResult(true)
     viewer.load(await backend.readText(bvhPath))
   } catch (e) {
-    resultError.textContent = `Could not load ${bvhPath}: ${e instanceof Error ? e.message : String(e)}`
+    showTakeResult(false)
+    problem(`Could not load ${bvhPath}: ${errorText(e)}`)
     return
   }
   clockLabel.textContent = `0.00 / ${fmt(viewer.duration)} s`
   timeSlider.value = '0'
   playButton.textContent = 'Pause'
   viewer.play()
-  await showMetrics(metricsPath)
 }
 
 async function showMetrics(metricsPath?: string): Promise<void> {
   metricsBox.replaceChildren()
+  // no numbers for this run: the table must not show the earlier runs with an older one marked current
+  runsBox.hidden = true
   if (!metricsPath) return
   let m: Record<string, unknown>
   try {
     m = JSON.parse(await backend.readText(metricsPath))
-  } catch {
+  } catch (e) {
+    const p = document.createElement('p')
+    p.className = 'note'
+    p.textContent = `The quality numbers could not be read from ${metricsPath}: ${errorText(e)}`
+    metricsBox.append(p)
     return
   }
   for (const section of metricSections(m)) {

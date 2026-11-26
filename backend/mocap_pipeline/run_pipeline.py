@@ -116,7 +116,7 @@ def calibrate_cameras(keypoints, video_paths, types, fovs):
             keypoints, camera_intrinsics(keypoints, video_paths, types, fovs)
         )
     except calibrate.CalibrationError as e:
-        # one line: the desktop tester shows the last line the pipeline prints
+        # one line, the reason and the advice together (the desktop tester shows the last block of stderr lines)
         raise SystemExit(
             f"Calibration from the performer failed ({e}). Film the calibration walk "
             "again: longer, covering the whole space, with every camera seeing the performer "
