@@ -76,6 +76,9 @@ class CameraWorker:
         self._newest_frame_time: float = 0.0
         self._newest_frame_id: int = 0
         self._last_processed_id: int = -1
+        # Goes up each time the phone or browser feeding this camera disconnects (mark_disconnected), so a
+        # frame from before the disconnect that is still in detection can't publish its result afterwards
+        self._feed_generation: int = 0
 
         # State and latest result
         self.status: str = "initializing"
@@ -124,6 +127,21 @@ class CameraWorker:
                     pass
                 self._detector = None
         self.status = "stopped"
+
+    def mark_disconnected(self, message: str) -> None:
+        """
+        The phone or browser feeding this camera has gone: drop the frame waiting for detection, clear the
+        camera's points and mark it offline. A frame already in detection finishes, but its result is
+        thrown away (see _feed_generation), so the cleared points stay cleared (#168).
+        """
+        with self._frame_lock:
+            self._newest_frame = None
+            self._feed_generation += 1
+        with self._lock:
+            self.latest_landmarks_2d = None
+            self.latest_world_landmarks_3d = None
+        self.status = "offline"
+        self.error_message = message
 
     def push_frame(self, frame: np.ndarray, client_ts: float = 0.0):
         """Allows pushing external frames (e.g. from a mobile phone WebSocket stream)."""
@@ -372,12 +390,14 @@ class CameraWorker:
             frame = None
             f_time = 0.0
             f_id = 0
+            f_generation = 0
 
             with self._frame_lock:
                 if self._newest_frame is not None and self._newest_frame_id != self._last_processed_id:
                     frame = self._newest_frame.copy()
                     f_time = self._newest_frame_time
                     f_id = self._newest_frame_id
+                    f_generation = self._feed_generation
 
             if frame is None:
                 time.sleep(0.005)
@@ -434,6 +454,9 @@ class CameraWorker:
                 fps_start = now
 
             with self._lock:
+                # the feed disconnected while this frame was in detection: its result belongs to nobody now
+                if f_generation != self._feed_generation:
+                    continue
                 self.latest_frame_jpeg = jpeg_b64
                 self.latest_landmarks_2d = lm_2d
                 self.latest_world_landmarks_3d = lm_3d
