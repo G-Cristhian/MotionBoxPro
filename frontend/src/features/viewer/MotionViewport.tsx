@@ -3,7 +3,7 @@ import type { ChangeEvent, DragEvent, ReactNode } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
 import { BackSide, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import type { RigPart, Source } from '@/types'
+import type { Limb } from '@/features/motions/limbs'
 import { motionBounds, parseMotion, samplePositions } from './motion'
 import type { Motion } from './motion'
 import { JOINT_COLORS, MARKER_RIM } from './viewerState'
@@ -17,10 +17,10 @@ export interface MotionInfo {
 }
 
 interface Props {
-  parts: RigPart[]
+  /** the limbs a joint can belong to; clicking a joint selects its limb */
+  parts: Limb[]
   selectedId: string
   onSelect: (partId: string) => void
-  hidden: Source[]
   playing: boolean
   /** playhead in seconds; changing it from outside (scrubbing) seeks */
   time: number
@@ -156,7 +156,7 @@ export function MotionViewport(props: Props) {
           <Canvas
             className="motionview__canvas"
             camera={{ position: [0, 1.4, 4.5], fov: 45, near: 0.05, far: 200 }}
-            aria-label="3D skeleton preview: drag to orbit, scroll to zoom, pick a joint to see where its motion came from"
+            aria-label="3D skeleton preview: drag to orbit, scroll to zoom, pick a joint to select its limb"
           >
             <ambientLight intensity={0.7} />
             <directionalLight position={[3, 6, 4]} intensity={1.4} />
@@ -216,7 +216,7 @@ export function MotionViewport(props: Props) {
 
 const UP = new Vector3(0, 1, 0)
 
-function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time, onTimeChange }: Props & { motion: Motion }) {
+function Skeleton3D({ motion, parts, selectedId, onSelect, playing, time, onTimeChange }: Props & { motion: Motion }) {
   const jointRefs = useRef<(Mesh | null)[]>([])
   const boneRefs = useRef<(Mesh | null)[]>([])
   const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
@@ -224,18 +224,16 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
   const lastEmitted = useRef(0)
   const sinceEmit = useRef(0)
 
-  // which rig part (if any) each joint belongs to
+  // which limb (if any) each joint belongs to
   const jointPart = useMemo(() => {
-    const byJoint = new Map<string, RigPart>()
+    const byJoint = new Map<string, Limb>()
     parts.forEach((part) => part.joints.forEach((j) => byJoint.set(j, part)))
     return motion.partJoints.map((j) => (j ? byJoint.get(j) : undefined))
   }, [motion, parts])
 
   const colors = useMemo(
     () => ({
-      suit: new Color(JOINT_COLORS.suit),
-      ai: new Color(JOINT_COLORS.ai),
-      review: new Color(JOINT_COLORS.review),
+      limb: new Color(JOINT_COLORS.limb),
       selected: new Color(JOINT_COLORS.selected),
       neutral: new Color(JOINT_COLORS.neutral),
       // dark charcoal, 14:1 against the white background
@@ -248,18 +246,16 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
     () =>
       jointPart.map((part) => {
         const isSelected = part?.id === selectedId
-        const color = isSelected ? colors.selected : part ? colors[part.status] : colors.neutral
+        const color = isSelected ? colors.selected : part ? colors.limb : colors.neutral
         const material = new MeshStandardMaterial({
           color,
           emissive: color,
           emissiveIntensity: isSelected ? 0.45 : 0.35,
           roughness: 0.35,
-          transparent: true,
-          opacity: part && hidden.includes(part.status) ? 0.22 : 1,
         })
         return material
       }),
-    [jointPart, selectedId, hidden, colors],
+    [jointPart, selectedId, colors],
   )
   const boneMaterial = useMemo(
     () => new MeshStandardMaterial({ color: colors.bone, roughness: 0.7 }),
@@ -348,7 +344,6 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
       ))}
       {motion.joints.map((name, j) => {
         const part = jointPart[j]
-        const isHidden = Boolean(part && hidden.includes(part.status))
         return (
           <mesh
             key={`joint-${j}`}
@@ -373,9 +368,8 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
             name={name}
           >
             <sphereGeometry args={[jointRadius, 24, 16]} />
-            {/* dark rim: a slightly larger sphere drawn from the inside, so only its edge shows. The rim is
-                opaque, so it goes away with a hidden joint; otherwise the faded joint would show as a dark disc */}
-            <mesh material={rimMaterial} scale={1.22} raycast={() => null} visible={!isHidden}>
+            {/* dark rim: a slightly larger sphere drawn from the inside, so only its edge shows */}
+            <mesh material={rimMaterial} scale={1.22} raycast={() => null}>
               <sphereGeometry args={[jointRadius, 24, 16]} />
             </mesh>
           </mesh>

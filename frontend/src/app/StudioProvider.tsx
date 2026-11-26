@@ -46,6 +46,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [studioStatus, setStudioStatus] = useState<Ctx['studioStatus']>('idle')
   const [studioError, setStudioError] = useState<string | null>(null)
   const studioRequest = useRef(0)
+  // every motion list asked for takes the next number; only the newest answer is applied, so a
+  // slower, older list (the login load, or an earlier page's reload) never overwrites a newer one
+  const motionsRequest = useRef(0)
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recordingsLoading, setRecordingsLoading] = useState(false)
   const [recordingsError, setRecordingsError] = useState<string | null>(null)
@@ -55,13 +58,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   // A failed load is kept as an error (with a way to retry), not hidden as an empty list.
   const loadStudio = useCallback(() => {
     const request = ++studioRequest.current
+    const motionsAsk = ++motionsRequest.current
     setStudioStatus('loading')
     setStudioError(null)
     Promise.all([listProjects(), listMotions()])
       .then(([projectList, motionList]) => {
         if (request !== studioRequest.current) return
         setProjects(projectList)
-        setMotions(motionList)
+        if (motionsAsk === motionsRequest.current) setMotions(motionList)
         setStudioStatus('ready')
       })
       .catch((err: unknown) => {
@@ -74,6 +78,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       studioRequest.current += 1
+      motionsRequest.current += 1
       setProjects([])
       setMotions([])
       setStudioStatus('idle')
@@ -86,6 +91,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       studioRequest.current += 1
     }
   }, [user, loadStudio])
+
+  // the motion cards show each motion's status, which changes as renders start and finish, so pages
+  // with cards reload the list when they open
+  const refreshMotions = useCallback(async () => {
+    const request = ++motionsRequest.current
+    try {
+      const list = await listMotions()
+      if (request === motionsRequest.current) setMotions(list)
+    } catch (e) {
+      console.error("Couldn't reload motions:", e)
+    }
+  }, [])
 
   const refreshRecordings = useCallback(async () => {
     const request = ++recordingsRequest.current
@@ -132,18 +149,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setMotions((list) => [motion, ...list])
         return motion
       },
-      refreshMotions: async () => {
-        try {
-          setMotions(await listMotions())
-        } catch (e) {
-          console.error("Couldn't reload motions:", e)
-        }
-      },
+      refreshMotions,
       studioStatus,
       studioError,
       reloadStudio: loadStudio,
     }),
-    [projects, motions, recordings, recordingsLoading, recordingsError, refreshRecordings, studioStatus, studioError, loadStudio],
+    [projects, motions, recordings, recordingsLoading, recordingsError, refreshRecordings, refreshMotions, studioStatus, studioError, loadStudio],
   )
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>

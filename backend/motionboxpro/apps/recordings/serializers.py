@@ -42,12 +42,16 @@ class RecordingSerializer(serializers.ModelSerializer):
 
     # The performer is chosen by id, and only from the logged-in user's own list (see __init__)
     has_thumbnail = serializers.SerializerMethodField()
+    # The motions this recording is a camera of (motions.MotionRecording), oldest first, so the
+    # recordings list and page can name and link them. Empty when it is in none
+    motions = serializers.SerializerMethodField()
 
     class Meta:
         model = Recording
         fields = (
             "uuid",
             "name",
+            "motions",
             "performer",
             "performer_height",
             "lens_source",
@@ -63,6 +67,12 @@ class RecordingSerializer(serializers.ModelSerializer):
 
     def get_has_thumbnail(self, obj):
         return bool(obj.thumbnail)
+
+    def get_motions(self, obj):
+        # .all() so the list view's prefetch_related("motion_links__motion") is used; sorted here
+        links = sorted(obj.motion_links.all(), key=lambda link: (link.motion.created_at, link.motion.pk))
+
+        return [{"uuid": str(link.motion.uuid), "name": link.motion.name} for link in links]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

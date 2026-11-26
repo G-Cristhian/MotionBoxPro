@@ -72,14 +72,21 @@ class OwnRecordingsMixin:
         return Recording.objects.filter(owner=self.request.user).order_by("-created_at")
 
 
-class RecordingListCreateView(OwnRecordingsMixin, generics.ListCreateAPIView):
+class WithMotionsMixin(OwnRecordingsMixin):
+    """For views that answer with RecordingSerializer, which lists each recording's motions: one query for all."""
+
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related("motion_links__motion")
+
+
+class RecordingListCreateView(WithMotionsMixin, generics.ListCreateAPIView):
     """GET: the logged-in user's recordings. POST: upload one video as a new recording."""
 
     def get_serializer_class(self):
         return RecordingUploadSerializer if self.request.method == "POST" else RecordingSerializer
 
 
-class RecordingDetailView(OwnRecordingsMixin, generics.RetrieveUpdateDestroyAPIView):
+class RecordingDetailView(WithMotionsMixin, generics.RetrieveUpdateDestroyAPIView):
     """GET, PATCH (name, lens settings, performer) and DELETE for one of the logged-in user's recordings."""
 
     serializer_class = RecordingSerializer

@@ -74,6 +74,19 @@ export const MOTION_STATUS_LABEL: Record<string, string> = {
   failed: 'Failed',
 }
 
+/**
+ * A status in plain words. A status this list does not know yet (say "cancelled") is still shown,
+ * as its own word with a capital letter, so a new server status never reads as blank or "undefined".
+ */
+export function motionStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Unknown'
+  const known = MOTION_STATUS_LABEL[status]
+  if (known) return known
+  const words = status.replace(/[_-]+/g, ' ').trim()
+
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Unknown'
+}
+
 /** Labels for a version's source and pose model, matching the backend's choices. */
 export const SOURCE_LABEL: Record<string, string> = { pipeline: 'Pipeline', manual: 'Manual edit' }
 export const POSE_LABEL: Record<string, string> = { mediapipe: 'MediaPipe', rtmpose: 'RTMPose' }
@@ -95,6 +108,7 @@ function toMotion(api: ApiMotion): Motion {
     source: 'ai',
     accent: ACCENTS[seed % ACCENTS.length],
     pose: 'stand',
+    status: api.status,
   }
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { RecordingCard } from '@/components/ui/RecordingCard'
 import { listRecordings, uploadRecording } from '@/lib/recordings'
 import { fetchPlan, uploadProblem } from '@/lib/plans'
-import { SearchIcon } from '@/components/ui/Icons'
+import { PlusIcon, SearchIcon } from '@/components/ui/Icons'
 import type { Recording } from '@/types'
 
 export function RecordingsPage() {
@@ -69,8 +69,8 @@ export function RecordingsPage() {
           disabled={uploading}
           onClick={() => fileInput.current?.click()}
         >
-          <span className="dot dot--rec" />
-          {uploading ? 'Uploading…' : 'New recording'}
+          <PlusIcon />
+          {uploading ? 'Uploading…' : 'Upload recording'}
         </button>
         <input ref={fileInput} type="file" accept="video/*" hidden onChange={onFileChosen} />
       </div>
@@ -122,7 +122,7 @@ export function RecordingsPage() {
       ) : (
         <div className="grid-cards">
           {searchDisplay.map((recording) => (
-            <RecordingCard key={recording.id} recording={recording} motionName={null} />
+            <RecordingCard key={recording.id} recording={recording} />
           ))}
         </div>
       )}
