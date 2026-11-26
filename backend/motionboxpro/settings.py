@@ -10,15 +10,17 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
-from pathlib import Path
+import os
 import environ
+from pathlib import Path
 
 env = environ.Env()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-environ.Env.read_env(BASE_DIR.joinpath(f".env"))
 
+DJANGO_ENV = os.environ.get("DJANGO_ENV", "dev")
+environ.Env.read_env(BASE_DIR.joinpath(f".env_{DJANGO_ENV}"))
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -28,8 +30,12 @@ SECRET_KEY = env("SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env.bool("DEBUG", default=False)
+ENVIRONMENT = env("ENVIRONMENT")
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = env("ALLOWED_HOSTS").split(",")
+
+if ENVIRONMENT != "development":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 AUTH_USER_MODEL = 'accounts.User'
 
@@ -132,6 +138,10 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+# Production: nginx serves the videos from this internal location (X-Accel-Redirect), which handles Range requests.
+# Set it in .env_prod, e.g. /protected_media. Empty (dev): Django serves the videos itself, with Range support.
+MEDIA_ACCEL_PREFIX = env("MEDIA_ACCEL_PREFIX", default="")
+
 # Uploaded videos and other stored files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -148,17 +158,29 @@ REST_FRAMEWORK = {
 }
 
 # The React app (frontend/, `npm run dev`) calls this API from another port
-CORS_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
+CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS").split(",")
 # The session cookie is only sent on cross-origin requests if this is on
 CORS_ALLOW_CREDENTIALS = True
 # The browser hides response headers from the React app unless they are listed here; the
 # Export tab reads the file name the server chose (apps/motions/views.py, MotionVersionExportView)
 CORS_EXPOSE_HEADERS = ['Content-Disposition']
 # Django checks the Origin of POST requests against this list, so the React app can send them
-CSRF_TRUSTED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
+CSRF_TRUSTED_ORIGINS = env("CSRF_TRUSTED_ORIGINS").split(",")
 
 # The password reset email links to the React reset page
-FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
+FRONTEND_URL = env('FRONTEND_URL')
+
+# Sessions
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+SESSION_COOKIE_AGE = env.int("SESSION_COOKIE_AGE", default=3600)
+SESSION_SAVE_EVERY_REQUEST = env.bool("SESSION_SAVE_EVERY_REQUEST", default=True)
+SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=True)
+SESSION_COOKIE_HTTPONLY = env.bool("SESSION_COOKIE_HTTPONLY", default=True)
+SESSION_EXPIRE_AT_BROWSER_CLOSE = env.bool("SESSION_EXPIRE_AT_BROWSER_CLOSE", default=True)
+SESSION_COOKIE_SAMESITE = env("SESSION_COOKIE_SAMESITE", default="Strict")
+
+CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=True)
+CSRF_COOKIE_SAMESITE = env("CSRF_COOKIE_SAMESITE", default="Strict")
 
 # Emails are printed in the Django terminal until a mail server is set up
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

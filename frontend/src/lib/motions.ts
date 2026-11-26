@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson, errorMessage } from '@/lib/django'
+import { DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
 import type { Accent, Motion } from '@/types'
 
 /** A performer, as a motion lists them. */
@@ -31,13 +31,20 @@ export interface ApiMotionVersion {
   label: string
   pose_model: string
   status: string
-  /** why the render failed, when it did */
+  /** why the render failed, when it did, with server paths taken out */
   error: string
+  /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
+  log_tail: string[]
   /** from the version's out3d.json once it is done; null before */
   fps: number | null
   frame_count: number | null
   duration_s: number | null
   created_at: string
+  /**
+   * while the version waits for one of the server's render slots: its place in the server-wide line,
+   * 1 = next to start. null once it has a slot (or never needed one)
+   */
+  queue_position: number | null
 }
 
 /** A motion as the Django API returns it. */
@@ -69,6 +76,19 @@ export const MOTION_STATUS_LABEL: Record<string, string> = {
   failed: 'Failed',
 }
 
+/**
+ * A status in plain words. A status this list does not know yet (say "cancelled") is still shown,
+ * as its own word with a capital letter, so a new server status never reads as blank or "undefined".
+ */
+export function motionStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Unknown'
+  const known = MOTION_STATUS_LABEL[status]
+  if (known) return known
+  const words = status.replace(/[_-]+/g, ' ').trim()
+
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Unknown'
+}
+
 /** Labels for a version's source and pose model, matching the backend's choices. */
 export const SOURCE_LABEL: Record<string, string> = { pipeline: 'Pipeline', manual: 'Manual edit' }
 export const POSE_LABEL: Record<string, string> = { mediapipe: 'MediaPipe', rtmpose: 'RTMPose' }
@@ -90,6 +110,7 @@ function toMotion(api: ApiMotion): Motion {
     source: 'ai',
     accent: ACCENTS[seed % ACCENTS.length],
     pose: 'stand',
+    status: api.status,
   }
 }
 
@@ -105,9 +126,12 @@ export async function listMotions(): Promise<Motion[]> {
   return body.map(toMotion)
 }
 
-/** One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's. */
-export async function getMotion(uuid: string): Promise<ApiMotion> {
-  return djangoJson<ApiMotion>(`${BASE}${uuid}/`)
+/**
+ * One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's,
+ * and when `signal` aborts first (e.g. AbortSignal.timeout).
+ */
+export async function getMotion(uuid: string, signal?: AbortSignal): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${uuid}/`, { signal })
 }
 
 /** Creates a motion. With a projectId it goes into that project; with null it goes into none. */
@@ -163,9 +187,10 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
 
 /** The files a finished version can be downloaded as (the server's export address). */
 export const EXPORT_FORMATS = [
-  { value: 'bvh', label: 'BVH: skeleton animation' },
-  { value: 'json', label: 'JSON: 3D joint positions' },
-  { value: 'csv', label: 'CSV: joint positions table' },
+  // units and axes as the pipeline writes them: bvh_writer.py (centimetres) and io.save_pose3d_json (metres)
+  { value: 'bvh', label: 'BVH: skeleton animation (cm, Y up)' },
+  { value: 'json', label: 'JSON: 3D joint positions (m, Y up)' },
+  { value: 'csv', label: 'CSV: joint positions table (m, Y up)' },
 ] as const
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]['value']
 
@@ -204,9 +229,11 @@ export async function downloadVersionExport(
   try {
     response = await fetch(`${BASE}${motionUuid}/versions/${number}/export/${format}/`, { credentials: 'include' })
   } catch {
-    throw new Error(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new Error(SOMETHING_WENT_WRONG)
   }
   if (response.status === 401 || response.status === 403) {
+    // the same as every other call: the app goes back to the sign-in page if the login has ended
+    reportSessionLost()
     throw new Error('You are signed out. Sign in again to export.')
   }
   if (!response.ok) {

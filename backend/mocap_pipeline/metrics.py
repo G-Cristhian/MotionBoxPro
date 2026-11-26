@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import io
 from .joints import MEDIAPIPE_JOINTS
 
 _run: dict | None = None
@@ -228,8 +229,7 @@ def finish(status: str = "done", error: str | None = None) -> Path | None:
     if error:
         _run["run"]["error"] = error
     path = _paths["metrics"]
-    with open(path, "w", encoding="utf-8") as fp:
-        json.dump(_run, fp, indent=2)
+    io.write_text_atomically(path, json.dumps(_run, indent=2))
     if _tee is not None:
         sys.stdout = _tee.inner
         _tee.close()

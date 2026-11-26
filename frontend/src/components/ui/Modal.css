@@ -9,10 +9,18 @@
 }
 .modal {
   width: min(480px, 100%);
+  /* a tall form scrolls inside the dialog, so its buttons stay reachable on short screens */
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
   background: var(--surface);
   border-radius: var(--r-xl);
   padding: 28px;
   box-shadow: var(--shadow-lg);
+}
+/* the box takes focus when it opens (see Modal.tsx); its controls show the focus ring, not the box */
+.modal:focus {
+  outline: none;
 }
 .modal--wide {
   width: min(760px, 100%);

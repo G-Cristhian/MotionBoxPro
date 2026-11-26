@@ -4,11 +4,27 @@ import { useAuth } from '@/app/AuthProvider'
 
 /** Shows its children only to a logged-in user. Anyone else goes to /login and comes back afterwards. */
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, checkFailed, retryCheck } = useAuth()
   const location = useLocation()
 
   // Wait until we know whether the session is live, or a logged-in user would bounce to /login
   if (loading) return <main aria-busy="true" style={{ minHeight: '100vh' }} />
+
+  // No answer about the login: don't send a logged-in user to the login form, offer a retry instead
+  if (checkFailed) {
+    return (
+      <div className="page">
+        <p className="page-sub" role="alert">
+          Something went wrong. Try again.
+        </p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={retryCheck}>
+            Try again
+          </button>
+        </p>
+      </div>
+    )
+  }
 
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />
 

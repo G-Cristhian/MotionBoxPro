@@ -88,6 +88,50 @@
   font-size: calc(12px * var(--font-scale));
   opacity: 0.8;
 }
+/* the motion's status, over the stage's top-left corner (the menu has the top-right) */
+.mcard__status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.4;
+}
+.mcard__status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mcard__status--queued,
+.mcard__status--running {
+  background: rgba(91, 140, 255, 0.28);
+}
+.mcard__status--running .mcard__status-dot {
+  animation: mcard-pulse 1.4s ease-in-out infinite;
+}
+.mcard__status--done {
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+}
+/* failed stands out: a solid pink chip with a warning icon (white on --pink-strong passes 4.5:1) */
+.mcard__status--failed {
+  background: var(--pink-strong);
+  color: #fff;
+}
+@keyframes mcard-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .mcard__name {
   margin-top: 12px;
   font-weight: 700;

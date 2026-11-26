@@ -53,7 +53,7 @@ Open both `out3d.bvh` files in the viewer, same take, and watch the fast moments
 
 ## 5. Record the decision
 
-Add a row to `docs/decisions/DECISIONS.md` with Lineage `from D-005`[^7] (MediaPipe as the default) and, if the choice is RTMPose, also `from D-007`. The rationale is the table from step 3 for the takes used, plus the step 4 notes. Cite the model's paper (BlazePose, arXiv:2006.10204; RTMPose, arXiv:2303.07399).[^8] Status is `cited, pending review` until a second person has looked at the numbers.
+Add a row to `docs/decisions/DECISIONS.md` with Feature `detectors`, Lineage `from D-005`[^7] (MediaPipe as the default) and, if the choice is RTMPose, also `from D-007`; add the matching `to` link to the Lineage cell of D-005 (and of D-007). The rationale is the table from step 3 for the takes used, plus the step 4 notes. Cite the model's paper (BlazePose, arXiv:2006.10204; RTMPose, arXiv:2303.07399).[^8] Status is `cited, pending review` until a second person has looked at the numbers.
 
 If the verdict is "it depends on the take", that is also a decision: record which detector is the default and when to switch, and open an issue for a per-joint fusion of the two: triangulate each detector's joints separately and keep, per frame and joint, the point with the lower reprojection error.
 
@@ -70,6 +70,6 @@ Keep both output folders for the takes used and the side-by-side table, so the c
 [^4]: `RTMPoseBackend` docstring in `backends.py`; rtmlib fetches ONNX weights on first use (https://github.com/Tau-J/rtmlib).
 [^5]: `halpe26_to_mediapipe` docstring in `backends.py`: RTMPose scores are clipped to 0..1 so the config thresholds can be applied, but those thresholds were tuned on MediaPipe's visibility (D-007, D-014).
 [^6]: Karashchuk et al., "Anipose: A toolkit for robust markerless 3D pose estimation", *Cell Reports* 36(13), 2021, DOI 10.1016/j.celrep.2021.109730, which evaluates its filters by reprojection error and limb-length variation. Reprojection error as a geometric quality measure: Zhang 2000, DOI 10.1109/34.888718.
-[^7]: Lineage rules in `docs/decisions/README.md`: a decision that replaces another names it with `from`, one layer deep.
+[^7]: Lineage rules in `docs/decisions/README.md`: a decision that replaces another names it with `from`, and the replaced row gets the matching `to`, one layer deep.
 [^8]: Bazarevsky et al., "BlazePose: On-device Real-time Body Pose tracking", arXiv:2006.10204, 2020. Jiang et al., "RTMPose: Real-Time Multi-Person Pose Estimation based on MMPose", arXiv:2303.07399, 2023. Both unverified DOIs: arXiv preprints.
 [^9]: The keypoints fingerprint stores the video size and modification time, the detector name, and RTMPose's mode and detect-every when they differ from the defaults (`run_pipeline.py`, `detector_settings`, `io.save_keypoints`); the package version is not stored.

@@ -1,13 +1,9 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
-import {
-  AlertIcon,
-  InfoIcon,
-  PauseIcon,
-  PlayIcon,
-} from '@/components/ui/Icons'
-import { rigParts } from '@/lib/data'
+import { useStudio } from '@/app/StudioProvider'
+import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
+import { isNotFound } from '@/lib/django'
 import {
   getMotion,
   loadVersionBvh,
@@ -16,12 +12,13 @@ import {
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
+  type ExportFormat,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
+import { LIMBS } from './limbs'
+import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
-import type { Source } from '@/types'
-import { SOURCE_COLOR } from '@/features/projects/SkeletonViewport'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
 import type { ViewerState } from '@/features/viewer/viewerState'
 import '@/features/projects/projects.css'
@@ -31,12 +28,6 @@ const MotionViewport = lazy(() =>
   import('@/features/viewer/MotionViewport').then((m) => ({ default: m.MotionViewport })),
 )
 
-const LEGEND: { source: Source; label: string }[] = [
-  { source: 'suit', label: 'Suit-driven' },
-  { source: 'ai', label: 'AI-inferred' },
-  { source: 'review', label: 'Needs review' },
-]
-
 /** One camera's device line under its recording: its size and frame rate, as far as the recording knows them. */
 function cameraSpec(r: ApiMotionRecording) {
   const size = r.width && r.height ? `${r.width}×${r.height}` : 'size unknown'
@@ -45,18 +36,35 @@ function cameraSpec(r: ApiMotionRecording) {
   return `${size}${rate}`
 }
 
+// a running render is polled this often. With no successful reload for LOST_AFTER_MS the connection
+// counts as lost; matches STALE_AFTER_SECONDS in the backend's apps/motions/rendering.py
+const POLL_MS = 2000
+const LOST_AFTER_MS = 60_000
+// a poll with no answer by then is given up on (fetch itself never times out), so a hung request
+// can't stall polling; the next tick asks again
+const POLL_TIMEOUT_MS = 15_000
+
+/** The viewer's message while a render waits for one of the server's render slots; 1 = next to start. */
+function waitingMessage(position: number) {
+  return position === 1
+    ? 'Waiting for a free render slot: next in line…'
+    : `Waiting for a free render slot: ${position} in line…`
+}
+
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
+  const { refreshRecordings } = useStudio()
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
-  const [missing, setMissing] = useState(false)
+  // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
+  const [loadError, setLoadError] = useState<{ notFound: boolean; message: string } | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [addingRecording, setAddingRecording] = useState(false)
-  // processing settings for the next version; not wired to the pipeline yet
-  const [source, setSource] = useState<'pipeline' | 'manual'>('pipeline')
+  // the motion recording whose performer is being set, if any
+  const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
+  // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
-  // manual edits need a processed version to edit
-  const hasOutput = detail?.versions.some((v) => v.status === 'done') ?? false
   // once a version exists, the motion's recordings are fixed
   const locked = (detail?.versions.length ?? 0) > 0
   const [recordingError, setRecordingError] = useState<string | null>(null)
@@ -65,9 +73,32 @@ export function MotionPage() {
   const [rendering, setRendering] = useState(false)
   const [renderError, setRenderError] = useState<string | null>(null)
   const versions = detail?.versions ?? []
+  // the Export tab's format, here so it survives the tab's reset when another version is shown
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
-  // a render is running while any version is queued or running; the server runs one at a time
-  const busy = versions.some((v) => v.status === 'queued' || v.status === 'running')
+  // the version being rendered: queued or running. The server renders one per motion at a time
+  const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
+  // that version's place in the server-wide line while it waits for a render slot, otherwise null
+  const runningQueuePosition = versions.find((v) => v.uuid === runningUuid)?.queue_position ?? null
+  // no successful reload for LOST_AFTER_MS while polling: the render's progress is unknown, so the page
+  // counts as not busy and polling stops. Only a successful reload changes `detail`, and it also ends the
+  // lost state, so while lost runningUuid is still the version that was running then
+  const [lost, setLost] = useState(false)
+  // "Lost connection with server." in the processing panel. Start rendering clears it at once, so it never
+  // shows next to a render error
+  const [lostNotice, setLostNotice] = useState(false)
+  const busy = runningUuid !== null && !lost
+  // each reload takes the next number, and only the newest one's answer is applied
+  const reloadSeq = useRef(0)
+  // the motion on screen now. Handlers keep the motionId of the render they came from, so one still
+  // running after a switch to another motion checks this before it touches the page. Set in a layout
+  // effect so it changes the moment the new motion is shown, before any awaited code can resume
+  const openMotion = useRef(motionId)
+  useLayoutEffect(() => {
+    openMotion.current = motionId
+  }, [motionId])
+  // when a reload last succeeded; polling counts the lost-connection window from it
+  const lastSuccess = useRef(Date.now())
   const renderHeight = detail?.render_height ?? null
   // a render needs at least two cameras, a height, and no other render going
   const canRender = !busy && !rendering && (detail?.recordings.length ?? 0) >= 2 && renderHeight !== null
@@ -75,37 +106,77 @@ export function MotionPage() {
   const heightsDiffer =
     new Set(detail?.recordings.map((r) => r.performer_height).filter((h) => h !== null)).size > 1
   const motionName = detail?.name ?? ''
-  // the transport's clock: the motion's length until a file loads
-  const take = { name: motionName, duration: '0:24' }
   const [viewer, setViewer] = useState<ViewerState>({ message: 'Loading motion…' })
-  const [tab, setTab] = useState<'rig' | 'cameras' | 'streaming' | 'export'>('rig')
-  const [selectedPart, setSelectedPart] = useState('left-forearm')
-  const [hidden, setHidden] = useState<Source[]>([])
+  // the limb picked by clicking a joint in the viewer, highlighted there; none at first
+  const [selectedPart, setSelectedPart] = useState('')
   const [playing, setPlaying] = useState(false)
   const [frozen, setFrozen] = useState(settings.freezeViewport)
   const [position, setPosition] = useState(0)
   const [motion, setMotion] = useState<MotionInfo | null>(null)
-  const [rotation, setRotation] = useState(0)
-
-  const takeName = take.name
 
   // the motion itself, with its project and the recordings it uses
   useEffect(() => {
     if (!motionId) return
+    let cancelled = false
+    // a reload of the previous motion still on its way is no longer the newest, so it's dropped
+    reloadSeq.current += 1
     setDetail(null)
-    setMissing(false)
+    setLoadError(null)
+    // errors belong to the motion they came from
+    setRecordingError(null)
+    setRenderError(null)
+    // a Start rendering still waiting on the previous motion doesn't keep this one's button disabled
+    setRendering(false)
+    setLost(false)
+    setLostNotice(false)
     getMotion(motionId)
-      .then(setDetail)
-      .catch(() => setMissing(true))
-  }, [motionId])
+      .then((d) => {
+        if (!cancelled) setDetail(d)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadError({
+            notFound: isNotFound(err),
+            message: err instanceof Error ? err.message : "Couldn't load this motion.",
+          })
+        }
+      })
 
-  // reloads the motion after it changes; the page stays up meanwhile
-  async function reloadDetail() {
-    if (!motionId) return
+    return () => {
+      cancelled = true
+    }
+  }, [motionId, loadAttempt])
+
+  // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
+  // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
+  // action shows its error, under Recordings unless `showError` says otherwise. Returns the motion when
+  // this was the newest reload and it succeeded, otherwise null. Called for a motion that is no longer
+  // on screen (a handler that started before a switch), it does nothing: it doesn't take a number,
+  // so it can't make the open motion's own reloads count as old. `by` defaults to 'user' so the function
+  // can be passed as a plain callback (e.g. a dialog's onSaved), which is always a user action
+  async function reloadDetail(
+    by: 'poll' | 'user' = 'user',
+    showError: (message: string) => void = setRecordingError,
+  ): Promise<ApiMotion | null> {
+    if (!motionId || motionId !== openMotion.current) return null
+    const seq = ++reloadSeq.current
     try {
-      setDetail(await getMotion(motionId))
+      const fresh = await getMotion(motionId, by === 'poll' ? AbortSignal.timeout(POLL_TIMEOUT_MS) : undefined)
+      if (seq !== reloadSeq.current) return null
+      setDetail(fresh)
+      setRecordingError(null)
+      lastSuccess.current = Date.now()
+      // a late answer after the cutoff brings the page back; polling resumes if the render is still busy
+      setLost(false)
+      setLostNotice(false)
+
+      return fresh
     } catch (err) {
-      setRecordingError(err instanceof Error ? err.message : 'Could not reload the motion.')
+      if (seq === reloadSeq.current && by === 'user') {
+        showError(err instanceof Error ? err.message : 'Could not reload the motion.')
+      }
+
+      return null
     }
   }
 
@@ -113,6 +184,12 @@ export function MotionPage() {
   const currentNumber = current?.number
   const currentStatus = current?.status
   const currentError = current?.error
+  // joined, so a reload that brings the same lines does not count as a change (and reload the skeleton)
+  const currentLog = current?.log_tail?.join('\n') ?? ''
+  const currentQueuePosition = current?.queue_position ?? null
+  // the lost connection changes only what a render still going shows; a finished skeleton, or a failed
+  // render's reason, stays as it is (it used to be reloaded, and replaced by a load error, while lost)
+  const lostWhilePending = lost && currentStatus !== undefined && currentStatus !== 'done' && currentStatus !== 'failed'
   useEffect(() => {
     if (!motionId) return
     if (currentNumber === undefined || currentStatus === undefined) {
@@ -120,11 +197,22 @@ export function MotionPage() {
       return
     }
     if (currentStatus === 'failed') {
-      setViewer({ message: `The render failed: ${currentError || 'unknown error'}` })
+      const details = currentLog ? currentLog.split('\n') : undefined
+      let message = `The render failed.\n${currentError}`
+      if (!currentError) {
+        message = details
+          ? 'The render failed without giving a reason. The details below show how far it got.'
+          : 'The render failed without giving a reason, and printed nothing before it stopped.'
+      }
+      setViewer({ message, details })
       return
     }
     if (currentStatus !== 'done') {
-      setViewer({ message: currentStatus === 'running' ? 'Rendering…' : 'Queued…' })
+      // with the connection lost the render's progress is unknown, so the page reads as not busy
+      if (lostWhilePending) setViewer({ message: 'Start rendering to see the skeleton here.' })
+      else if (currentStatus === 'running') setViewer({ message: 'Rendering…' })
+      else if (currentQueuePosition) setViewer({ message: waitingMessage(currentQueuePosition) })
+      else setViewer({ message: 'Queued…' })
       return
     }
 
@@ -148,17 +236,37 @@ export function MotionPage() {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [motionId, currentNumber, currentStatus, currentError, motionName])
+  }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, motionName, lostWhilePending])
 
-  // while a render runs, the motion is asked for again until it has finished
+  // while a render runs, the motion is asked for again until it has finished. The lost-connection
+  // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
+  // retried on the next tick. A render that comes back failed needs no banner; the viewer already
+  // says "The render failed." and why
   useEffect(() => {
-    if (!busy) return
+    if (!runningUuid || lost) return
+    // a fresh window each time polling starts or resumes
+    lastSuccess.current = Date.now()
+    // one poll at a time. The flag belongs to this run of the effect, so a request left over from
+    // before a lost connection can't block the polling that resumes after it
+    let inFlight = false
     const id = window.setInterval(() => {
-      void reloadDetail()
-    }, 2000)
+      // checked on every tick, skipped ones too
+      if (Date.now() - lastSuccess.current > LOST_AFTER_MS) {
+        setLost(true)
+        setLostNotice(true)
+        // the lost message replaces any earlier render error, so the two never stack
+        setRenderError(null)
+        return
+      }
+      if (inFlight) return
+      inFlight = true
+      void reloadDetail('poll').finally(() => {
+        inFlight = false
+      })
+    }, POLL_MS)
 
     return () => window.clearInterval(id)
-  }, [busy])
+  }, [runningUuid, lost])
 
   // "New version" renders nothing by itself: the pose model and the start button are in the processing panel
   function showProcessing() {
@@ -170,37 +278,71 @@ export function MotionPage() {
     setRendering(true)
     setRenderError(null)
     try {
+      if (lost) {
+        // after a lost connection the render that was running may still be going, or may have ended
+        // unseen: ask the server before starting another. This reload is the newest request, so a late
+        // poll answer is dropped
+        setLostNotice(false)
+        const remembered = runningUuid
+        const fresh = await reloadDetail('user', setRenderError)
+        // failed: its message is the render error and the button stays enabled. Or a newer reload answered
+        if (!fresh) return
+        // still queued or running: it shows again and polling resumes. Done or failed: its result shows,
+        // and another press renders anew. Gone: render as usual
+        if (fresh.versions.some((v) => v.uuid === remembered)) {
+          setSelectedVersion(remembered)
+          return
+        }
+      }
       await startRendering(motionId, poseModel)
+      // switched to another motion while the request was out: the render has started, but the page
+      // now belongs to the other motion, so nothing here is touched
+      if (motionId !== openMotion.current) return
       setSelectedVersion(null)
-      await reloadDetail()
+      await reloadDetail('user')
     } catch (err) {
-      setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+      if (motionId === openMotion.current) {
+        setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+      }
     } finally {
-      setRendering(false)
+      // after a switch, `rendering` belongs to the other motion (cleared on the switch, maybe set again)
+      if (motionId === openMotion.current) setRendering(false)
     }
   }
-  const length = useMemo(() => {
-    // the loaded file's length; the mocked take length until one loads
-    if (motion) return motion.duration
-    const [m, s] = (take?.duration ?? '0:24').split(':').map(Number)
-    return m * 60 + s
-  }, [take, motion])
+  // the loaded skeleton's length. Until one loads there is nothing to play, so the transport is off
+  const length = motion?.duration ?? 0
 
   useEffect(() => setFrozen(settings.freezeViewport), [settings.freezeViewport])
 
-  // with a file loaded the 3D viewport runs the clock; this is only the fallback
+  // a different skeleton (another version, or none) starts stopped at the beginning
   useEffect(() => {
-    if (!playing || motion) return
-    const id = window.setInterval(() => {
-      setPosition((p) => (p + 1 > length ? 0 : p + 1))
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [playing, length, motion])
+    if (!viewer.src) {
+      setMotion(null)
+      setPlaying(false)
+      setPosition(0)
+    }
+  }, [viewer.src])
 
-  if (!detail && !missing) {
+  if (!detail && loadError === null) {
     return (
       <div className="page">
         <p className="page-sub">Loading motion…</p>
+      </div>
+    )
+  }
+
+  if (!detail && loadError && !loadError.notFound) {
+    return (
+      <div className="page">
+        <h1 className="page-title">Couldn't load this motion</h1>
+        <p className="page-sub" role="alert">
+          {loadError.message}
+        </p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={() => setLoadAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       </div>
     )
   }
@@ -219,7 +361,6 @@ export function MotionPage() {
     )
   }
 
-  const part = rigParts.find((p) => p.id === selectedPart)!
   const clock = (seconds: number) => {
     const n = Math.floor(seconds)
     return `${Math.floor(n / 60)
@@ -250,6 +391,7 @@ export function MotionPage() {
         <VersionPicker
           versions={versions}
           current={current}
+          lost={lost}
           onSelect={setSelectedVersion}
           onNewVersion={showProcessing}
         />
@@ -261,7 +403,8 @@ export function MotionPage() {
           <section>
             <p className="eyebrow">Recordings</p>
             <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 8 }}>
-              {MOTION_STATUS_LABEL[detail.status] ?? detail.status} · {detail.recording_count}{' '}
+              {lost ? 'Lost connection' : (MOTION_STATUS_LABEL[detail.status] ?? detail.status)} ·{' '}
+              {detail.recording_count}{' '}
               {detail.recording_count === 1 ? 'recording' : 'recordings'}
             </p>
             <div className="takelist">
@@ -270,7 +413,9 @@ export function MotionPage() {
                   <p className="takelist__specs">
                     Cam {r.camera_slot + 1} · {cameraSpec(r)}
                   </p>
-                  <p className="takelist__name">{r.name || 'Untitled recording'}</p>
+                  <p className="takelist__name">
+                    <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                  </p>
                 </div>
               ))}
             </div>
@@ -307,20 +452,35 @@ export function MotionPage() {
 
           <section className="ws__performers">
             <p className="eyebrow">Performer height</p>
-            {renderHeight === null && (
+            {renderHeight === null && detail.recordings.length > 0 && (
               <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
-                No height yet. Set a performer or a height on a recording.
+                No height yet. Use a camera's button below to pick a performer or set a height.
               </p>
             )}
             <div className="takelist">
               {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row">
-                  <p className="takelist__name">
-                    Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
-                  </p>
-                  <p className="takelist__specs">
-                    {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
-                  </p>
+                <div key={r.uuid} className="takelist__row takelist__row--action">
+                  <div className="takelist__text">
+                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
+                    <p
+                      className="takelist__name"
+                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
+                    >
+                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
+                    </p>
+                    <p className="takelist__specs">
+                      {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
+                    </p>
+                  </div>
+                  {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
+                  <button
+                    type="button"
+                    className="takelist__action"
+                    aria-label={`${r.performer || r.performer_height !== null ? 'Change' : 'Set'} performer for Cam ${r.camera_slot + 1}`}
+                    onClick={() => setPerformerFor(r)}
+                  >
+                    {r.performer || r.performer_height !== null ? 'Change' : 'Set performer'}
+                  </button>
                 </div>
               ))}
             </div>
@@ -338,22 +498,7 @@ export function MotionPage() {
           <section id="processing">
             <p className="eyebrow">Processing</p>
             <div className="stack" style={{ gap: 12, marginTop: 10 }}>
-              <label className="field">
-                <span className="field__label">Source</span>
-                <select
-                  className="select"
-                  value={source}
-                  onChange={(e) => setSource(e.target.value as 'pipeline' | 'manual')}
-                >
-                  <option value="pipeline">Pipeline</option>
-                  <option value="manual" disabled={!hasOutput}>
-                    Manual edit
-                  </option>
-                </select>
-              </label>
-
-              {source === 'pipeline' ? (
-                <>
+              <>
                   <label className="field">
                     <span className="field__label">Pose model</span>
                     <select className="select" value={poseModel} onChange={(e) => setPoseModel(e.target.value)}>
@@ -375,24 +520,22 @@ export function MotionPage() {
                       Set a height on one of the recordings to render.
                     </p>
                   )}
-                  {busy && <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>A render is running.</p>}
+                  {busy && (
+                    <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
+                      {runningQueuePosition ? 'A render is waiting for a free slot.' : 'A render is running.'}
+                    </p>
+                  )}
+                  {lostNotice && (
+                    <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+                      Lost connection with server.
+                    </p>
+                  )}
                   {renderError && (
                     <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
                       {renderError}
                     </p>
                   )}
-                </>
-              ) : (
-                <button type="button" className="btn btn--primary" disabled title="Manual editing is not connected yet">
-                  Start editing
-                </button>
-              )}
-
-              {!hasOutput && (
-                <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
-                  Manual edit becomes available once a pipeline run has finished.
-                </p>
-              )}
+              </>
             </div>
           </section>
         </aside>
@@ -400,47 +543,33 @@ export function MotionPage() {
         {/* ---------------- viewport ---------------- */}
         <section className="ws__center">
           <div className="viewport">
-            <div className="viewport__legend">
-              {LEGEND.map((l) => (
-                <button
-                  key={l.source}
-                  className="legend"
-                  aria-pressed={!hidden.includes(l.source)}
-                  onClick={() =>
-                    setHidden((h) =>
-                      h.includes(l.source) ? h.filter((s) => s !== l.source) : [...h, l.source],
-                    )
-                  }
-                >
-                  <i style={{ background: SOURCE_COLOR[l.source] }} />
-                  {l.label}
-                </button>
-              ))}
-            </div>
-
-            <Suspense fallback={<span style={{ color: 'var(--muted-2)' }}>Loading the 3D viewer…</span>}>
+            <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
               <MotionViewport
-                parts={rigParts}
+                parts={LIMBS}
                 selectedId={selectedPart}
                 onSelect={setSelectedPart}
-                hidden={hidden}
                 playing={playing && !frozen}
                 time={position}
                 onTimeChange={setPosition}
                 onMotionLoaded={(info) => {
                   setMotion(info)
                   setPosition(0)
+                  // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
+                  // skeleton doesn't start on its own
+                  if (!info) setPlaying(false)
                 }}
                 src={viewer.src}
                 message={viewer.message}
+                details={viewer.details}
               />
             </Suspense>
 
-            {frozen && (
+            {/* only once a skeleton has loaded: before that there is nothing to play */}
+            {frozen && motion && (
               <div className="viewport__frozen">
                 <span>The viewport is frozen until you press play.</span>
                 <button
-                  className="btn btn--white btn--sm"
+                  className="btn btn--primary btn--sm"
                   onClick={() => {
                     setFrozen(false)
                     setPlaying(true)
@@ -455,6 +584,7 @@ export function MotionPage() {
           <div className="transport">
             <button
               className="transport__play"
+              disabled={!motion}
               aria-label={playing ? 'Pause' : 'Play'}
               onClick={() => {
                 setFrozen(false)
@@ -463,165 +593,59 @@ export function MotionPage() {
             >
               {playing ? <PauseIcon /> : <PlayIcon />}
             </button>
-            <span className="transport__name">{takeName}</span>
+            <span className="transport__name">{motionName}</span>
             <input
               type="range"
               min={0}
               max={length}
-              step={motion ? 0.01 : 1}
+              step={0.01}
+              disabled={!motion}
               value={position}
               aria-label="Playhead"
               onChange={(e) => setPosition(Number(e.target.value))}
               style={{ flex: 1 }}
             />
-            <span className="transport__time">
-              {clock(position)} / {clock(length)}
-            </span>
+            <span className="transport__time">{motion ? `${clock(position)} / ${clock(length)}` : '--:-- / --:--'}</span>
           </div>
         </section>
 
         {/* ---------------- inspector ---------------- */}
         <aside className="ws__right">
-          <div className="tabs" role="tablist" aria-label="Inspector">
-            <button role="tab" aria-selected={tab === 'rig'} onClick={() => setTab('rig')}>
-              Rig
-            </button>
-            <button role="tab" aria-selected={tab === 'cameras'} onClick={() => setTab('cameras')}>
-              Cameras
-            </button>
-            <button role="tab" aria-selected={tab === 'streaming'} onClick={() => setTab('streaming')}>
-              Streaming
-            </button>
-            <button role="tab" aria-selected={tab === 'export'} onClick={() => setTab('export')}>
-              Export
-            </button>
-          </div>
-
-          {tab === 'rig' && (
-            <>
-              <h3 style={{ fontSize: 17 }}>Rig parts</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 4 }}>
-                Pick a part to see where its motion came from.
-              </p>
-              <div className="rigparts">
-                {rigParts.map((p) => (
-                  <button
-                    key={p.id}
-                    aria-pressed={p.id === selectedPart}
-                    onClick={() => setSelectedPart(p.id)}
-                  >
-                    {p.name}
-                    <span className="spacer" />
-                    <span className={`badge badge--${p.status}`}>
-                      {p.status === 'review' ? 'Review' : p.status === 'ai' ? 'AI' : 'Suit'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="partcard">
-                <div className="partcard__head">
-                  <h3 style={{ fontSize: 17 }}>{part.name}</h3>
-                  <span className={`badge badge--${part.status}`}>
-                    {part.status === 'review' ? 'Review' : part.status === 'ai' ? 'AI' : 'Suit'}
-                  </span>
-                </div>
-
-                <div>
-                  <p style={{ fontWeight: 700, marginBottom: 8 }}>Tracking confidence</p>
-                  <div className="row">
-                    <span className="meter">
-                      <span style={{ width: `${part.confidence}%` }} />
-                    </span>
-                    <b className="mono">{part.confidence}%</b>
-                  </div>
-                  <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 8 }}>{part.origin}</p>
-                </div>
-
-                <div>
-                  <p style={{ fontWeight: 700 }}>Rotation offset</p>
-                  <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 2 }}>
-                    Nudge this joint if it reads twisted against the video.
-                  </p>
-                  <div className="row" style={{ marginTop: 10 }}>
-                    <input
-                      className="numinput"
-                      type="number"
-                      value={rotation}
-                      aria-label="Rotation offset in degrees"
-                      onChange={(e) => setRotation(Number(e.target.value))}
-                    />
-                    <span>degrees</span>
-                  </div>
-                </div>
-
-                <div className="note">
-                  <InfoIcon />
-                  <span>
-                    <b>You can change this later</b> — edits apply to this take only and never touch
-                    the raw capture.
-                  </span>
-                </div>
-              </div>
-            </>
-          )}
-
-          {tab === 'cameras' && (
-            <div className="stack" style={{ gap: 14 }}>
-              <h3 style={{ fontSize: 17 }}>What each camera saw</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                The 2D joints the detector found in every video, at the time the transport shows. Faint bones
-                mean low confidence; a missing figure means no person was found in that frame.
-              </p>
-              <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
-                The 2D view of each camera is not connected to motion versions yet.
-              </p>
-            </div>
-          )}
-
-          {tab === 'streaming' && (
-            <div className="stack" style={{ gap: 18 }}>
-              <h3 style={{ fontSize: 17 }}>Live streaming</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                Push this rig to an engine while you record.
-              </p>
-              <label className="field">
-                <span className="field__label">Target</span>
-                <select className="select" defaultValue="unreal">
-                  <option value="unreal">Unreal Engine 5 — Live Link</option>
-                  <option value="unity">Unity — Mocap Relay</option>
-                  <option value="blender">Blender — Rokoko bridge</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label">Address</span>
-                <input className="input mono" defaultValue="192.168.1.24:14043" />
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Stream the AI-inferred parts too
-              </label>
-              <label className="check">
-                <input type="checkbox" />
-                Drop frames instead of buffering
-              </label>
-              <button className="btn btn--primary">
-                Start streaming
-              </button>
-            </div>
-          )}
-
-          {tab === 'export' && motionId && (
-            <ExportPanel motionUuid={motionId} motionName={motionName} version={current} />
+          {motionId && (
+            // keyed on the version, so a download still running for another version can't leave its
+            // message or its busy button on this one
+            <ExportPanel
+              key={current?.uuid ?? 'none'}
+              motionUuid={motionId}
+              motionName={motionName}
+              version={current}
+              latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+              format={exportFormat}
+              onFormatChange={setExportFormat}
+            />
           )}
         </aside>
       </div>
+
+      {performerFor && (
+        <PerformerDialog
+          key={performerFor.recording}
+          recordingId={performerFor.recording}
+          cameraLabel={`Cam ${performerFor.camera_slot + 1}`}
+          onSaved={reloadDetail}
+          onClose={() => setPerformerFor(null)}
+        />
+      )}
 
       {addingRecording && motionId && (
         <AddRecordingDialog
           motionId={motionId}
           inMotion={detail.recordings.map((r) => r.recording)}
-          onSaved={reloadDetail}
+          onSaved={() => {
+            void reloadDetail('user')
+            // the recordings list and pages show which motions each recording is in
+            void refreshRecordings()
+          }}
           onClose={() => setAddingRecording(false)}
         />
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { ApiUnreachableError, API_URL, getKeypoints, listKeypointCameras } from '@/lib/api'
+import { ApiUnreachableError, getKeypoints, listKeypointCameras } from '@/lib/api'
 import type { Keypoints2D } from '@/lib/api'
 
 /**
@@ -152,7 +152,7 @@ export function CameraView2D({ takeId, time }: Props) {
         if (controller.signal.aborted) return
         setMessage(
           e instanceof ApiUnreachableError
-            ? `Can't reach the API at ${API_URL}`
+            ? 'Something went wrong. Try again.'
             : `Couldn't load the cameras: ${e instanceof Error ? e.message : String(e)}`,
         )
       })
