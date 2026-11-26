@@ -7,16 +7,14 @@ export interface ViewerState {
 }
 
 /**
- * Joint marker fill colors for the 3D viewer, shared with the motion page's legend swatches.
- * Each marker has a dark rim (MARKER_RIM, 14:1 on white), which is what meets WCAG 1.4.11's 3:1,
- * so the fills can stay bright.
+ * Joint marker fill colors for the 3D viewer. Each marker has a dark rim (MARKER_RIM, 14:1 on white),
+ * which is what meets WCAG 1.4.11's 3:1, so the fills can stay bright. The colours say nothing about
+ * capture quality, which is not measured per limb yet: one colour for the limbs, one for the limb
+ * picked by clicking one of its joints, and grey for joints outside every limb (face and hand points).
  */
 export const JOINT_COLORS = {
-  suit: '#38bdf8',
-  ai: '#a78bfa',
-  review: '#fbbf24',
+  limb: '#a78bfa',
   selected: '#f472b6',
-  // joints outside every rig part: grey, so they don't read as a fourth source the legend doesn't list
   neutral: '#8a8a99',
 } as const
 

@@ -64,12 +64,13 @@ def normalize_joints_dict(joints_data: Any) -> Dict[str, np.ndarray]:
     elif isinstance(joints_data, list):
         for item in joints_data:
             if isinstance(item, dict) and "name" in item:
+                if item.get("visibility", 1.0) <= 0.0:
+                    continue
+                x, y, z = item.get("x"), item.get("y"), item.get("z")
+                if x is None or y is None or z is None:
+                    continue
                 name = str(item["name"]).upper()
-                res[name] = np.array([
-                    float(item.get("x", 0.0)),
-                    float(item.get("y", 0.0)),
-                    float(item.get("z", 0.0)),
-                ], dtype=np.float64)
+                res[name] = np.array([float(x), float(y), float(z)], dtype=np.float64)
     return res
 
 

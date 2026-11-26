@@ -110,12 +110,21 @@ class LivePoseDetector:
         )
         self._landmarker = vision.PoseLandmarker.create_from_options(options)
         self._last_ms = -1
+        self._lock = threading.Lock()
+        self._closed = False
 
     def close(self):
-        try:
-            self._landmarker.close()
-        except Exception:
-            pass
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            landmarker = self._landmarker
+            self._landmarker = None
+            if landmarker is not None:
+                try:
+                    landmarker.close()
+                except Exception:
+                    pass
 
     def detect(self, rgb_frame: np.ndarray, frame_ms: float) -> Tuple[Optional[List[Dict[str, Any]]], Optional[List[Dict[str, Any]]]]:
         """
@@ -126,15 +135,19 @@ class LivePoseDetector:
         height, width = rgb_frame.shape[:2]
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
-        # Ensure monotonically increasing timestamp
-        timestamp_ms = max(int(round(frame_ms)), self._last_ms + 1)
-        self._last_ms = timestamp_ms
+        with self._lock:
+            if self._closed or self._landmarker is None:
+                return None, None
 
-        try:
-            result = self._landmarker.detect_for_video(image, timestamp_ms)
-        except Exception as e:
-            logger.warning(f"MediaPipe detect error: {e}")
-            return None, None
+            # Ensure monotonically increasing timestamp
+            timestamp_ms = max(int(round(frame_ms)), self._last_ms + 1)
+            self._last_ms = timestamp_ms
+
+            try:
+                result = self._landmarker.detect_for_video(image, timestamp_ms)
+            except Exception as e:
+                logger.warning(f"MediaPipe detect error: {e}")
+                return None, None
 
         if not result.pose_landmarks or len(result.pose_landmarks) == 0:
             return None, None
@@ -222,7 +235,8 @@ class LiveRTMPoseDetector:
 
     def close(self):
         # Retain model instance in shared cache so other cameras or switches can reuse it
-        self._model = None
+        with ORT_GPU_LOCK:
+            self._model = None
 
     def detect(self, rgb_frame: np.ndarray, frame_ms: float) -> Tuple[Optional[List[Dict[str, Any]]], Optional[List[Dict[str, Any]]]]:
         """
@@ -231,20 +245,20 @@ class LiveRTMPoseDetector:
             landmarks_2d: 33 items in MediaPipe order
             world_landmarks_3d: 33 items (reconstructed metric 3D points)
         """
-        if self._model is None:
-            return None, None
-
         height, width = rgb_frame.shape[:2]
         bgr = cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR)
 
         with ORT_GPU_LOCK:
+            model = self._model
+            if model is None:
+                return None, None
             try:
-                bboxes = np.asarray(self._model.det_model(bgr)).reshape(-1, 4)
+                bboxes = np.asarray(model.det_model(bgr)).reshape(-1, 4)
                 person_idx = self._pick_person(bboxes)
                 if person_idx is None:
                     return None, None
 
-                keypoints, scores = self._model.pose_model(bgr, bboxes=[bboxes[person_idx]])
+                keypoints, scores = model.pose_model(bgr, bboxes=[bboxes[person_idx]])
                 if keypoints is None or len(keypoints) == 0:
                     return None, None
             except Exception as e:

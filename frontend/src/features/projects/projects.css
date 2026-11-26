@@ -42,7 +42,8 @@
 }
 .ws__right {
   border-left: 1px solid var(--line);
-  padding: 0 22px 26px;
+  /* top padding: the panel used to start with a row of tabs */
+  padding: 22px 22px 26px;
   display: flex;
   flex-direction: column;
 }
@@ -82,6 +83,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+/* The text beside a row's button. min-width: 0 lets it shrink below its longest word (an email, say),
+   so the button keeps its size and place; a long name wraps, even inside a word, so all of it shows. */
+.takelist__text {
+  flex: 1;
+  min-width: 0;
+}
+.takelist__text .takelist__name {
+  overflow-wrap: anywhere;
 }
 /* beats `.takelist button`, which is for full-width list rows */
 .takelist button.takelist__action {
@@ -302,7 +312,8 @@
 }
 @media (max-width: 1080px) {
   .ws {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...): a long unbroken name can't widen the column past the screen */
+    grid-template-columns: minmax(0, 1fr);
   }
   .ws__left,
   .ws__right {

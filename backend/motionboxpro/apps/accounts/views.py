@@ -2,17 +2,24 @@ from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
+from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.debug import sensitive_post_parameters
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from motionboxpro.apps.recordings.quota import plan_status
 
 from .models import User
+from .plans import Plan
 from .serializers import (
+    GoldCardSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -55,10 +62,10 @@ def csrf(request):
 def register(request):
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    user = serializer.save()
-    auth.login(request, user)
+    serializer.save()
 
-    return Response(_user_data(user), status=status.HTTP_201_CREATED)
+    # The same answer for a new email and a taken one. Nobody is logged in here; the email says what to do next.
+    return Response({"detail": "Check your email for next steps."}, status=status.HTTP_201_CREATED)
 
 
 @api_view(["POST"])
@@ -94,9 +101,9 @@ def me(request):
 def password_reset(request):
     serializer = PasswordResetRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    user = User.objects.filter(email__iexact=serializer.validated_data["email"], is_active=True).first()
+    user = User.objects.find_by_email(serializer.validated_data["email"])
 
-    if user is not None:
+    if user is not None and user.is_active:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         link = f"{settings.FRONTEND_URL}/reset-password/{uid}/{token}"
@@ -130,3 +137,42 @@ def password_reset_confirm(request):
     user.save(update_fields=["password"])
 
     return Response({"detail": "Your password has been changed. You can log in now."})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def plan(request):
+    """The logged-in user's plan, its limits and the storage they use."""
+    return Response(plan_status(request.user))
+
+
+@method_decorator(sensitive_post_parameters("card_number", "cvc"), name="dispatch")
+class GoldView(APIView):
+    """
+    Switch to Gold. The card is checked (format, Luhn checksum, expiry) and then dropped:
+    nothing is charged and no card details are stored. sensitive_post_parameters keeps the
+    card number out of Django's error reports.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = GoldCardSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        request.user.plan = Plan.GOLD
+        request.user.save(update_fields=["plan"])
+
+        return Response(plan_status(request.user))
+
+
+class SilverView(APIView):
+    """Switch back to Silver. No card needed. Recordings already uploaded are kept."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        request.user.plan = Plan.SILVER
+        request.user.save(update_fields=["plan"])
+
+        return Response(plan_status(request.user))

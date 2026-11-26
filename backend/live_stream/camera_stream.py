@@ -1,6 +1,6 @@
 """
 Multi-camera stream manager and high-performance decoupled capture workers.
-Supports USB/built-in webcams and network streams (RTSP / HTTP URLs).
+Supports USB/built-in webcams and network streams (RTSP / RTMP / UDP / HTTP URLs).
 Decoupled capture + inference threading prevents lag and maximizes FPS.
 """
 from __future__ import annotations
@@ -29,8 +29,8 @@ HARDWARE_LOCK = threading.Lock()
 class CameraWorker:
     """
     Decoupled capture and inference worker for one camera stream.
-    Thread 1 (_capture_thread): Constantly reads newest camera frames.
-    Thread 2 (_process_thread): Runs pose detection and preview encoding without stalling camera I/O.
+    Thread 1 (_cap_thread): Constantly reads newest camera frames.
+    Thread 2 (_proc_thread): Runs pose detection and preview encoding without stalling camera I/O.
     """
     def __init__(
         self,
@@ -76,6 +76,9 @@ class CameraWorker:
         self._newest_frame_time: float = 0.0
         self._newest_frame_id: int = 0
         self._last_processed_id: int = -1
+        # Goes up each time the phone or browser feeding this camera disconnects (mark_disconnected), so a
+        # frame from before the disconnect that is still in detection can't publish its result afterwards
+        self._feed_generation: int = 0
 
         # State and latest result
         self.status: str = "initializing"
@@ -110,11 +113,14 @@ class CameraWorker:
                     pass
                 self._cap = None
         if self._cap_thread and self._cap_thread.is_alive():
-            self._cap_thread.join(timeout=1.0)
+            self._cap_thread.join(timeout=2.0)
         if self._proc_thread and self._proc_thread.is_alive():
-            self._proc_thread.join(timeout=1.0)
+            self._proc_thread.join(timeout=10.0)
         with self._detector_lock:
-            if self._detector:
+            # If the processing thread is still inside detect(), it closes the detector itself
+            # when its loop ends. Closing it here too would close MediaPipe from two threads at once.
+            proc_running = self._proc_thread is not None and self._proc_thread.is_alive()
+            if self._detector and not proc_running:
                 try:
                     self._detector.close()
                 except Exception:
@@ -122,21 +128,42 @@ class CameraWorker:
                 self._detector = None
         self.status = "stopped"
 
+    def mark_disconnected(self, message: str) -> None:
+        """
+        The phone or browser feeding this camera has gone: drop the frame waiting for detection, clear the
+        camera's points and mark it offline. A frame already in detection finishes, but its result is
+        thrown away (see _feed_generation), so the cleared points stay cleared (#168).
+        """
+        with self._frame_lock:
+            self._newest_frame = None
+            self._feed_generation += 1
+        with self._lock:
+            self.latest_landmarks_2d = None
+            self.latest_world_landmarks_3d = None
+        self.status = "offline"
+        self.error_message = message
+
     def push_frame(self, frame: np.ndarray, client_ts: float = 0.0):
         """Allows pushing external frames (e.g. from a mobile phone WebSocket stream)."""
         if not self._running:
             return
         now = time.time()
+        ts = client_ts or now
         h, w = frame.shape[:2]
         self.frame_width = w
         self.frame_height = h
         with self._frame_lock:
             self._newest_frame = frame
-            self._newest_frame_time = client_ts or now
+            self._newest_frame_time = ts
             self._newest_frame_id += 1
         if self.status != "running":
             self.status = "running"
             self.error_message = None
+        if self.recorder and getattr(self.recorder, "is_recording", False):
+            try:
+                self.recorder.record_camera_frame(self.cam_id, frame, ts)
+            except Exception:
+                pass
 
     def _open_capture(self) -> bool:
         if self.is_virtual:
@@ -245,6 +272,12 @@ class CameraWorker:
             now = time.time()
             frame_counter += 1
 
+            if self.recorder and getattr(self.recorder, "is_recording", False):
+                try:
+                    self.recorder.record_camera_frame(self.cam_id, frame, now)
+                except Exception:
+                    pass
+
             with self._frame_lock:
                 self._newest_frame = frame
                 self._newest_frame_time = now
@@ -283,13 +316,19 @@ class CameraWorker:
             detected_dev = getattr(new_detector, "device", "cpu")
 
             with self._detector_lock:
-                old_det = self._detector
-                self._detector = new_detector
-                if old_det:
+                if not self._running:
                     try:
-                        old_det.close()
+                        new_detector.close()
                     except Exception:
                         pass
+                    return False
+                old_det = self._detector
+                self._detector = new_detector
+            if old_det:
+                try:
+                    old_det.close()
+                except Exception:
+                    pass
 
             self.model_type = m_type
             self.model_variant = m_variant
@@ -315,13 +354,22 @@ class CameraWorker:
 
     def _process_loop(self):
         """Inference & processing loop decoupled from camera capture."""
+        if not self._running:
+            return
         try:
+            new_det = create_live_detector(
+                model_type=self.model_type,
+                variant=self.model_variant,
+                device=self.device,
+            )
             with self._detector_lock:
-                self._detector = create_live_detector(
-                    model_type=self.model_type,
-                    variant=self.model_variant,
-                    device=self.device,
-                )
+                if not self._running:
+                    try:
+                        new_det.close()
+                    except Exception:
+                        pass
+                    return
+                self._detector = new_det
                 detected_device = getattr(self._detector, "device", "cpu")
                 self.active_engine = f"{self.model_type} ({self.model_variant}, {detected_device})"
             self.status = "running"
@@ -342,12 +390,14 @@ class CameraWorker:
             frame = None
             f_time = 0.0
             f_id = 0
+            f_generation = 0
 
             with self._frame_lock:
                 if self._newest_frame is not None and self._newest_frame_id != self._last_processed_id:
                     frame = self._newest_frame.copy()
                     f_time = self._newest_frame_time
                     f_id = self._newest_frame_id
+                    f_generation = self._feed_generation
 
             if frame is None:
                 time.sleep(0.005)
@@ -367,16 +417,16 @@ class CameraWorker:
             try:
                 with self._detector_lock:
                     det = self._detector
-                if det:
-                    lm_2d, lm_3d = det.detect(rgb_frame, frame_ms)
+                    if det and self._running:
+                        lm_2d, lm_3d = det.detect(rgb_frame, frame_ms)
             except Exception:
                 pass
             det_latency = (time.time() - det_t0) * 1000.0
 
-            # Feed to live recorder if active
-            if self.recorder and getattr(self.recorder, "is_recording", False):
+            # Log detected landmarks if recording is active (raw video frames are recorded at capture/ingest time)
+            if self.recorder and getattr(self.recorder, "is_recording", False) and (lm_2d or lm_3d):
                 try:
-                    self.recorder.record_camera_frame(self.cam_id, frame, f_time, lm_2d, lm_3d)
+                    self.recorder.record_camera_landmarks(self.cam_id, f_time, lm_2d, lm_3d)
                 except Exception:
                     pass
 
@@ -404,6 +454,9 @@ class CameraWorker:
                 fps_start = now
 
             with self._lock:
+                # the feed disconnected while this frame was in detection: its result belongs to nobody now
+                if f_generation != self._feed_generation:
+                    continue
                 self.latest_frame_jpeg = jpeg_b64
                 self.latest_landmarks_2d = lm_2d
                 self.latest_world_landmarks_3d = lm_3d
@@ -416,9 +469,13 @@ class CameraWorker:
             if proc_time < min_interval:
                 time.sleep(min_interval - proc_time)
 
-        if self._detector:
-            self._detector.close()
-            self._detector = None
+        with self._detector_lock:
+            if self._detector:
+                try:
+                    self._detector.close()
+                except Exception:
+                    pass
+                self._detector = None
 
     def get_snapshot(self) -> Dict[str, Any]:
         with self._lock:
@@ -429,6 +486,7 @@ class CameraWorker:
                 "status": self.status,
                 "error": self.error_message,
                 "fps": self.measured_fps,
+                "target_fps": self.target_fps,
                 "latency_ms": self.latency_ms,
                 "engine": self.active_engine,
                 "width": self.frame_width,

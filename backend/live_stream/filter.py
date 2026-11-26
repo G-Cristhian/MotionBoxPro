@@ -138,17 +138,21 @@ class PoseFilter:
             if idx not in self.filters:
                 self.filters[idx] = JointFilter3D(min_cutoff=self.min_cutoff, beta=self.beta)
 
-            x = lm.get('x', 0.0)
-            y = lm.get('y', 0.0)
-            z = lm.get('z', 0.0)
+            x = lm.get('x')
+            y = lm.get('y')
+            z = lm.get('z')
             vis = lm.get('visibility', 1.0)
 
-            # If visibility is low, keep unfiltered or decay
-            if vis is not None and vis < 0.2:
+            # Skip missing/low-visibility joints
+            if (
+                x is None or y is None or z is None
+                or not (math.isfinite(float(x)) and math.isfinite(float(y)) and math.isfinite(float(z)))
+                or (vis is not None and vis < 0.2)
+            ):
                 smoothed.append(lm)
                 continue
 
-            sx, sy, sz = self.filters[idx].filter(x, y, z, timestamp_s)
+            sx, sy, sz = self.filters[idx].filter(float(x), float(y), float(z), timestamp_s)
             item = dict(lm)
             item['x'] = sx
             item['y'] = sy

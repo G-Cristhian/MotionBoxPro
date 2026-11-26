@@ -1,6 +1,7 @@
 import { Link, Navigate } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
 import { LogoMark } from '@/components/ui/Icons'
+import { PricingSection } from '@/features/pricing/PricingSection'
 import './landing.css'
 
 const STEPS = [
@@ -99,6 +100,7 @@ export function LandingPage() {
             <a href="#how">How it works</a>
             <a href="#why">Why MotionBoxPro</a>
             <a href="#who">Who it’s for</a>
+            <a href="#pricing">Pricing</a>
           </div>
           <div className="landing__actions">
             <Link to="/login">Log in</Link>
@@ -187,6 +189,8 @@ export function LandingPage() {
           </ul>
         </section>
 
+        <PricingSection />
+
         <section className="landing__section">
           <div className="landing__band">
             <h2>Record your first take.</h2>
@@ -206,6 +210,7 @@ export function LandingPage() {
       <footer className="landing__footer">
         <span>© {new Date().getFullYear()} MotionBoxPro</span>
         <nav aria-label="Footer">
+          <a href="#pricing">Pricing</a>
           <Link to="/login">Log in</Link>
           <Link to="/register">Sign up</Link>
         </nav>

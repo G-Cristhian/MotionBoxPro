@@ -390,9 +390,9 @@ class LiveTriangulator:
                 triangulated.append({
                     "index": j_idx,
                     "name": name,
-                    "x": 0.0,
-                    "y": 0.0,
-                    "z": 0.0,
+                    "x": None,
+                    "y": None,
+                    "z": None,
                     "visibility": 0.0,
                 })
 
@@ -441,7 +441,7 @@ class LiveTriangulator:
                 name = LANDMARK_NAMES[j_idx] if j_idx < len(LANDMARK_NAMES) else f"JOINT_{j_idx}"
                 pt = p3d[j_idx]
                 if np.isnan(pt).any():
-                    result.append({"index": j_idx, "name": name, "x": 0.0, "y": 0.0, "z": 0.0, "visibility": 0.0})
+                    result.append({"index": j_idx, "name": name, "x": None, "y": None, "z": None, "visibility": 0.0})
                 else:
                     result.append({
                         "index": j_idx,

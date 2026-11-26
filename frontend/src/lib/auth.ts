@@ -3,7 +3,7 @@
 // with every request, and POSTs also send Django's CSRF token (from the csrftoken cookie).
 // Django runs on port 8000 by default; set VITE_DJANGO_URL to point somewhere else.
 
-import { DJANGO_URL, csrfHeaderFor } from '@/lib/django'
+import { DJANGO_URL, SOMETHING_WENT_WRONG, csrfHeaderFor } from '@/lib/django'
 
 export interface AuthUser {
   id: number
@@ -59,7 +59,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     Object.assign(headers, await csrfHeaderFor(method))
     response = await fetch(`${DJANGO_URL}/api/v1/auth${path}`, { ...init, headers, credentials: 'include' })
   } catch {
-    throw new AuthError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new AuthError(SOMETHING_WENT_WRONG)
   }
 
   if (response.status === 204) return undefined as T
@@ -74,8 +74,11 @@ export function login(email: string, password: string): Promise<AuthUser> {
   return request<AuthUser>('/login/', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
-export function register(input: SignUpInput): Promise<AuthUser> {
-  return request<AuthUser>('/register/', { method: 'POST', body: JSON.stringify(input) })
+/** Creates the account. Nobody is logged in: the answer is the same for a new email and a taken one, so it tells the user to check their email. */
+export async function register(input: SignUpInput): Promise<string> {
+  const body = await request<{ detail: string }>('/register/', { method: 'POST', body: JSON.stringify(input) })
+
+  return body.detail
 }
 
 export function logout(): Promise<void> {
