@@ -285,9 +285,12 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
     it as it is; "smooth" pulls toward it by `twist_pull` (config.PALM_PULL
     when None) instead of `pull`, so a noisy measurement cannot flip the limb
     between frames. On frames without a measurement after the first one,
-    "smooth" keeps the measured twist (carried with no pull) rather than
-    drifting toward the natural roll and back; before the first measurement,
-    and for limbs never measured, it pulls toward the natural roll as usual.
+    "smooth" pulls by `pull` toward the last measured twist relative to the
+    parent, turned onto the bone's current direction, rather than toward the
+    natural roll (which would drift away and back) or toward nothing (which
+    lets the twist corkscrew while the bone moves in loops); before the first
+    measurement, and for limbs never measured, it pulls toward the natural
+    roll as usual.
     """
     if twist_pull is None:
         twist_pull = config.PALM_PULL
@@ -314,7 +317,7 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
     target = parent_world @ natural            # what to approach, in world coordinates
     out = np.empty_like(natural)
     previous_local, previous, previous_d = None, None, None
-    twist_seen = False                         # a measurement has set the twist at least once
+    last_local, last_d = None, None            # the last measured twist, relative to the parent
     for f in range(len(d)):
         if not solved[f]:
             out[f] = np.eye(3) if previous_local is None else previous_local
@@ -323,15 +326,20 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
                 previous_d = previous[:, i]
             continue
         d_world = target[f][:, i]
+        if measured[f]:
+            goal, step = target[f], twist_pull
+            last_local, last_d = natural[f], d[f]
+        elif last_local is not None:           # keep the last measured twist, on today's bone
+            goal, step = parent_world[f] @ bone_rotation(last_d, d[f]) @ last_local, pull
+        else:
+            goal, step = target[f], pull
         if previous is None:
-            R = target[f]
+            R = goal
         else:
             R = bone_rotation(previous_d, d_world) @ previous
-            a, b = R[:, ref], target[f][:, ref]
+            a, b = R[:, ref], goal[:, ref]
             gap = np.arctan2(np.dot(np.cross(a, b), d_world), np.dot(a, b))
-            step = twist_pull if measured[f] else (0.0 if twist_seen else pull)
             R = _turn_about(d_world, step * gap) @ R
-        twist_seen |= bool(measured[f])
         previous, previous_d = R, d_world
         out[f] = previous_local = parent_world[f].T @ R
     return out, solved
@@ -351,12 +359,7 @@ def _fade_to_parent(local, copied, frames=None):
         return local
     from scipy.spatial.transform import Rotation
 
-    step = 1.0 / max(config.DETAIL_FADE_FRAMES if frames is None else frames, 1)
-    weight = np.empty(len(copied))
-    level = 1.0 if copied[0] else 0.0          # a take that starts without the points starts copied
-    for f, c in enumerate(copied):
-        level = min(1.0, level + step) if c else max(0.0, level - step)
-        weight[f] = level
+    weight = fade_weights(copied, frames)
     out = local.copy()
     fading = weight > 0
     rotvec = Rotation.from_matrix(local[fading]).as_rotvec()
@@ -364,17 +367,37 @@ def _fade_to_parent(local, copied, frames=None):
     return out
 
 
-def _palm_mask(width, fraction):
+def fade_weights(copied, frames=None):
+    """
+    (F,) how far each frame has faded into the parent's rotation, 0 to 1: up
+    1/frames a frame while `copied`, down 1/frames a frame after
+    (config.DETAIL_FADE_FRAMES when None). A take that starts copied starts
+    at 1. Frames not copied but above 0 are still fading back out.
+    """
+    step = 1.0 / max(config.DETAIL_FADE_FRAMES if frames is None else frames, 1)
+    weight = np.empty(len(copied))
+    level = 1.0 if len(copied) and copied[0] else 0.0
+    for f, c in enumerate(copied):
+        level = min(1.0, level + step) if c else max(0.0, level - step)
+        weight[f] = level
+    return weight
+
+
+def palm_mask(width, fraction=None, floor=None):
     """
     (F,) bool: frames whose palm width (index to pinky, metres) is at least
-    `fraction` of its median over the take. Narrower readings come from
-    points a few millimetres apart, whose direction is noise.
+    `fraction` of its median over the take (config.PALM_MIN_WIDTH) and at
+    least `floor` metres (config.PALM_MIN_WIDTH_M). Narrower readings come
+    from points a few millimetres apart, whose direction is noise; the floor
+    covers a take where most readings are that narrow, so the median is too.
     """
+    fraction = config.PALM_MIN_WIDTH if fraction is None else fraction
+    floor = config.PALM_MIN_WIDTH_M if floor is None else floor
     finite = np.isfinite(width)
     if not finite.any():
         return finite
     typical = float(np.median(width[finite]))
-    return finite & (width >= fraction * typical)
+    return finite & (width >= fraction * typical) & (width >= floor)
 
 
 def solve_rotations(rig_positions, rest_offsets, roll: str | None = None, pull: float | None = None,
@@ -419,7 +442,7 @@ def solve_rotations(rig_positions, rest_offsets, roll: str | None = None, pull: 
 
     # palm directions from points too close together to trust are treated as unseen
     palm_pairs = {pair for _, pair in PALM_RULES.values()} | {rule[1][1] for rule in HAND_RULES.values()}
-    wide = {pair: _palm_mask(np.linalg.norm(vec(pair), axis=-1), config.PALM_MIN_WIDTH) for pair in palm_pairs}
+    wide = {pair: palm_mask(np.linalg.norm(vec(pair), axis=-1)) for pair in palm_pairs}
 
     def palm(pair):
         return np.where(wide[pair][:, None], vec(pair), np.nan)

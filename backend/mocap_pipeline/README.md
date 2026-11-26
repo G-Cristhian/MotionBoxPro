@@ -52,7 +52,7 @@ $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --dete
 - `smooth`: the previous frame's twist is carried forward, in world coordinates, with the smallest turn that follows the bone, then eased 15% a frame (`ROLL_PULL`) toward the natural twist. It never flips, and jitter in the torso's measured orientation does not reach the arms; a quick real twist shows up a few frames late, and an arm held still on a spinning body trails the spin by about 34 degrees at half a turn a second, catching up within a second after.
 - `per-frame`: the natural twist alone, the smallest turn from the T-pose direction, so every frame stands on its own and two runs of the same pose always agree. It can turn quickly when a limb passes close to pointing back along its T-pose direction.
 
-Where MediaPipe sees the hand, the forearm's and the hand's twist come from the palm instead: `per-frame` takes it at once, `smooth` eases toward it 15% a frame (`PALM_PULL`) and keeps it through frames without a usable palm, because MediaPipe's hand points are noisy enough to flip the forearm and spin the hand between frames. A palm reading narrower than half the take's median width (`PALM_MIN_WIDTH`) is ignored. The metrics record the choice as `rig.roll`.
+Where MediaPipe sees the hand, the forearm's and the hand's twist come from the palm instead: `per-frame` takes it at once, `smooth` eases toward it 15% a frame (`PALM_PULL`) and keeps it through frames without a usable palm, because MediaPipe's hand points are noisy enough to flip the forearm and spin the hand between frames. A palm reading narrower than half the take's median width (`PALM_MIN_WIDTH`) or than 1 cm (`PALM_MIN_WIDTH_M`) is ignored, and the last good twist is kept, relative to the upper arm, until the next one; the run says how many frames were ignored (`rig.palm_ignored_frames`). The metrics record the choice as `rig.roll`.
 
 ## Choosing the smoother
 `--smoother savgol|butterworth` picks the stage 2c filter that removes jitter from the 3D joints (default `savgol`). Both live in `stage2_reconstruct/smooth.py`; the constants are in `config.py`.
@@ -109,7 +109,8 @@ Every run writes `out3d.metrics.json` (next to `--out`, also when the run fails 
 | `rig.bone_lengths` | per bone: median length, standard deviation over the take and as a fraction; the cleanest precision number without ground truth |
 | `rig.unsolved_frames`, `rig.unsolved_frames_per_joint` | frames where a joint's rotation could not be worked out from the 3D joints (a bone of zero length, or its directions all on one line, as when one joint is triangulated metres off); the joint keeps its previous rotation there, the rest pose at the very start |
 | `rig.roll` | how arm and leg twist was chosen (`--roll`) |
-| `rig.feet_and_hands`, `rig.head` | per ankle, wrist and the head: frames whose rotation was measured from the heel and toe, the knuckles and palm, or the ears and nose, and frames that copied the bone above because those points were missing |
+| `rig.feet_and_hands`, `rig.head` | per ankle, wrist and the head: frames whose rotation was measured from the heel and toe, the knuckles and palm, or the ears and nose; frames that copied the bone above because those points were missing; and frames still fading back out of that copied pose after the points returned |
+| `rig.palm_ignored_frames` | per hand: frames whose index and pinky points were too close together to trust the palm's direction (`PALM_MIN_WIDTH`, `PALM_MIN_WIDTH_M`) |
 | `rig.hand_points` | whether any hand was measured; false with RTMPose, whose body model has no hand points (the log says so) |
 | `timing` | seconds per stage and total |
 

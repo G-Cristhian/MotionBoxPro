@@ -306,8 +306,10 @@ def test_missing_heel_or_toe_copies_the_shin_and_is_counted(tmp_path):
     pose.points[30:35, JOINT_INDEX["LEFT_FOOT_INDEX"]] = np.nan
     rig = _export(pose, tmp_path / "feet.bvh", "smooth")
     F = len(pose.points)
-    assert rig["feet_and_hands"]["LeftAnkle"] == {"measured": F - 15, "copied": 15}
-    assert rig["feet_and_hands"]["RightAnkle"] == {"measured": F, "copied": 0}
+    # after each dropout, frames fade back out of the copied pose: 7 after the ten-frame one,
+    # which faded fully in; 4 after the five-frame one, which only reached 5/8
+    assert rig["feet_and_hands"]["LeftAnkle"] == {"measured": F - 15 - 7 - 4, "copied": 15, "fading": 11}
+    assert rig["feet_and_hands"]["RightAnkle"] == {"measured": F, "copied": 0, "fading": 0}
 
     _, _, motion = bvh_reader.read_bvh(str(tmp_path / "feet.bvh"))
     columns = 3 + 3 * ROTATING.index("LeftAnkle")
@@ -462,6 +464,48 @@ def test_a_palm_squeezed_to_a_few_millimetres_is_ignored():
                 assert steps.max() < 1.0, f"{roll} {joint}: turned {steps.max():.1f} degrees for a 4 mm palm"
 
 
+def test_the_forearm_keeps_the_palms_twist_while_the_hand_is_unseen_and_the_arm_circles():
+    # The fix check of 2026-11-26: with no palm, carrying the twist with no pull let it
+    # corkscrew while the forearm moved in loops (141 degrees after one loop round a 40
+    # degree cone). The palm is seen for 30 frames, then the hand points vanish and the
+    # forearm circles twice round a 40-degree cone about its first direction and comes
+    # back. Back where it started, its twist must be within 10 degrees of the palm's.
+    rig, details, expected, _ = _hands(30, np.zeros(30))
+    loops = np.radians(np.arange(1, 121) * 6.0)              # two loops, 6 degrees a frame
+    rig = np.concatenate([rig, np.repeat(rig[-1:], len(loops) + 20, axis=0)])
+    elbow, wrist = rig[0, RIG["LeftElbow"]], rig[0, RIG["LeftWrist"]]
+    E = expected["Left"][0]
+    x, y, z = E[:, 0], E[:, 1], E[:, 2]
+    cone = np.radians(40)
+    circling = np.cos(cone) * x + np.sin(cone) * (np.cos(loops)[:, None] * y + np.sin(loops)[:, None] * z)
+    rig[30:30 + len(loops), RIG["LeftWrist"]] = elbow + np.linalg.norm(wrist - elbow) * circling
+    for name in list(details):
+        details[name] = np.concatenate([details[name], np.full((len(loops) + 20, 3), np.nan)])
+    _, local, _, _ = rotations.solve_rotations(rig, None, roll="smooth", details=details)
+    off = _angle_between(_world(local, "LeftElbow")[-1], E)
+    assert off < 10.0, f"forearm twist {off:.1f} degrees from the palm's after the loops"
+
+
+def test_a_take_where_most_palm_readings_collapse_still_ignores_them():
+    # The fix check of 2026-11-26: the width limit was relative to the take's median, so a
+    # take where most readings were a few millimetres wide ignored none. Frames 5 to 29
+    # here are 4 mm wide and point the palm in random directions; the forearm and hand must
+    # stay where the five good frames put them.
+    turns = np.zeros(30)
+    rig, details, expected, _ = _hands(len(turns), turns)
+    rng = np.random.default_rng(2)
+    for side in ("Left", "Right"):
+        for f in range(5, 30):
+            knuckles = details[side + "Knuckles"][f]
+            across = _unit(np.cross(expected[side][f][:, 0], rng.normal(size=3)))
+            details[side + "Index"][f], details[side + "Pinky"][f] = knuckles + 0.002 * across, knuckles - 0.002 * across
+    _, local, _, _ = rotations.solve_rotations(rig, None, roll="smooth", details=details)
+    for side in ("Left", "Right"):
+        for joint in (side + "Elbow", side + "Wrist"):
+            steps = _steps(_world(local, joint)[:, None])[:, 0]
+            assert steps.max() < 1.0, f"{joint}: turned {steps.max():.1f} degrees for 4 mm palms"
+
+
 def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(tmp_path, capsys):
     # Check 3: RTMPose's 26-point model has no hand points (stage1 backends.RTMPoseBackend),
     # so its takes have NaN there. The hands copy the forearms as before, and the log and
@@ -480,7 +524,7 @@ def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(t
 
     assert rig["hand_points"] is False
     for side in ("Left", "Right"):
-        assert rig["feet_and_hands"][side + "Wrist"] == {"measured": 0, "copied": F}
+        assert rig["feet_and_hands"][side + "Wrist"] == {"measured": 0, "copied": F, "fading": 0}
     out = capsys.readouterr().out
     assert "The rtmpose pose model has no hand points, so the hands follow the forearms" in out
     assert "MediaPipe measures them" in out
@@ -548,7 +592,7 @@ def test_bvh_has_the_head_as_a_joint_with_the_skull_top_as_its_end(tmp_path):
     text = path.read_text()
     assert "JOINT Head" in text
     assert text.index("JOINT Head") > text.index("JOINT Neck")
-    assert rig_metrics["head"] == {"measured": len(pose.points), "copied": 0}
+    assert rig_metrics["head"] == {"measured": len(pose.points), "copied": 0, "fading": 0}
 
     fk = bvh_reader.joint_positions(str(path))
     rig = skeleton.rig_joint_positions(pose)

@@ -893,7 +893,8 @@ the pose.
   seen ("smooth" eases toward it by `config.PALM_PULL` a frame and keeps it
   through frames without a usable palm, since MediaPipe's hand points are
   noisy); palm readings narrower than `config.PALM_MIN_WIDTH` of the median
-  are ignored (**`_palm_mask`**).
+  are ignored, and so are readings under `config.PALM_MIN_WIDTH_M` (**`palm_mask`**;
+  **`fade_weights`** gives the fade, also used for the metrics).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the

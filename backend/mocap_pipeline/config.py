@@ -191,8 +191,11 @@ PALM_PULL = 0.15
 # Palm readings narrower than this fraction of the take's median palm width
 # (index to pinky) are treated as unseen: points a few millimetres apart give
 # no usable direction (on the 14 November MediaPipe take the narrowest were
-# 4.6 and 5.6 mm against a median of 3.9 cm). Our choice, not from a source.
+# 4.6 and 5.6 mm against a median of 3.9 cm), and so are readings under
+# PALM_MIN_WIDTH_M whatever the median (a take where most readings collapse).
+# Our choice, not from a source.
 PALM_MIN_WIDTH = 0.5
+PALM_MIN_WIDTH_M = 0.01
 # When the hand, foot or head points drop out, the joint fades into its
 # parent's rotation over this many frames (about a quarter of a second at the
 # 30 fps the pipeline resamples to) and back out when they return, instead of

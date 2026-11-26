@@ -40,7 +40,7 @@ from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVIC
                                         check_rtmpose_device, joints_provided, prefetch_rtmpose_models,
                                         rtmpose_cache_dir, rtmpose_damaged_model_advice)
 from .stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
-from .stage3_rig import bvh_writer, rotations
+from .stage3_rig import bvh_writer, rotations, skeleton
 from .joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
 from .stage2_reconstruct.iphone_camera import (
     is_iphone_video,
@@ -981,15 +981,33 @@ def export_bvh(pose, bvh_path: str, roll: str | None = None, pose_model: str | N
     metrics.record("rig.roll", roll)
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
-    measured_from_details = {
-        n: {"measured": int(len(copied) - copied[:, i].sum() - unsolved[:, i].sum()),
-            "copied": int(copied[:, i].sum())}
-        for i, n in enumerate(rotating) if n in rotations.DETAIL_RULES
-    }
+    measured_from_details = {}
+    for i, n in enumerate(rotating):
+        if n not in rotations.DETAIL_RULES:
+            continue
+        c, u = copied[:, i], unsolved[:, i]
+        # frames with the points back but still fading out of the copied pose
+        fading = ~c & ~u & (rotations.fade_weights(c) > 0)
+        measured_from_details[n] = {"measured": int((~c & ~u & ~fading).sum()), "copied": int(c.sum()),
+                                    "fading": int(fading.sum())}
     metrics.record("rig.feet_and_hands", {n: c for n, c in measured_from_details.items() if n != "Head"})
     metrics.record("rig.head", measured_from_details["Head"])
     hand_points = any(measured_from_details[n]["measured"] for n in rotations.HAND_RULES)
     metrics.record("rig.hand_points", hand_points)
+    # palm readings too narrow to trust (rotations.palm_mask): the twist is kept from the last good one
+    details = skeleton.detail_points(pose)
+    ignored = {}
+    for side in ("Left", "Right"):
+        index, pinky = details.get(side + "Index"), details.get(side + "Pinky")
+        if index is None or pinky is None:
+            continue
+        width = np.linalg.norm(index - pinky, axis=1)
+        ignored[side] = int((np.isfinite(width) & ~rotations.palm_mask(width)).sum())
+    metrics.record("rig.palm_ignored_frames", ignored)
+    for side, n in ignored.items():
+        if n:
+            print(f"{side} hand: {n} of {len(copied)} frames had the index and pinky points too close "
+                  "together to trust the palm's direction; its last good twist is kept there")
     if not hand_points:
         model_lacks_hands = pose_model is not None and "LEFT_INDEX" not in joints_provided(pose_model)
         cause = f"The {pose_model} pose model has no hand points" if model_lacks_hands else \
