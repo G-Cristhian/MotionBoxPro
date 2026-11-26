@@ -59,9 +59,9 @@ strict a check is, you change it there.
 | File | Made by step | Contents |
 |---|---|---|
 | `out3d.keypoints.<camera>.npz` | 1 | that camera's raw 2D landmarks, confidences and frame times, plus a fingerprint of the video |
-| `out3d.sync.json` | 2a | the clap time in each video and the shared timeline |
+| `out3d.sync.json` | 2a | the clap time in each video, the shared timeline and a fingerprint of each video |
 | `calibration.json` | 2b | the camera rig, reused on the next run |
-| `out3d.pose.npz` | 2c | the 3D points before clean-up |
+| `out3d.pose.npz` | 2c | the 3D points before clean-up, plus a checksum of each file they were made from |
 | `out3d.json` | 2c | the cleaned 3D points, one record per frame, for the web viewer |
 | `out3d.bvh` | 3 | the skeleton animation |
 | `out3d.metrics.json` | all | quality numbers from every step, and timings |
@@ -234,12 +234,34 @@ one at a time and teammates can hand each other sample data.
   zero-dimensional arrays. The fingerprint of the source video is stored
   alongside as a JSON string, and the pipeline also stores which detector made
   the file, so a changed video or a different detector triggers re-detection.
-- **`save_sync(sync, path)`** and **`load_sync(path)`**. The `SyncResult` as
-  JSON, since it is small and people will want to open it.
+- **`file_checksum(path)`**. The SHA-256 of a file's bytes: the same for the
+  same contents, whatever the file's date.
+- **`StageFileDamaged`**. Raised by every `load_*` function below for a file
+  that exists but cannot be read (cut short, or not a file the pipeline
+  wrote), naming it. It is a `ValueError`. A file that cannot be read from
+  disk at all (missing, no permission, a folder in its place, a disk error)
+  raises its own error instead, since redoing the stage would not help. Every `save_*` function writes a
+  temporary file next to the target and renames it over the old one, so a
+  save that is cut off leaves the previous file, never half of one.
+- **`save_sync(sync, path, video_fingerprints, settings, typed_by_hand)`** and **`load_sync(path, with_videos, with_info)`**. The `SyncResult` as
+  JSON, since it is small and people will want to open it, with each
+  camera's video fingerprint, the sync signal and clap threshold, and which
+  cameras' times were typed with `--sync` alongside (none of them in files
+  saved before they were recorded).
+- **`sync_checksum(sync)`**. The checksum of the clap times and the shared
+  timeline only, the part of the sync file the 3D points depend on.
+- **`write_atomically(path, write)`** and **`write_text_atomically(path, text)`**. The
+  safe save every `save_*` function, the `.bvh` writer and the metrics file
+  use; they return the checksum of what was written. The loaders can also
+  return the checksum of the bytes they read (`with_checksum`), so the 3D
+  points record exactly the files this run used.
 - **`save_rig(rig, path)`** and **`load_rig(path)`**. The `CameraRig` as JSON,
   each camera's three arrays written as nested lists.
-- **`save_pose3d(pose, path)`** and **`load_pose3d(path)`**. The `Pose3D` as a
-  compressed numpy archive.
+- **`save_pose3d(pose, path, inputs)`** and **`load_pose3d(path, with_inputs)`**. The `Pose3D` as a
+  compressed numpy archive, with a checksum of each input stored alongside:
+  the calibration file and each camera's landmarks file as the run read them,
+  and the clap times and timeline from the sync file (`sync_checksum`), not
+  the sync file's bytes.
 - **`save_pose3d_json(pose, path, timestamps)`**. The cleaned 3D points in the
   form the web viewer reads: a list with one record per frame, each holding
   the time in seconds from the clap and a dictionary from landmark name to x,
@@ -931,8 +953,10 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   stem, prefixed with `camN_` when two videos share a stem, which happens
   when two phones both save `IMG_0001.MOV`. Decided before detection so a
   resumed run can find a camera's file without re-running it.
-- **`_mtime(path)`**, **`_up_to_date(path, *inputs)`**. A file is up to date
-  if it exists and is at least as new as every existing input file.
+- **`_model_record(detector, model_path)`**. The MediaPipe model file's name
+  and size, stored with the landmarks so a different `--model` is noticed.
+- **`_describe_inputs(names)`**. Those names in words for the log, such as
+  "the calibration, cam1's joints".
 - **`_stop(stage, stop_after)`**. True, with a printed note, if the run should
   end after this stage.
 - **`detector_options(detector, rtmpose_mode, rtmpose_device, rtmpose_detect_every)`**.
@@ -962,7 +986,8 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   1. Decide the camera ids, file paths and camera types.
   2. Step 1. With resume, reuse a video's saved landmarks if the video's
      fingerprint still matches and the same detector made them with the
-     same settings (`detector_settings`; the device does not count). The videos
+     same settings (`detector_settings`; the device does not count); a
+     landmark file that cannot be read is detected again. The videos
      still to detect go to `_detect_videos`, several at a time, each in its
      own process when more than one is detected at once (`_detect_worker`,
      which also saves the landmark file and sends what it prints back through
@@ -978,8 +1003,14 @@ The one file that knows the order of the steps. Everything else calls `run()`.
      video and the per-camera summary.
   3. Step 2a. With resume and a saved sync file for these cameras, take the
      clap times from it instead of searching the audio for the clap or the
-     chirp; resampling always
-     runs because it is cheap. Save the sync file unless it was reused. Print
+     chirp, as long as every video's fingerprint matches the one stored with
+     it and the sync signal and clap threshold are the same. If a setting
+     changed, search every video again. If a video changed, search again: every video for a clap (each is
+     cross-checked against camera 0's), only the changed ones for a chirp. A
+     file saved before fingerprints were stored is trusted once. A damaged
+     file means searching again. Resampling always
+     runs because it is cheap. Save the sync file every time, with the
+     videos' fingerprints. Print
      and record the clap times, where they came from and the sync signal. A missing clap stops
      the run with a message explaining how to give the times by hand.
   4. Step 2b. Reuse an existing calibration file unless told to recalibrate,
@@ -989,9 +1020,10 @@ The one file that knows the order of the steps. Everything else calls `run()`.
      types. For a new or a reused calibration alike, if the mean error is
      above the limit, print the warning and record
      `calibrate.over_max_error`.
-  5. Step 2c. With resume, reuse the saved 3D points if the file is newer than
-     the calibration, sync and landmark files; otherwise triangulate and
-     save. Record the raw summary.
+  5. Step 2c. With resume, reuse the saved 3D points if the checksums stored
+     in the file match the calibration, sync and landmark files now;
+     otherwise (or if the file is damaged or has no checksums) say why,
+     triangulate and save with the new checksums. Record the raw summary.
   6. Clean-up, unless disabled: fill gaps and smooth with the chosen
      smoother. Record the final summary. Write the viewer JSON.
   7. Step 3, unless disabled: write the animation file next to the JSON.
