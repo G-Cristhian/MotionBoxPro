@@ -2,13 +2,11 @@
 HTTP API around the mocap pipeline, for the web frontend.
 
     cd backend
-    python -m pip install -r requirements-api.txt
     uvicorn api:app
 
 On Windows, in PowerShell, from backend and without activating the venv
 (docs/procedures/windows-setup.md):
 
-    .venv\\Scripts\\python.exe -m pip install -r requirements-api.txt
     .venv\\Scripts\\python.exe -m uvicorn api:app
 
 Upload 2 or more videos as a take, the pipeline runs on it in the background (one
@@ -63,7 +61,7 @@ from live_stream import (
     start_live_broadcast,
     shutdown_live_stream,
 )
-from live_stream.security import is_allowed_origin, is_valid_session, validate_safe_id
+from live_stream.security import is_allowed_origin, is_allowed_host, is_valid_session, validate_safe_id
 
 try:
     from python_multipart.multipart import MultipartParser, parse_options_header
@@ -324,6 +322,10 @@ async def websocket_live_endpoint(websocket: WebSocket):
     if not is_allowed_origin(origin):
         await websocket.close(code=1008, reason="Forbidden origin")
         return
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        await websocket.close(code=1008, reason="Forbidden host")
+        return
     await handle_desktop_ws(websocket)
 
 
@@ -333,7 +335,12 @@ async def websocket_live_ingest_endpoint(websocket: WebSocket, session_id: str, 
     if not is_allowed_origin(origin):
         await websocket.close(code=1008, reason="Forbidden origin")
         return
-    if not is_valid_session(session_id):
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        await websocket.close(code=1008, reason="Forbidden host")
+        return
+    token = websocket.query_params.get("token")
+    if not is_valid_session(session_id, token=token):
         await websocket.close(code=1008, reason="Invalid or inactive session_id")
         return
     try:

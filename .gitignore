@@ -29,6 +29,8 @@ pyenv/
 # Ignore variables and secrets
 .env
 .env.*
+.env_dev
+.env_prod
 !.env.example
 secrets.json
 
@@ -42,6 +44,11 @@ backend/db.sqlite3
 # Ignore python compiled / cache
 *.pyc
 __pycache__/
+
+# Coverage data and reports (backend/.coveragerc)
+.coverage
+.coverage.*
+htmlcov/
 
 # Pipeline results (3D joints, calibration)
 backend/output/

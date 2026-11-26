@@ -30,7 +30,7 @@ export async function csrfHeaderFor(method: string): Promise<Record<string, stri
 }
 
 /** Field errors look like { email: ["..."] }, other errors like { detail: "..." }. */
-function errorMessage(body: unknown, status: number): string {
+export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
     const data = body as Record<string, unknown>
     if (typeof data.detail === 'string') return data.detail
@@ -44,9 +44,40 @@ function errorMessage(body: unknown, status: number): string {
   return `The server answered with HTTP ${status}`
 }
 
+/** The one message shown when a call fails without an answer. Nothing says whether the server is up. */
+export const SOMETHING_WENT_WRONG = 'Something went wrong. Try again.'
+
+/** A failed API call. status is undefined when the call failed without an answer from the server. */
+export class ApiError extends Error {
+  status: number | undefined
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/** True when the server says this thing does not exist (or is not yours, which the API reports the same way). */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+let sessionLostHandler: (() => void) | null = null
+
+/** AuthProvider registers this. It runs when the API answers 401 or 403, which can mean the login has ended. */
+export function onSessionLost(handler: (() => void) | null): void {
+  sessionLostHandler = handler
+}
+
+/** Tells AuthProvider the login may have ended, for calls made outside djangoJson (file downloads). */
+export function reportSessionLost(): void {
+  sessionLostHandler?.()
+}
+
 /**
  * Calls a Django JSON endpoint with the login cookie and, for unsafe methods, the CSRF token.
- * A JSON body is sent as JSON; a FormData body is sent as is. Throws an Error with a readable message,
+ * A JSON body is sent as JSON; a FormData body is sent as is. Throws an ApiError with a readable message,
  * also when `signal` aborts (before the answer arrives or while its body is still being read).
  */
 export async function djangoJson<T>(
@@ -56,14 +87,14 @@ export async function djangoJson<T>(
   const method = (init.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { ...(await csrfHeaderFor(method)) }
   if (typeof init.body === 'string') headers['Content-Type'] = 'application/json'
-  const timedOut = () => new Error(`The server at ${DJANGO_URL} took too long to answer.`)
+  const timedOut = () => new ApiError(SOMETHING_WENT_WRONG)
 
   let response: Response
   try {
     response = await fetch(url, { method, body: init.body, headers, credentials: 'include', signal: init.signal })
   } catch {
     if (init.signal?.aborted) throw timedOut()
-    throw new Error(`Can't reach the server at ${DJANGO_URL}. Is Django running?`)
+    throw new ApiError(SOMETHING_WENT_WRONG)
   }
 
   if (response.status === 204) return undefined as T
@@ -71,7 +102,10 @@ export async function djangoJson<T>(
   const body: unknown = await response.json().catch(() => null)
   // an abort mid-body reads as a null body, which must not pass for a real answer
   if (init.signal?.aborted) throw timedOut()
-  if (!response.ok) throw new Error(errorMessage(body, response.status))
+  if (!response.ok) {
+    if ((response.status === 401 || response.status === 403) && sessionLostHandler) sessionLostHandler()
+    throw new ApiError(errorMessage(body, response.status), response.status)
+  }
 
   return body as T
 }

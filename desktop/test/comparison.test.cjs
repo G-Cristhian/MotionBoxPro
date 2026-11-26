@@ -179,3 +179,41 @@ test('compareArgs points at the files pipelineArgs writes, with the run’s smoo
   ])
   assert.equal(COMPARISON_FILE, 'out3d.triangulation_comparison.json')
 })
+
+// ---- runCompare's stop (D-004 merged with the run keeper of PR #133) ----------------------------------
+
+const { EventEmitter } = require('node:events')
+const { runCompare } = require('../dist/main/main/pipeline.js')
+
+/** A stand-in Python that ends by itself with `code` (no pid, so a stop has nothing to kill). */
+function endedSpawn(code, said = '') {
+  return () => {
+    const child = new EventEmitter()
+    setImmediate(() => {
+      if (said) child.emit('said', said)
+      child.emit('exit', code, null)
+      child.emit('close', code, null)
+    })
+    return child
+  }
+}
+
+test('a comparison whose Python cannot start says why, and its Cancel has nothing to stop', async () => {
+  const lines = []
+  const handle = runCompare(path.join('out', 'take1'), 'savgol', (l) => lines.push(l), () => {
+    throw Object.assign(new Error('spawn python ENOMEM'), { code: 'ENOMEM' })
+  })
+  const result = await handle.done
+  assert.equal(result.ok, false)
+  assert.match(result.error, /^Could not start .*ENOMEM/)
+  assert.equal(await handle.cancel(), undefined)
+})
+
+test('Cancel after the comparison has already failed keeps its own message, and is one stop', async () => {
+  const handle = runCompare(path.join('out', 'take1'), 'savgol', () => {}, endedSpawn(1))
+  const result = await handle.done
+  assert.equal(result.error, 'The comparison stopped with exit code 1')
+  const first = handle.cancel()
+  assert.equal(handle.cancel(), first, 'a second Cancel started a second stop')
+  assert.equal(await first, undefined)
+})

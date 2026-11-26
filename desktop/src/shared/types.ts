@@ -42,8 +42,9 @@ export type Stage =
   | 'writing'
   | 'done'
   | 'failed'
+  | 'cancelled'
 
-export type VideoState = 'waiting' | 'detecting' | 'done' | 'reused' | 'failed'
+export type VideoState = 'waiting' | 'detecting' | 'done' | 'reused' | 'failed' | 'cancelled'
 
 /** Stage 1 as seen per video, so a failed file is named while the others carry on. */
 export interface VideoProgress {
@@ -69,6 +70,14 @@ export interface RunResult {
   jsonPath?: string
   metricsPath?: string
   error?: string
+  /** the person pressed Cancel: not a failure, and shown as cancelled */
+  cancelled?: boolean
+  /** cancelled (by Cancel or Quit) before the pipeline started: nothing ran */
+  notStarted?: boolean
+  /** a plain-words note shown with a good result (a Cancel that came after the skeleton was saved) */
+  note?: string
+  /** Cancel may not have reached the detection workers (Windows: taskkill would not start, or failed): what to do */
+  stopWarning?: string
 }
 
 /** What check_videos printed about one file. */
@@ -147,6 +156,8 @@ export interface CompareResult {
   report?: ComparisonReport
   /** the comparison's own message when it could not run (a missing file, no Python), or "Cancelled" */
   error?: string
+  /** after a Cancel: set when Windows could not stop it for sure (pipeline.ts, COMPARISON_MAY_BE_LEFT) */
+  stopWarning?: string
 }
 
 /** What the preload script exposes to the page as window.backend. */
@@ -159,7 +170,7 @@ export interface Backend {
   run(options: RunOptions): Promise<RunResult>
   /** D-004: redo only the 3D step of the finished run in outDir with today's method and C, and compare */
   compareTriangulation(outDir: string, smoother: Smoother): Promise<CompareResult>
-  /** stops a running comparison; it then resolves with error "Cancelled" */
+  /** stops a running comparison; it then resolves with error "Cancelled" (and stopWarning, if any) */
   cancelComparison(): Promise<void>
   cancel(): Promise<void>
   onLog(callback: (line: string) => void): () => void

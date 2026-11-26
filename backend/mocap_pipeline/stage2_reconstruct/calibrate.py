@@ -10,9 +10,11 @@ cameras like this:
   2. Add every other camera from the performer's 3D points (solvePnP).
   3. Refine all cameras together (aniposelib bundle adjustment).
   4. Re-express everything with camera 0 at the origin.
-Liu et al.'s intrinsic refinement (refine_intrinsics) is left unimplemented.
-If this calibration fails, run_pipeline.py falls back to the ChArUco board
-(board_calibration.py).
+Liu et al.'s intrinsic refinement is not used: each lens stays fixed (iPhone
+metadata or field of view).
+If no calibration can be made (CalibrationError), run_pipeline.py stops and asks
+for the calibration walk to be filmed again; a calibration with a large error is
+kept and flagged. There is no fallback method.
 
 Input : synced Keypoints2D for every camera (frame i = same instant).
 Output: CameraRig. Units are arbitrary and the world frame is camera 0's
@@ -32,7 +34,7 @@ from ..schemas import Camera, CameraRig, Keypoints2D
 
 
 class CalibrationError(Exception):
-    """Calibration from the performer failed; record more movement or use the board."""
+    """Calibration from the performer failed; the performer has to move around more."""
 
 
 # ---- conversion between schemas.Camera and aniposelib's cameras ----------------
@@ -166,52 +168,6 @@ def estimate_relative_pose(pts_a, pts_b, K_a, K_b):
     return R, t.ravel()
 
 
-def refine_intrinsics(pts_a, pts_b, K_a, K_b, R, t):
-    """
-    Section 4.2.2 of Liu et al. NOT USED: our calibration keeps each lens fixed
-    (iPhone metadata or field of view). Left as the outline's placeholder.
-    """
-    raise NotImplementedError
-
-
-def reprojection_error(pts_2d, pts_3d, K, R, t) -> float:
-    """Mean pixel distance between detected and reprojected joints (eq. 8)."""
-    proj, _ = cv2.projectPoints(np.asarray(pts_3d, dtype=np.float64).reshape(-1, 1, 3),
-                                cv2.Rodrigues(np.asarray(R, dtype=np.float64))[0],
-                                np.asarray(t, dtype=np.float64), np.asarray(K, dtype=np.float64), None)
-    err = np.linalg.norm(proj.reshape(-1, 2) - np.asarray(pts_2d).reshape(-1, 2), axis=1)
-
-    return float(np.nanmean(err))
-
-
-def calibrate_pair(a: Keypoints2D, b: Keypoints2D,
-                   K_a_fixed: "np.ndarray | None" = None,
-                   K_b_fixed: "np.ndarray | None" = None) -> tuple[Camera, Camera]:
-    """
-    Two-camera calibration: relative pose from the joints, then both cameras
-    refined together. Camera a gets R = identity, t = 0. Lenses stay as given
-    (K_*_fixed, e.g. from iPhone metadata) or initial_intrinsics.
-    """
-    from aniposelib.cameras import Camera as AniCamera, CameraGroup
-
-    K_a = K_a_fixed if K_a_fixed is not None else initial_intrinsics(a.width, a.height)
-    K_b = K_b_fixed if K_b_fixed is not None else initial_intrinsics(b.width, b.height)
-    pts_a, pts_b = select_correspondences(a, b)
-    R, t = estimate_relative_pose(pts_a, pts_b, K_a, K_b)
-
-    cgroup = CameraGroup([AniCamera(name=a.camera_id, matrix=K_a),
-                          AniCamera(name=b.camera_id, matrix=K_b,
-                                    rvec=cv2.Rodrigues(R)[0].ravel(), tvec=t)])
-    
-    points, confidence = _stack([a, b])
-    flat = _calibration_points(points, confidence).reshape(2, -1, 2)
-    cgroup.bundle_adjust_iter(flat, only_extrinsics=True, verbose=False)
-    _move_origin_to(cgroup, 0)
-    rig = group_to_rig(cgroup, [a.camera_id, b.camera_id])
-
-    return rig.cameras[0], rig.cameras[1]
-
-
 def _place_camera(placed_group, flat_placed, flat_new, K_new, name):
     """solvePnP for a new camera from the 3D joints the placed cameras see."""
     p3ds = placed_group.triangulate(flat_placed)
@@ -237,7 +193,7 @@ def calibrate_rig(keypoints: list[Keypoints2D],
     """
     Multi-camera calibration (2 or more cameras), our method:
       1. Start from the pair of cameras that saw the most distinct joints
-         together (calibrate_pair's steps).
+         together.
       2. Add the other cameras one at a time, the one that sees the most of
          the triangulated joints first (solvePnP).
       3. Refine all cameras together (bundle adjustment).
@@ -302,26 +258,3 @@ def calibrate_rig(keypoints: list[Keypoints2D],
     _move_origin_to(cgroup, 0)
 
     return group_to_rig(cgroup, ids, _per_camera_errors(cgroup, flat, ids))
-
-
-def add_camera(rig: CameraRig, existing: list[Keypoints2D],
-               new: Keypoints2D, K_new: "np.ndarray | None" = None) -> CameraRig:
-    """
-    Add one phone to an already calibrated rig without redoing everything:
-    place it from the joints the existing cameras see (solvePnP), then one
-    refinement pass over the whole rig.
-    """
-    from aniposelib.cameras import Camera as AniCamera, CameraGroup
-
-    K_new = K_new if K_new is not None else initial_intrinsics(new.width, new.height)
-    points, confidence = _stack(existing + [new])
-    flat = _calibration_points(points, confidence).reshape(len(existing) + 1, -1, 2)
-
-    group = rig_to_group(rig)
-    rvec, tvec = _place_camera(group, flat[:-1], flat[-1], K_new, new.camera_id)
-    cgroup = CameraGroup(group.cameras + [AniCamera(name=new.camera_id, matrix=K_new, rvec=rvec, tvec=tvec)])
-    cgroup.bundle_adjust_iter(flat, only_extrinsics=True, verbose=False)
-    _move_origin_to(cgroup, 0)
-
-    ids = [c.camera_id for c in rig.cameras] + [new.camera_id]
-    return group_to_rig(cgroup, ids, _per_camera_errors(cgroup, flat, ids), is_metric=False)

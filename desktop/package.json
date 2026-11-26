@@ -9,6 +9,7 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.main.json",
     "test": "tsc -p tsconfig.main.json && node --test test/*.test.cjs",
+    "test:coverage": "tsc -p tsconfig.main.json && node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" test/*.test.cjs",
     "preview": "vite"
   },
   "devDependencies": {

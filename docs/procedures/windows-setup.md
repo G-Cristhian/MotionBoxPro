@@ -34,7 +34,7 @@ git clone https://github.com/G-Cristhian/CS472_Mocap.git
 cd $HOME\CS472_Mocap\backend
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
-.venv\Scripts\python.exe -m pip install -r mocap_pipeline\requirements.txt -r requirements-api.txt pytest
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 The venv lives in `backend\.venv` and is ignored by git. Nothing needs activating: every Python command on these pages starts with `.venv\Scripts\python.exe` and runs from `backend`. Every dependency installs from a ready-made Windows wheel, so nothing is compiled.[^3]
@@ -62,7 +62,7 @@ cd $HOME\CS472_Mocap\backend
 
 ## 5. The web frontend and its backend
 
-The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env` copied from `backend\.env_`, and the Django packages, set up as in the top-level README (Database Setup and .env; keep using `backend\.venv` from step 2 rather than the README's `./venv`); the Windows form of the install is `.venv\Scripts\python.exe -m pip install -r requirements.txt` from `backend`. Then:
+The web frontend talks to the Django backend (`backend\motionboxpro`), so start it first and leave its window open. It needs PostgreSQL, a `backend\.env_dev` copied from `backend\.env_`, and the Django packages (installed in step 2 with the rest of `requirements.txt`), set up as in the top-level README (Database Setup and .env). Then:
 
 ```
 cd $HOME\CS472_Mocap\backend
@@ -89,7 +89,7 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Open http://localhost:5173 and register an account, or log in. The frontend looks for the Django backend at http://localhost:8000 unless `frontend\.env` sets `VITE_DJANGO_URL` to something else.[^8] After a pull that adds packages to `frontend\package.json`, run `npm.cmd install` again before `npm.cmd run dev`; npm may end it with `npm warn allow-scripts`, and the install still completes.[^10]
+Open http://localhost:5173, register an account if you have none, and log in. The frontend looks for the Django backend at http://localhost:8000 unless `frontend\.env` sets `VITE_DJANGO_URL` to something else.[^8] After a pull that adds packages to `frontend\package.json`, run `npm.cmd install` again before `npm.cmd run dev`; npm may end it with `npm warn allow-scripts`, and the install still completes.[^10]
 
 ## 6. The desktop tester
 
@@ -139,4 +139,4 @@ Both show the Windows commands next to the Mac ones.
 [^7]: Since stage 1 detects the videos in their own processes (D-048), the API's shutdown stops the take's process but not those detection processes. Seen on 2026-10-19: two detection processes and their manager kept running for minutes after the API's take worker was stopped mid-detection.
 [^8]: `frontend/src/lib/django.ts`, `DJANGO_URL`: `VITE_DJANGO_URL` if set, else `http://localhost:8000`. `frontend/src/lib/api.ts` reads `VITE_API_URL` the same way for the FastAPI server; `/streaming` and `/stream/cam` use it.
 [^9]: Checked on 2026-10-20 with a `.MOV`, an `.mp4` and a `.txt` file in one folder: `$videos` held the two videos in name order, and `check_videos $videos` read both.
-[^10]: Checked on 2026-10-20, after the merge that added `@supabase/supabase-js` to the frontend: the package was missing from `frontend\node_modules` until `npm.cmd install` ran from a Restricted PowerShell. That install exited 0, printed the `allow-scripts` warning for esbuild and changed no tracked file, and the dev server then served the home page with no console errors.
+[^10]: Checked on 2026-10-20, after the merge that added `@supabase/supabase-js` to the frontend (that package was removed again on 2026-11-20, D-125; the install behaviour described here has not been rechecked without it): the package was missing from `frontend\node_modules` until `npm.cmd install` ran from a Restricted PowerShell. That install exited 0, printed the `allow-scripts` warning for esbuild and changed no tracked file, and the dev server then served the home page with no console errors.

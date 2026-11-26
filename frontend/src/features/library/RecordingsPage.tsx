@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { RecordingCard } from '@/components/ui/RecordingCard'
 import { listRecordings, uploadRecording } from '@/lib/recordings'
-import { SearchIcon } from '@/components/ui/Icons'
+import { fetchPlan, uploadProblem } from '@/lib/plans'
+import { PlusIcon, SearchIcon } from '@/components/ui/Icons'
 import type { Recording } from '@/types'
 
 export function RecordingsPage() {
@@ -19,14 +20,18 @@ export function RecordingsPage() {
     rec.name.toLowerCase().includes(searchText.toLowerCase())): recList
 
 
+  // A failed load stays null (not an empty list), so "No recordings yet" is never shown by mistake
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+
   useEffect(() => {
+    setLoadError(null)
     listRecordings()
       .then(setRecordings)
       .catch((err: unknown) => {
-        setRecordings([])
-        setError(err instanceof Error ? err.message : 'Could not load your recordings.')
+        setLoadError(err instanceof Error ? err.message : 'Could not load your recordings.')
       })
-  }, [])
+  }, [loadAttempt])
 
   async function onFileChosen(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -36,6 +41,12 @@ export function RecordingsPage() {
     setUploading(true)
     setError(null)
     try {
+      // Refuse here what the server would refuse, so a big file isn't sent first
+      const problem = uploadProblem(file, await fetchPlan())
+      if (problem) {
+        setError(problem)
+        return
+      }
       const uploaded = await uploadRecording(file)
       setRecordings((list) => [uploaded, ...(list ?? [])])
     } catch (err) {
@@ -58,8 +69,8 @@ export function RecordingsPage() {
           disabled={uploading}
           onClick={() => fileInput.current?.click()}
         >
-          <span className="dot dot--rec" />
-          {uploading ? 'Uploading…' : 'New recording'}
+          <PlusIcon />
+          {uploading ? 'Uploading…' : 'Upload recording'}
         </button>
         <input ref={fileInput} type="file" accept="video/*" hidden onChange={onFileChosen} />
       </div>
@@ -67,6 +78,15 @@ export function RecordingsPage() {
       {error && (
         <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
           {error}
+        </p>
+      )}
+
+      {loadError && (
+        <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
+          {loadError}{' '}
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLoadAttempt((n) => n + 1)}>
+            Try again
+          </button>
         </p>
       )}
 
@@ -102,7 +122,7 @@ export function RecordingsPage() {
       ) : (
         <div className="grid-cards">
           {searchDisplay.map((recording) => (
-            <RecordingCard key={recording.id} recording={recording} motionName={null} />
+            <RecordingCard key={recording.id} recording={recording} />
           ))}
         </div>
       )}

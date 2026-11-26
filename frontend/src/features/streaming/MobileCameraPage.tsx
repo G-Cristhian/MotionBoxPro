@@ -13,14 +13,22 @@ export function MobileCameraPage() {
   const wsRef = useRef<WebSocket | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const animFrameRef = useRef<number | null>(null)
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null)
+  const intentionalStopRef = useRef(false)
+  const streamingRef = useRef(false)
+  const reconnectTimerRef = useRef<number | null>(null)
+  const reconnectAttemptRef = useRef(0)
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment')
+  const [hasCamera, setHasCamera] = useState(false)
   const [streaming, setStreaming] = useState(false)
   const [status, setStatus] = useState<'idle' | 'connecting' | 'streaming' | 'error'>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [fps, setFps] = useState(0)
   const [dimmed, setDimmed] = useState(false)
   const [resolution, setResolution] = useState<'720p' | '480p'>('720p')
+
+  streamingRef.current = streaming
 
   // Derive WebSocket ingest URL
   const wsUrl = (() => {
@@ -36,9 +44,18 @@ export function MobileCameraPage() {
 
   // Start phone camera
   const startCamera = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setHasCamera(false)
+      setStreaming(false)
+      setStatus('error')
+      setErrorMessage('Camera access requires HTTPS (or localhost). Open this page over HTTPS.')
+      return
+    }
+
     try {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop())
+        streamRef.current = null
       }
 
       const targetDim = resolution === '720p' ? { w: 1280, h: 720 } : { w: 640, h: 480 }
@@ -57,8 +74,14 @@ export function MobileCameraPage() {
         videoRef.current.srcObject = stream
         await videoRef.current.play()
       }
+      setHasCamera(true)
       setErrorMessage(null)
+      if (!streamingRef.current) {
+        setStatus('idle')
+      }
     } catch (e) {
+      setHasCamera(false)
+      setStreaming(false)
       setErrorMessage(e instanceof Error ? e.message : 'Could not access mobile camera')
       setStatus('error')
     }
@@ -70,66 +93,136 @@ export function MobileCameraPage() {
   }
 
   useEffect(() => {
-    startCamera()
+    void startCamera()
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop())
+        streamRef.current = null
       }
     }
   }, [facingMode, resolution])
 
-  // Streaming WebSocket loop
+  // Screen Wake Lock while streaming
   useEffect(() => {
-    if (!streaming) {
-      if (wsRef.current) {
-        wsRef.current.close()
-        wsRef.current = null
+    if (!streaming || !hasCamera) {
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {})
+        wakeLockRef.current = null
       }
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current)
-      }
-      setStatus('idle')
       return
     }
 
-    setStatus('connecting')
-    const ws = new WebSocket(wsUrl)
-    wsRef.current = ws
+    const requestWakeLock = async () => {
+      try {
+        if ('wakeLock' in navigator && navigator.wakeLock) {
+          wakeLockRef.current = await navigator.wakeLock.request('screen')
+        }
+      } catch {
+        // Wake lock unsupported or denied
+      }
+    }
 
-    let frameCount = 0
-    let lastFpsCalc = performance.now()
-    let lastSendTime = 0
-    const targetInterval = 1000 / 30 // ~30 fps
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && streamingRef.current) {
+        void requestWakeLock()
+      }
+    }
 
-    ws.onopen = () => {
-      setStatus('streaming')
-      setErrorMessage(null)
+    void requestWakeLock()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {})
+        wakeLockRef.current = null
+      }
+    }
+  }, [streaming, hasCamera])
 
-      const captureAndSend = () => {
-        if (!streaming || ws.readyState !== WebSocket.OPEN) return
+  // Streaming WebSocket loop with clean stop & real backoff reconnect
+  useEffect(() => {
+    const clearTimersAndLoop = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current)
+        reconnectTimerRef.current = null
+      }
+      if (animFrameRef.current !== null) {
+        cancelAnimationFrame(animFrameRef.current)
+        animFrameRef.current = null
+      }
+    }
 
-        const now = performance.now()
-        if (now - lastSendTime >= targetInterval) {
-          const video = videoRef.current
-          const canvas = canvasRef.current
+    if (!streaming || !hasCamera || !streamRef.current) {
+      intentionalStopRef.current = true
+      clearTimersAndLoop()
+      if (wsRef.current) {
+        const ws = wsRef.current
+        wsRef.current = null
+        ws.onclose = null
+        ws.onerror = null
+        ws.close()
+      }
+      setFps(0)
+      if (hasCamera) {
+        setStatus('idle')
+        setErrorMessage(null)
+      }
+      return
+    }
 
-          if (video && canvas && video.videoWidth > 0 && video.videoHeight > 0) {
-            canvas.width = video.videoWidth
-            canvas.height = video.videoHeight
-            const ctx = canvas.getContext('2d')
-            if (ctx) {
-              ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-              canvas.toBlob(
-                (blob) => {
-                  if (blob && ws.readyState === WebSocket.OPEN) {
-                    ws.send(blob)
-                    frameCount++
-                  }
-                },
-                'image/jpeg',
-                0.72,
-              )
-              lastSendTime = now
+    intentionalStopRef.current = false
+    let disposed = false
+
+    const connectWs = () => {
+      if (disposed || !streamingRef.current) return
+
+      setStatus('connecting')
+      const ws = new WebSocket(wsUrl)
+      wsRef.current = ws
+
+      let frameCount = 0
+      let lastFpsCalc = performance.now()
+      let lastSendTime = 0
+      let sending = false
+      const targetInterval = 1000 / 30 // ~30 fps
+
+      ws.onopen = () => {
+        if (disposed || intentionalStopRef.current) {
+          ws.close()
+          return
+        }
+        reconnectAttemptRef.current = 0
+        setStatus('streaming')
+        setErrorMessage(null)
+
+        const captureAndSend = () => {
+          if (disposed || !streamingRef.current || ws.readyState !== WebSocket.OPEN) return
+
+          const now = performance.now()
+          if (!sending && now - lastSendTime >= targetInterval && ws.bufferedAmount < 65536) {
+            const video = videoRef.current
+            const canvas = canvasRef.current
+
+            if (video && canvas && video.videoWidth > 0 && video.videoHeight > 0) {
+              canvas.width = video.videoWidth
+              canvas.height = video.videoHeight
+              const ctx = canvas.getContext('2d')
+              if (ctx) {
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+                sending = true
+                lastSendTime = now
+                canvas.toBlob(
+                  (blob) => {
+                    sending = false
+                    if (blob && ws.readyState === WebSocket.OPEN) {
+                      ws.send(blob)
+                      frameCount++
+                    }
+                  },
+                  'image/jpeg',
+                  0.72,
+                )
+              }
             }
           }
 
@@ -138,33 +231,57 @@ export function MobileCameraPage() {
             frameCount = 0
             lastFpsCalc = now
           }
+
+          animFrameRef.current = requestAnimationFrame(captureAndSend)
         }
 
         animFrameRef.current = requestAnimationFrame(captureAndSend)
       }
 
-      animFrameRef.current = requestAnimationFrame(captureAndSend)
-    }
+      ws.onerror = () => {
+        if (disposed || intentionalStopRef.current) return
+        setErrorMessage('Could not connect to live streaming host')
+      }
 
-    ws.onerror = () => {
-      setStatus('error')
-      setErrorMessage('Could not connect to live streaming host')
-    }
-
-    ws.onclose = () => {
-      if (streaming) {
-        setStatus('error')
-        setErrorMessage('Stream connection lost. Reconnecting...')
+      ws.onclose = (event) => {
+        if (animFrameRef.current !== null) {
+          cancelAnimationFrame(animFrameRef.current)
+          animFrameRef.current = null
+        }
+        if (disposed || intentionalStopRef.current || !streamingRef.current) {
+          return
+        }
+        if (event.code === 1008 && event.reason) {
+          setStreaming(false)
+          setStatus('error')
+          setErrorMessage(event.reason)
+          return
+        }
+        const delayMs = Math.min(8000, 1000 * Math.pow(2, reconnectAttemptRef.current))
+        reconnectAttemptRef.current += 1
+        setStatus('connecting')
+        setErrorMessage('Stream connection lost. Reconnecting…')
+        reconnectTimerRef.current = window.setTimeout(connectWs, delayMs)
       }
     }
+
+    connectWs()
 
     return () => {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-        ws.close()
+      disposed = true
+      intentionalStopRef.current = true
+      clearTimersAndLoop()
+      if (wsRef.current) {
+        const ws = wsRef.current
+        wsRef.current = null
+        ws.onclose = null
+        ws.onerror = null
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close()
+        }
       }
     }
-  }, [streaming, wsUrl])
+  }, [streaming, hasCamera, wsUrl])
 
   return (
     <div className={`mobile-cam ${dimmed ? 'mobile-cam--dimmed' : ''}`}>
@@ -256,7 +373,11 @@ export function MobileCameraPage() {
           type="button"
           className={`btn btn--block ${streaming ? 'btn--pink' : 'btn--primary'}`}
           style={{ height: 52, fontSize: 17 }}
-          onClick={() => setStreaming((s) => !s)}
+          disabled={!hasCamera && !streaming}
+          onClick={() => {
+            if (!hasCamera && !streaming) return
+            setStreaming((s) => !s)
+          }}
         >
           {streaming ? 'Stop Streaming' : 'Start Streaming to Studio'}
         </button>
