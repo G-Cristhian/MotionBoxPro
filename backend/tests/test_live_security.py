@@ -1434,6 +1434,54 @@ def test_phone_ingest_rejects_duplicate_active_cam_id_and_clears_landmarks(clien
         assert ws2.receive_json().get("type") == "pong"
 
 
+
+def test_a_phone_that_disconnects_keeps_its_points_cleared_even_if_its_last_frame_finishes_late(client, monkeypatch):
+    """
+    A frame the phone sent just before disconnecting can still be in detection when the phone leaves.
+    Its result must not bring back the points the disconnect cleared (#168; seen as random failures of
+    test_phone_ingest_rejects_duplicate_active_cam_id_and_clears_landmarks on slow CI runners). Detection
+    of that frame is held back here until after the disconnect, so the race happens every time.
+    """
+    import threading
+    import time
+    import cv2
+    import numpy as np
+    from live_stream import live_router
+
+    detection_may_finish = threading.Event()
+    detection_started = threading.Event()
+
+    def late_detect(self, rgb_frame, frame_ms):
+        detection_started.set()
+        detection_may_finish.wait(timeout=5)
+        return [{"index": 0, "name": "NOSE", "x": 0.5, "y": 0.5, "visibility": 1.0}], []
+
+    monkeypatch.setattr(MockDetector, "detect", late_detect)
+
+    with client.websocket_connect(
+        "/ws/live/ingest/main/late_frame_cam",
+        headers={"origin": "http://localhost:5173"},
+    ) as ws:
+        ok, buf = cv2.imencode(".jpg", np.full((120, 160, 3), 100, dtype=np.uint8))
+        assert ok
+        ws.send_bytes(buf.tobytes())
+        assert detection_started.wait(timeout=5)
+        worker = live_router.camera_manager.get_camera("late_frame_cam")
+        assert worker is not None
+
+    for _ in range(100):
+        if worker.status == "offline":
+            break
+        time.sleep(0.01)
+    assert worker.status == "offline"
+
+    detection_may_finish.set()      # the frame from before the disconnect finishes now
+    time.sleep(0.3)
+    assert worker.latest_landmarks_2d is None
+    assert worker.latest_world_landmarks_3d is None
+    assert worker.status == "offline"
+
+
 def test_broadcast_loop_filters_offline_and_stale_poses_and_survives_exceptions(monkeypatch):
     """
     Verifies _compute_broadcast_pose_state ignores offline/stale cameras (#168)

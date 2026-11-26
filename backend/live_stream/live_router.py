@@ -786,11 +786,7 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
         if registered_in_mgr:
             worker = camera_manager.get_camera(safe_cam_id)
             if worker:
-                with worker._lock:
-                    worker.latest_landmarks_2d = None
-                    worker.latest_world_landmarks_3d = None
-                worker.status = "offline"
-                worker.error_message = "Phone camera disconnected"
+                worker.mark_disconnected("Phone camera disconnected")
 
 
 # ==============================================================================
