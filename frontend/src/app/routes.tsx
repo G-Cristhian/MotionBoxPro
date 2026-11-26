@@ -12,6 +12,8 @@ import { RecordingsPage } from '@/features/library/RecordingsPage'
 import { RecordingPage } from '@/features/recordings/RecordingPage'
 import { StreamingPage } from '@/features/streaming/StreamingPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
+import { ProfilePage } from '@/features/profile/ProfilePage'
+import { MobileCameraPage } from '@/features/streaming/MobileCameraPage'
 import { NotFoundPage } from '@/features/home/NotFoundPage'
 
 const standaloneCrash = <CrashScreen standalone />
@@ -23,6 +25,7 @@ export const router = createBrowserRouter([
   { path: '/register', element: <RegisterPage />, errorElement: standaloneCrash },
   { path: '/forgot-password', element: <ForgotPasswordPage />, errorElement: standaloneCrash },
   { path: '/reset-password/:uid/:token', element: <ResetPasswordPage />, errorElement: standaloneCrash },
+  { path: '/stream/cam', element: <MobileCameraPage />, errorElement: standaloneCrash },
   {
     // Everything below needs a logged-in user
     element: (
@@ -42,12 +45,15 @@ export const router = createBrowserRouter([
           { path: 'motions', element: <MotionsPage /> },
           { path: 'motions/:motionId', element: <MotionPage /> },
           { path: 'recordings', element: <RecordingsPage /> },
-          // "new" records from one camera; any other id previews that recording
+          // recording from the browser isn't built yet: the old timer-only page sends people to the list,
+          // where recordings are uploaded
+          { path: 'recordings/new', element: <Navigate to="/recordings" replace /> },
           { path: 'recordings/:recordingId', element: <RecordingPage /> },
           { path: 'streaming', element: <StreamingPage /> },
-          { path: 'record', element: <Navigate to="/recordings/new" replace /> },
+          { path: 'record', element: <Navigate to="/recordings" replace /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'settings/:section', element: <SettingsPage /> },
+          { path: 'profile', element: <ProfilePage /> },
         ],
       },
     ],

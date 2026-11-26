@@ -29,13 +29,13 @@ re-run on its own.
 | 0 | Check the videos at the venue before leaving | `mocap_pipeline/check_videos.py` | the video files | a printed report |
 | 1 | Find the 33 body landmarks in every frame of every video | `mocap_pipeline/stage1_keypoints/` | one video | one set of 2D landmarks per camera |
 | 2a | Find the clap in each video and put all cameras on one shared clock | `mocap_pipeline/stage2_reconstruct/sync.py` | the 2D landmarks and the audio | a clock offset per camera, and the landmarks resampled onto the shared clock |
-| 2b | Work out where each camera is and which way it points, from the performer's own body | `stage2_reconstruct/calibrate.py` plus `iphone_camera.py` and `board_calibration.py` | the synced 2D landmarks | a camera rig (lens numbers plus position and orientation per camera) |
+| 2b | Work out where each camera is and which way it points, from the performer's own body | `stage2_reconstruct/calibrate.py` plus `iphone_camera.py` | the synced 2D landmarks | a camera rig (lens numbers plus position and orientation per camera) |
 | 2b, second half | Turn the rig's made-up units into metres, find the floor, point the up axis up | `stage2_reconstruct/scale_floor.py` | the rig and a rough 3D result | the rig in metres |
 | 2c | Combine every camera's 2D landmarks into one 3D point per landmark per frame | `stage2_reconstruct/triangulate.py` | synced landmarks and the rig | 3D points, with holes where too few cameras saw a landmark |
 | 2c, clean-up | Fill short holes and remove jitter | `stage2_reconstruct/smooth.py` | 3D points | cleaner 3D points |
 | 3 | Turn loose 3D points into a skeleton with fixed bone lengths, work out each joint's rotation, write the animation file | `mocap_pipeline/stage3_rig/` | 3D points | a `.bvh` file |
 
-**Four ways to start a run.** All four end up calling the same function,
+**Five ways to start a run.** All five end up calling the same function,
 `run()` in `run_pipeline.py`:
 
 - the command line: `python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75`
@@ -44,6 +44,8 @@ re-run on its own.
 - the Django backend in `backend/motionboxpro`, which stores projects, performers and
   recordings in a database and runs the pipeline for one "motion version" at a time
   (section 11, second half)
+- the live-stream recorder in `backend/live_stream/live_recorder.py`, whose `process_take`
+  runs a recorded take with two or more cameras
 
 **Five data shapes.** Steps hand each other five kinds of object, defined in
 `schemas.py` and described in section 1. Everything else is internal to a step.
@@ -203,7 +205,7 @@ groups:
 | step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, the score, joint count and box growth used to follow the performer between detector frames; whether its ONNX Runtime threads may busy-wait |
 | cameras | the minimum number of cameras, 2 |
 | step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges; the chirp's frequencies, length and fades, and the match score, second-match and echo limits for finding it |
-| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which the board fallback is used |
+| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which a calibration is flagged with a warning |
 | step 2b, scale and floor | the skull-above-ears and heel-above-floor offsets; the upright test tolerance; the minimum upright frames; the fraction of lowest foot points used for the floor |
 | step 2c, triangulation | the minimum confidence per camera; the minimum cameras per landmark; the longest gap filled; the reprojection error that drops a camera's view |
 | step 2c, smoothing | the Savitzky-Golay window and polynomial order; which smoother is the default; the Butterworth cutoff and order |
@@ -591,7 +593,7 @@ refinement. The result has no real-world scale and uses camera 0's frame of
 reference; the next module fixes both.
 
 - **`CalibrationError`** (class). Raised when the performer did not move enough
-  or a camera saw too little; the caller falls back to the board.
+  or a camera saw too little; the run then stops (there is no fallback).
 - **`rig_to_group(rig)`** and **`group_to_rig(cgroup, camera_ids, errors, is_metric)`**.
   Convert between our `CameraRig` and aniposelib's camera group, in both
   directions. The only difference is how rotations are stored: we keep a 3 by
@@ -635,16 +637,6 @@ reference; the next module fixes both.
      cameras.
   The translation comes out with length 1: the scale is unknown at this stage
   by design.
-- **`refine_intrinsics(...)`**. Not used. A placeholder for a published method
-  that also adjusts the lens numbers; the team's calibration keeps them fixed.
-- **`reprojection_error(pts_2d, pts_3d, K, R, t)`**. Project 3D points into a
-  camera and measure the mean pixel distance to the detected 2D points.
-- **`calibrate_pair(a, b, K_a_fixed, K_b_fixed)`**. Two-camera calibration:
-  lens numbers from the given values or the first guess, correspondences,
-  relative pose, then one refinement of both cameras together with
-  aniposelib's bundle adjustment (adjusting the camera positions to minimise
-  reprojection error over all points at once), with camera a moved to the
-  origin.
 - **`_place_camera(placed_group, flat_placed, flat_new, K_new, name)`**. Add
   one more camera to cameras already placed. Triangulate the 3D positions of
   the calibration landmarks from the placed cameras, keep the ones the new
@@ -664,9 +656,6 @@ reference; the next module fixes both.
   5. With three or more cameras, refine all of them together once more.
   6. Move camera 0 to the origin and compute each camera's error.
   Gives back the `CameraRig`, not yet in metres.
-- **`add_camera(rig, existing, new, K_new)`**. Add one phone to an already
-  calibrated rig without redoing everything: place it from the landmarks the
-  existing cameras see, refine the whole rig once, re-centre on camera 0.
 
 ### `mocap_pipeline/stage2_reconstruct/iphone_camera.py`: real lens numbers from an iPhone file
 
@@ -710,24 +699,6 @@ library.
   version in the message when Apple's make tag is there.
 - Run as a script, it prints the model, lens, focal length and whether the
   Cinematic mode key is there, for each video given.
-
-### `mocap_pipeline/stage2_reconstruct/board_calibration.py`: the printed-board fallback
-
-Used only when calibration from the performer fails or is too inaccurate. A
-ChArUco board is a chessboard with small square markers in the white squares,
-so each corner can be identified even when part of the board is hidden.
-
-- Constants: 7 by 5 squares, 30 mm squares, 22 mm markers. Printers rescale,
-  so measure the printed squares and pass the real size.
-- **`make_board(square_length, marker_length)`**. The board definition for the
-  aniposelib library.
-- **`save_board_image(path, dpi)`**. A printable image of the board at 300
-  dots per inch so each square comes out the intended size.
-- **`calibrate_from_board(videos, square_length, marker_length)`**. One board
-  video per camera; aniposelib detects the board in every frame and
-  calibrates the group, returning it with the overall reprojection error.
-- Run as a script: `make-board` saves the image, `calibrate` calibrates from
-  videos and saves the result.
 
 ---
 
@@ -777,8 +748,8 @@ middle of where the performer's feet were.
      3 cm heel offset.
 - **`make_metric(rig, pose, performer_height_m, rescale)`**. Apply all of it
   to the rig.
-  1. Scale every camera's translation by the scale factor (skipped when the
-     rig came from the board, which is already in metres).
+  1. Scale every camera's translation by the scale factor (skipped with
+     `rescale=False`, for a rig already in metres; the pipeline never does).
   2. Find the floor normal and point on the scaled pose.
   3. Build the new world axes: Y is the floor normal; Z points from the floor
      point towards camera 0, flattened onto the floor; X is their cross
@@ -899,10 +870,6 @@ the pose.
   used as the secondary instead.
 - **`_hold(matrices, solved)`**. Replaces every frame that was not solved by
   the last solved frame before it, or by the identity when there is none.
-- **`bone_rotation(rest_direction, current_direction)`**. The smallest rotation
-  taking one unit vector onto another, by Rodrigues' formula: the axis is
-  their cross product, the angle comes from their dot product. Handles the
-  parallel and opposite cases.
 - **`solve_rotations(rig_positions, rest_offsets)`**. The whole step.
   1. Measure the body's up (thorax to neck), left (right shoulder to left
      shoulder) and forward (their cross product) directions per frame.
@@ -973,12 +940,15 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   per camera: from the metadata for iPhones, printing the model and focal
   length, falling back to the field of view if the metadata is missing; from
   the field of view for everything else.
-- **`calibrate_cameras(keypoints, video_paths, types, fovs, max_error_px, charuco_videos)`**.
-  Try calibration from the performer. If it raises, or its mean error is
-  above the limit, fall back to the board: if no board videos were given,
-  stop with a message saying which to record; otherwise calibrate from the
-  board, re-centre on camera 0, and return that rig flagged as from the
-  board.
+- **`calibrate_cameras(keypoints, video_paths, types, fovs)`**. Calibrate
+  from the performer and print each camera's error. If no calibration can be
+  made (`CalibrationError`), stop with one line: what failed, and that the
+  calibration walk has to be filmed again (filming.md section 11). There is
+  no fallback method.
+- **`calibration_warning(rig, max_error_px)`**. The warning line when the
+  rig's mean error is above the limit, else nothing. Such a rig is kept, since
+  a rough animation is more use than none (D-128); the line names the likely
+  causes (a phone moved, the lens switched, a wrong field of view).
 - **`camera_ids_for(video_paths)`**. A stable id per video: the file name
   stem, prefixed with `camN_` when two videos share a stem, which happens
   when two phones both save `IMG_0001.MOV`. Decided before detection so a
@@ -996,7 +966,7 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   the defaults, stored in the fingerprint and compared on resume.
 - **`run(video_paths, out_path, ...)`**. The public entry point. Options:
   performer height, model path, camera types, fields of view, clap times,
-  calibration path, recalibrate, the error limit, board videos, whether to
+  calibration path, recalibrate, the error limit, whether to
   smooth, whether to write the animation, resume, stop-after, detector,
   smoother, clap threshold, jobs (how many videos step 1 detects at
   once; 0 means pick automatically), RTMPose's mode, device and
@@ -1046,8 +1016,10 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   4. Step 2b. Reuse an existing calibration file unless told to recalibrate,
      checking it has the right number of cameras. Otherwise require the
      height, calibrate, triangulate a rough pose with the new rig, convert to
-     metres and find the floor (skipping the rescale for a board rig), and
-     save. Record the errors and camera types.
+     metres and find the floor, and save. Record the errors and camera
+     types. For a new or a reused calibration alike, if the mean error is
+     above the limit, print the warning and record
+     `calibrate.over_max_error`.
   5. Step 2c. With resume, reuse the saved 3D points if the checksums stored
      in the file match the calibration, sync and landmark files now;
      otherwise (or if the file is damaged or has no checksums) say why,
@@ -1123,8 +1095,8 @@ dispatcher thread feeds the pool one at a time.
   takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
-  the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
-  kill a running worker).
+  the dispatcher thread, start the live-stream broadcast) and stops (stop the
+  live stream, cancel waiting jobs, stop the dispatcher, kill a running worker).
 - **`stop_workers(executor)`**. Terminate the worker processes, with a path
   for newer Python versions and one for older.
 - **`submit(take_id, video_paths, height_m)`**. Put a take on the queue with a
@@ -1167,6 +1139,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin and the host, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the host, the session id (and the `token` query parameter when `MOCAP_STREAM_TOKEN` is set) and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1186,8 +1160,8 @@ framework. Where `api.py` only knows about takes, this one keeps a database of
 **motions** (a set of recordings of one performance) and **motion versions**
 (one processing of a motion, with its settings and outputs). The frontend's
 sign-in, project, motion and recording pages talk to it, and the viewer loads
-each version's `.bvh` from it. No routed page calls `api.py` any more (its
-client code is still in the tree). Both servers default to port 8000, so run
+each version's `.bvh` from it. Only the live-stream pages (`/streaming`,
+`/stream/cam`) call `api.py`. Both servers default to port 8000, so run
 `api.py` on another port when both are needed.
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
@@ -1233,7 +1207,7 @@ The database layout is in `apps/*/models.py`; the URL routes in
 The deployment described in the top-level `README.md` (PostgreSQL, nginx,
 gunicorn) is for this server.
 
-The models: `accounts.User` (the email is the login), `projects.Project` and
+The models: `accounts.User` (the email is the login; on the Silver or Gold plan), `projects.Project` and
 `ProjectMotion` (a motion placed in a project), `motions.Motion`,
 `MotionVersion` (one render: status, height, pose model, and the outputs
 stored in the row) and `MotionRecording` (a recording in a camera slot of a
@@ -1250,6 +1224,7 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `auth/register/`, `auth/login/`, `auth/logout/` | POST | make an account, start a session, end it |
 | `auth/me/` | GET | the logged-in user |
 | `auth/password/reset/`, `auth/password/reset/confirm/` | POST | password reset by emailed token |
+| `auth/plan/`; `auth/plan/gold/`, `auth/plan/silver/` | GET; POST | the user's plan, its limits and the storage used; switch plan (Gold checks a card, charges nothing, stores nothing) |
 | `projects/` | GET, POST | the user's projects; make one |
 | `motions/` | GET, POST | the user's motions; make one |
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
@@ -1257,7 +1232,8 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
 | `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
-| `recordings/` | GET, POST | the user's recordings; upload one video |
+| `motions/<uuid>/versions/<n>/export/<format>/` | GET | one finished version as a file to download: `bvh`, `json` or `csv` |
+| `recordings/` | GET, POST | the user's recordings; upload one video, within the plan's size and storage limits |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
 | `performers/`, `performers/<id>/` | GET, POST; GET, PATCH | performers |
@@ -1382,6 +1358,13 @@ synthetic videos in which it finds nobody).
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
+- `test_live_security.py`: the live-stream endpoints' origin, host, session and
+  camera id checks, form-post rejection, path checks and camera sources, and
+  the live recorder from start to processed take.
+- `test_auto_tpose.py`, `test_root_tracker.py`,
+  `test_live_triangulation_and_global_tracking.py`, `test_multicamera_rtmpose.py`:
+  the live stream's T-pose calibration, root tracking, triangulation, filter,
+  and several cameras switching pose models at once.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 
@@ -1445,8 +1428,6 @@ synthetic videos in which it finds nobody).
 - **Human3.6M skeleton.** A 17-joint skeleton layout from a research dataset,
   widely used in pose work; our step 3 uses it.
 - **MediaPipe, RTMPose.** The two pose detectors available in step 1.
-- **ChArUco board.** A chessboard with small coded markers in the white
-  squares, used as a fallback calibration target.
 - **QuickTime atoms.** The nested boxes an Apple `.MOV` file is made of; the
   lens metadata lives in one of them.
 - **Dataclass.** A Python class that is only a container of named fields.

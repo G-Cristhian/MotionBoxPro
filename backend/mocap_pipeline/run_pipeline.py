@@ -103,55 +103,49 @@ def camera_intrinsics(keypoints, video_paths, types, fovs):
     return intrinsics
 
 
-def calibrate_cameras(
-    keypoints, video_paths, types, fovs, max_error_px, charuco_videos
-):
+def calibrate_cameras(keypoints, video_paths, types, fovs):
     """
-    Our calibration from the performer; if it fails or its error is above
-    max_error_px, the ChArUco board (needs one board video per camera).
-    Returns (rig, from_board).
+    Our calibration from the performer. Stops the run (SystemExit) when no
+    calibration can be made (the performer moved too little, or a camera saw
+    too little): then the calibration walk has to be filmed again (filming.md,
+    section 11). A calibration with a large error is returned, not refused;
+    calibration_warning() flags it.
     """
-    ids = [kp.camera_id for kp in keypoints]
     try:
         rig = calibrate.calibrate_rig(
             keypoints, camera_intrinsics(keypoints, video_paths, types, fovs)
         )
-        error = float(np.mean(list(rig.reprojection_error_px.values())))
-        print(
-            "Calibration from the performer: "
-            + ", ".join(
-                f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items()
-            )
-        )
-
-        if error <= max_error_px:
-            return rig, False
-
-        reason = f"error {error:.2f} px is above --max-error {max_error_px}"
     except calibrate.CalibrationError as e:
-        reason = str(e)
-
-    # fallback: only load the board code when the performer calibration was not good enough
-    if not charuco_videos:
-        boards = " ".join(f"cam{c}_board.mp4" for c in range(len(video_paths)))
+        # one line: the desktop tester shows the last line the pipeline prints
         raise SystemExit(
-            f"Calibration from the performer failed ({reason}).\n"
-            f"Record the ChArUco board with every camera and rerun with --charuco-videos {boards}"
+            f"Calibration from the performer failed ({e}). Film the calibration walk "
+            "again: longer, covering the whole space, with every camera seeing the performer "
+            "(docs/procedures/filming.md, section 11)."
         )
 
     print(
-        f"Calibration from the performer failed ({reason}), falling back to the ChArUco board"
+        "Calibration from the performer: "
+        + ", ".join(f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items())
     )
+    return rig
 
-    from .stage2_reconstruct.board_calibration import calibrate_from_board
 
-    cgroup, info = calibrate_from_board(charuco_videos)
-    calibrate._move_origin_to(cgroup, 0)
-    print(f"ChArUco calibration: {info['reprojection_error_px']:.2f} px error")
-
+def calibration_warning(rig, max_error_px) -> str | None:
+    """
+    The warning line for a rig whose mean reprojection error is above
+    max_error_px, or None. Such a rig is kept, not refused: a rough animation is
+    more use than none (D-128), but every joint may be off, so the run says so.
+    """
+    errors = list(rig.reprojection_error_px.values())
+    if not errors:
+        return None
+    error = float(np.mean(errors))
+    if error <= max_error_px:
+        return None
     return (
-        calibrate.group_to_rig(cgroup, ids, {"board": info["reprojection_error_px"]}),
-        True,
+        f"Warning: calibration error {error:.2f} px is above --max-error {max_error_px}, so the "
+        "3D joints and the animation may be wrong. Likely causes: a phone moved, the lens "
+        "switched, or the field of view is wrong (docs/procedures/filming.md, section 11)."
     )
 
 
@@ -397,7 +391,6 @@ def run(
     calibration_path: str = str(DEFAULT_CALIBRATION),
     recalibrate: bool = False,
     max_error_px: float = config.CALIB_MAX_ERROR_PX,
-    charuco_videos: list[str] | None = None,
     smoothing: bool = True,
     bvh: bool = True,
     resume: bool = False,
@@ -488,7 +481,6 @@ def run(
                 calibration_path,
                 recalibrate,
                 max_error_px,
-                charuco_videos,
                 smoothing,
                 bvh,
                 resume,
@@ -557,7 +549,6 @@ def _run_stages(
     calibration_path,
     recalibrate,
     max_error_px,
-    charuco_videos,
     smoothing,
     bvh,
     resume,
@@ -838,22 +829,20 @@ def _run_stages(
             )
 
         with metrics.time("calibrate"):
-            rig, from_board = calibrate_cameras(
-                keypoints, video_paths, types, fov, max_error_px, charuco_videos
-            )
+            rig = calibrate_cameras(keypoints, video_paths, types, fov)
             rough_pose = triangulate.triangulate_sequence(keypoints, rig)
-
-            # a board calibration is already in metres, it only needs the floor and Y up
-            rig = scale_floor.make_metric(
-                rig, rough_pose, performer_height_m, rescale=not from_board
-            )
-        metrics.record("calibrate.from_board", bool(from_board))
+            rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
         _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
         calib_checksum = io.save_rig(rig, str(calib_path))
 
         print(f"Saved calibration to {calib_path}")
 
     metrics.record("calibrate.reprojection_error_px", rig.reprojection_error_px)
+    # a reused file is checked too: its errors are saved with it (None: a file without them, unknown)
+    warning = calibration_warning(rig, max_error_px)
+    metrics.record("calibrate.over_max_error", (warning is not None) if rig.reprojection_error_px else None)
+    if warning:
+        print(warning, flush=True)
     metrics.record("calibrate.camera_types", dict(zip(ids, types)))
 
     if _stop("calibrate", stop_after):
@@ -1054,13 +1043,7 @@ def main() -> None:
         "--max-error",
         type=float,
         default=config.CALIB_MAX_ERROR_PX,
-        help="Calibration above this reprojection error (px) falls back to the ChArUco board.",
-    )
-    parser.add_argument(
-        "--charuco-videos",
-        nargs="+",
-        default=None,
-        help="Board video from each camera, used only if calibration from the performer fails.",
+        help="Calibration above this mean reprojection error (px) is kept but flagged with a warning.",
     )
     parser.add_argument(
         "--smoother",
@@ -1107,8 +1090,6 @@ def main() -> None:
         )
     if args.sync is not None and len(args.sync) != n:
         parser.error(f"--sync needs one clap time per video ({n})")
-    if args.charuco_videos and len(args.charuco_videos) != n:
-        parser.error(f"--charuco-videos needs one board video per camera ({n})")
 
     run(
         args.videos,
@@ -1121,7 +1102,6 @@ def main() -> None:
         calibration_path=args.calibration,
         recalibrate=args.recalibrate,
         max_error_px=args.max_error,
-        charuco_videos=args.charuco_videos,
         smoothing=not args.no_smooth,
         bvh=not args.no_bvh,
         resume=args.resume,
