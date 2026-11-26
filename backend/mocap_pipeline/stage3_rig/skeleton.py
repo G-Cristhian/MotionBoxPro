@@ -57,7 +57,7 @@ REST_DIRECTIONS = {
 # length). The fraction is the fallback: where END_SITE_POINTS can be measured, the
 # End Site is that long instead (bone_lengths).
 END_SITE_DIRECTIONS = {
-    "RightAnkle": ((0, 0, 1), 0.4),     # foot, pointing forward: heel to toe
+    "RightAnkle": ((0, 0, 1), 0.4),     # foot, pointing forward (rotations.solve_rig aims it at the toe)
     "LeftAnkle":  ((0, 0, 1), 0.4),
     "LeftWrist":  ((1, 0, 0), 0.4),     # hand, along the forearm: wrist to knuckles
     "RightWrist": ((-1, 0, 0), 0.4),
@@ -66,8 +66,8 @@ END_SITE_DIRECTIONS = {
 # End Site -> the two points (rig joints or joints.RIG_DETAIL_SOURCES) whose
 # median distance is its length
 END_SITE_POINTS = {
-    "RightAnkle": ("RightHeel", "RightToe"),
-    "LeftAnkle":  ("LeftHeel", "LeftToe"),
+    "RightAnkle": ("RightAnkle", "RightToe"),
+    "LeftAnkle":  ("LeftAnkle", "LeftToe"),
     "RightWrist": ("RightWrist", "RightKnuckles"),
     "LeftWrist":  ("LeftWrist", "LeftKnuckles"),
 }

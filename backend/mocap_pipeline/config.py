@@ -173,7 +173,8 @@ BUTTER_ORDER = 2
 # "smooth": carry the previous frame's twist forward with the smallest turn
 # that follows the bone, then pull it ROLL_PULL of the way toward the natural
 # twist each frame. "per-frame": the natural twist alone, the smallest turn
-# from the T-pose direction, so every frame stands on its own. Chosen by
+# from the T-pose direction, so every frame stands on its own (where MediaPipe
+# sees the hand, per-frame takes the palm's twist at once, noise included). Chosen by
 # Gianni on 2026-11-14 (smooth by default, per-frame as the setting) after
 # measuring both on a real three-iPhone take: the old rule flipped the arms by
 # up to 175 degrees between frames (#88); smooth with a 15% pull left the
@@ -187,6 +188,16 @@ ROLL_PULL = 0.15
 # elbows by up to 158 degrees on the 14 November three-iPhone take. Chosen by
 # measuring 10, 15, 30 and 50% on that take (Gianni, 2026-11-26, "2 a").
 PALM_PULL = 0.15
+# Palm readings narrower than this fraction of the take's median palm width
+# (index to pinky) are treated as unseen: points a few millimetres apart give
+# no usable direction (on the 14 November MediaPipe take the narrowest were
+# 4.6 and 5.6 mm against a median of 3.9 cm). Our choice, not from a source.
+PALM_MIN_WIDTH = 0.5
+# When the hand, foot or head points drop out, the joint fades into its
+# parent's rotation over this many frames (about a quarter of a second at the
+# 30 fps the pipeline resamples to) and back out when they return, instead of
+# snapping (Gianni, 2026-11-26, "1a").
+DETAIL_FADE_FRAMES = 8
 
 # ---- Placement tool (Rahimian & Kearney 2015) ------------------------------
 # Two cameras can triangulate a point only if their viewing rays meet at an

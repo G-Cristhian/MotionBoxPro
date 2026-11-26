@@ -838,8 +838,9 @@ landmark names, and the maths vectorised over all frames at once.
   sideways, legs down. **`END_SITE_DIRECTIONS`**: the stub added after each
   ankle and wrist (the foot pointing forward, the hand along the forearm),
   0.4 times the joint's own bone length unless measured. **`END_SITE_POINTS`**:
-  the two points whose median distance measures each stub (heel to toe, wrist
-  to knuckles).
+  the two points whose median distance measures each stub (ankle to toe,
+  wrist to knuckles); `rotations.solve_rig` then aims the foot's stub at the
+  toe in the ankle's own frame (`end_site_in_joint_frame`).
 - **`_fill_missing(positions)`**. Frames where a skeleton joint is missing are
   filled by a straight line from the nearest frames that have it, or copied
   from the nearest frame at the start or end. A joint never seen in the whole
@@ -885,10 +886,14 @@ the pose.
   180 degrees as an arm passed straight down (issue #88).
 - **`DETAIL_RULES`**: the ankles (heel to toe, shin up), wrists (wrist to
   knuckles, pinky to index) and head (ear line, nose forward), from the detail
-  landmarks; a frame without them copies the parent. **`PALM_RULES`**: the
-  forearm takes its twist from the palm where it is seen ("smooth" eases
-  toward it by `config.PALM_PULL` a frame, since MediaPipe's hand points are
-  noisy).
+  landmarks; a frame without them copies the parent, faded in and out over
+  `config.DETAIL_FADE_FRAMES` (**`_fade_to_parent`**). The wrists (**`HAND_RULES`**)
+  are solved like limbs: the hand's direction exactly, its twist from the palm.
+  **`PALM_RULES`**: the forearm takes its twist from the palm where it is
+  seen ("smooth" eases toward it by `config.PALM_PULL` a frame and keeps it
+  through frames without a usable palm, since MediaPipe's hand points are
+  noisy); palm readings narrower than `config.PALM_MIN_WIDTH` of the median
+  are ignored (**`_palm_mask`**).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the

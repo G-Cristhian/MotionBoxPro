@@ -39,10 +39,13 @@ Hands: the wrist's orientation comes from the wrist-to-knuckles direction
 (its x axis, along the arm in the T-pose) and the palm's width, pinky to
 index (its z axis: forward in the T-pose, palms down, thumbs forward). The
 forearm's twist then comes from the palm too (PALM_RULES), so turning the
-palm turns the forearm and the wrist only bends. With the smooth roll the
-forearm follows the palm config.PALM_PULL of the way each frame rather than
-at once, because MediaPipe's index and pinky points are noisy enough to flip
-the forearm between frames. RTMPose's body model has no
+palm turns the forearm and the wrist only bends. The wrist is solved like a
+limb (HAND_RULES): its direction exactly, its twist from the palm. With the
+smooth roll the forearm and the hand follow the palm config.PALM_PULL of the
+way each frame rather than at once, and keep its twist through frames with
+no usable palm, because MediaPipe's index and pinky points are noisy enough
+to flip the forearm and spin the hand between frames; a palm narrower than
+config.PALM_MIN_WIDTH of its median width counts as not seen. RTMPose's body model has no
 hand points, so its hands keep copying the forearm.
 Head: a joint at the centre of the ears, its orientation from the ear line
 (x, right to left) and the nose (z, forward), relative to the Neck. No
@@ -50,7 +53,9 @@ correction for the nose sitting below the ears: on the real three-iPhone
 take of 14 November 2026 (RTMPose) the nose sat a median 5 degrees above the
 line square to the neck, so the head reads level when looking ahead.
 A frame without the detail points copies the parent's rotation, as before
-these joints were measured, and solve_rotations says which frames; a frame
+these joints were measured, fading into it and back out over
+config.DETAIL_FADE_FRAMES frames instead of snapping (Gianni, 2026-11-26,
+"1a"), and solve_rotations says which frames; a frame
 where they are seen but give no direction (on one point, or the foot along
 the shin) keeps the previous rotation like any unsolvable joint.
 
@@ -279,7 +284,10 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
     measured (that axis as close to it as the bone allows). "per-frame" uses
     it as it is; "smooth" pulls toward it by `twist_pull` (config.PALM_PULL
     when None) instead of `pull`, so a noisy measurement cannot flip the limb
-    between frames, and fills the other frames as usual.
+    between frames. On frames without a measurement after the first one,
+    "smooth" keeps the measured twist (carried with no pull) rather than
+    drifting toward the natural roll and back; before the first measurement,
+    and for limbs never measured, it pulls toward the natural roll as usual.
     """
     if twist_pull is None:
         twist_pull = config.PALM_PULL
@@ -306,9 +314,13 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
     target = parent_world @ natural            # what to approach, in world coordinates
     out = np.empty_like(natural)
     previous_local, previous, previous_d = None, None, None
+    twist_seen = False                         # a measurement has set the twist at least once
     for f in range(len(d)):
         if not solved[f]:
             out[f] = np.eye(3) if previous_local is None else previous_local
+            if previous is not None:          # the held local rotation turns with the parent:
+                previous = parent_world[f] @ out[f]       # carry on from where it is now
+                previous_d = previous[:, i]
             continue
         d_world = target[f][:, i]
         if previous is None:
@@ -317,13 +329,55 @@ def _limb_local(parent_world, bone, bone_axis, roll, pull, twist=None, twist_pul
             R = bone_rotation(previous_d, d_world) @ previous
             a, b = R[:, ref], target[f][:, ref]
             gap = np.arctan2(np.dot(np.cross(a, b), d_world), np.dot(a, b))
-            R = _turn_about(d_world, (twist_pull if measured[f] else pull) * gap) @ R
+            step = twist_pull if measured[f] else (0.0 if twist_seen else pull)
+            R = _turn_about(d_world, step * gap) @ R
+        twist_seen |= bool(measured[f])
         previous, previous_d = R, d_world
         out[f] = previous_local = parent_world[f].T @ R
     return out, solved
 
 
-def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: float = config.ROLL_PULL,
+def _fade_to_parent(local, copied, frames=None):
+    """
+    Local rotations (F, 3, 3) of a joint measured from detail points, eased
+    toward the identity (its parent's rotation) on the frames in `copied`
+    (F,) bool, where its points are missing, and back again afterwards: the
+    weight moves 1/frames a frame (config.DETAIL_FADE_FRAMES when None), so
+    a dropout fades into the copied pose and out of it over about a quarter
+    of a second instead of snapping (Gianni, 2026-11-26, "1a"). `local` must
+    already hold the last measured rotation across the copied frames.
+    """
+    if not copied.any():
+        return local
+    from scipy.spatial.transform import Rotation
+
+    step = 1.0 / max(config.DETAIL_FADE_FRAMES if frames is None else frames, 1)
+    weight = np.empty(len(copied))
+    level = 1.0 if copied[0] else 0.0          # a take that starts without the points starts copied
+    for f, c in enumerate(copied):
+        level = min(1.0, level + step) if c else max(0.0, level - step)
+        weight[f] = level
+    out = local.copy()
+    fading = weight > 0
+    rotvec = Rotation.from_matrix(local[fading]).as_rotvec()
+    out[fading] = Rotation.from_rotvec(rotvec * (1.0 - weight[fading])[:, None]).as_matrix()
+    return out
+
+
+def _palm_mask(width, fraction):
+    """
+    (F,) bool: frames whose palm width (index to pinky, metres) is at least
+    `fraction` of its median over the take. Narrower readings come from
+    points a few millimetres apart, whose direction is noise.
+    """
+    finite = np.isfinite(width)
+    if not finite.any():
+        return finite
+    typical = float(np.median(width[finite]))
+    return finite & (width >= fraction * typical)
+
+
+def solve_rotations(rig_positions, rest_offsets, roll: str | None = None, pull: float | None = None,
                     details: dict | None = None):
     """
       1. Root (Hip): orientation from the hip line and the spine; root
@@ -346,6 +400,8 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
     order.
     rest_offsets is not needed here: the T-pose frames are all the identity.
     """
+    roll = config.ROLL if roll is None else roll          # read when called, so a changed setting counts
+    pull = config.ROLL_PULL if pull is None else pull
     if roll not in ROLL_METHODS:
         raise ValueError(f"roll must be one of {ROLL_METHODS}, got {roll!r}")
     index = {name: i for i, name in enumerate(RIG_JOINTS)}
@@ -360,6 +416,13 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
     def vec(pair):
         to, frm = pair
         return point(to) - point(frm)
+
+    # palm directions from points too close together to trust are treated as unseen
+    palm_pairs = {pair for _, pair in PALM_RULES.values()} | {rule[1][1] for rule in HAND_RULES.values()}
+    wide = {pair: _palm_mask(np.linalg.norm(vec(pair), axis=-1), config.PALM_MIN_WIDTH) for pair in palm_pairs}
+
+    def palm(pair):
+        return np.where(wide[pair][:, None], vec(pair), np.nan)
 
     body_up = vec(("Neck", "Thorax"))
     body_left = vec(("LeftShoulder", "RightShoulder"))
@@ -379,10 +442,24 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
             twist = None
             if name in PALM_RULES:
                 twist_axis, twist_pair = PALM_RULES[name]
-                twist = (twist_axis, vec(twist_pair))
+                twist = (twist_axis, palm(twist_pair))
             local[:, r], solved = _limb_local(world[parent], vec(pair), axis, roll, pull, twist)
             world[name] = world[parent] @ local[:, r]
             unsolved[:, r] = ~solved
+            continue
+        if name in HAND_RULES:
+            # the hand like a limb: its direction (wrist to knuckles) followed exactly, its
+            # twist from the palm, eased by config.PALM_PULL a frame with the smooth roll so a
+            # noisy palm reading cannot spin the hand; frames without a usable palm carry it
+            (pa, pv), (sa, sv) = HAND_RULES[name]
+            primary = vec(pv)
+            seen = np.isfinite(primary).all(axis=1)
+            held, solved = _limb_local(world[parent], primary, pa, roll, pull, twist=(sa, palm(sv)))
+            # no hand points: fade into the forearm's rotation and back out
+            local[:, r] = _fade_to_parent(held, ~seen)
+            world[name] = world[parent] @ local[:, r]
+            copied[:, r] = ~seen
+            unsolved[:, r] = seen & ~solved
             continue
         if name in DETAIL_RULES:
             (pa, pv), (sa, sv) = DETAIL_RULES[name]
@@ -393,9 +470,10 @@ def solve_rotations(rig_positions, rest_offsets, roll: str = config.ROLL, pull: 
             measured, ok = _frame_from_axes(pa, primary, sa, secondary, nowhere)
             measured = np.where(ok[:, None, None], measured, np.eye(3))
             relative = np.transpose(world[parent], (0, 2, 1)) @ measured
-            relative = np.where(ok[:, None, None], relative, np.eye(3))
-            # points seen but giving no direction (a one-frame glitch): hold, like every other joint
-            local[:, r] = _hold(relative, ok | ~seen)
+            # frames with no direction hold the last measured rotation: points seen but
+            # giving no direction (a one-frame glitch) stay held, like every other joint;
+            # frames without the points fade into the parent's rotation and back out
+            local[:, r] = _fade_to_parent(_hold(relative, ok), ~seen)
             world[name] = world[parent] @ local[:, r]
             copied[:, r] = ~seen
             unsolved[:, r] = seen & ~ok
@@ -488,7 +566,7 @@ class Rig(NamedTuple):
     copied: np.ndarray          # (F, J) bool, frames copying the parent (solve_rotations)
 
 
-def solve_rig(pose, roll: str = config.ROLL, pull: float = config.ROLL_PULL) -> Rig:
+def solve_rig(pose, roll: str | None = None, pull: float | None = None) -> Rig:
     """
     Stage 3 from a Pose3D up to the numbers the BVH needs: rig joint positions
     and detail points (skeleton), bone lengths and rest offsets, rotations
@@ -504,9 +582,21 @@ def solve_rig(pose, roll: str = config.ROLL, pull: float = config.ROLL_PULL) -> 
     root, local, unsolved, copied = solve_rotations(positions, offsets, roll=roll, pull=pull, details=details)
 
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
+    world = world_rotations(local)
     head = rotating.index("Head")
     offsets["HeadTop"] = skeleton.end_site_in_joint_frame(
-        world_rotations(local)[:, head],
+        world[:, head],
         positions[:, RIG_JOINTS.index("HeadTop")] - positions[:, RIG_JOINTS.index("Head")],
         float(np.linalg.norm(offsets["HeadTop"])), frames=~copied[:, head])
+    # the foot's End Site at the toe: the toe sits forward of and below the ankle in the
+    # ankle's own frame, not straight along the heel-to-toe line from it
+    for ankle in ("LeftAnkle", "RightAnkle"):
+        toe, a = details.get(ankle.replace("Ankle", "Toe")), rotating.index(ankle)
+        if toe is None or ankle + "EndSite" not in offsets:
+            continue
+        to_toe = toe - positions[:, RIG_JOINTS.index(ankle)]
+        if not (np.isfinite(to_toe).all(axis=1) & ~copied[:, a]).any():
+            continue
+        offsets[ankle + "EndSite"] = skeleton.end_site_in_joint_frame(
+            world[:, a], to_toe, float(np.linalg.norm(offsets[ankle + "EndSite"])), frames=~copied[:, a])
     return Rig(positions, offsets, root, local, unsolved, copied)

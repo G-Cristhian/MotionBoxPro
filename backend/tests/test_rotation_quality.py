@@ -41,7 +41,7 @@ def test_angles_crossing_the_set_switch_do_not_jump():
 
 # --- limb roll (checks 5 and 7, the roll setting) ---------------------------------
 
-from mocap_pipeline import metrics, run_pipeline                       # noqa: E402
+from mocap_pipeline import config, metrics, run_pipeline               # noqa: E402
 from mocap_pipeline.joints import RIG_END_SITES, RIG_JOINTS            # noqa: E402
 from mocap_pipeline.stage3_rig import skeleton                         # noqa: E402
 from tests import bvh_reader                                           # noqa: E402
@@ -199,6 +199,40 @@ def test_the_arms_stay_steady_when_the_torso_reading_jitters():
     assert steps.max() < 3.0, dict(zip(ARMS, steps.max(axis=0).round(2)))
 
 
+def test_after_a_gap_the_arm_twist_carries_on_from_the_held_pose():
+    # The scan of 2026-11-26: during frames where the upper arm has no direction (elbow on
+    # the shoulder) its local rotation is held, so it turns with the body, but the smooth
+    # roll then restarted from the pose before the gap and jumped back by the body's turn.
+    # The body yaws 90 degrees over 30 frames with the arm held still relative to it, and
+    # the left elbow sits on the shoulder for 20 of those frames: the arm's local rotation
+    # must not jump when the gap ends.
+    rig, left, up, fwd = _arms_held_in_the_world(1)
+    hip = rig[0, RIG["Hip"]]
+    turned = np.radians(3.0) * np.minimum(np.arange(60), 30)
+    turns = Rotation.from_rotvec(turned[:, None] * up).as_matrix()
+    spinning = hip + np.einsum("fij,rj->fri", turns, rig[0] - hip)
+    spinning[5:25, RIG["LeftElbow"]] = spinning[5:25, RIG["LeftShoulder"]]
+    _, local, unsolved, _ = rotations.solve_rotations(spinning, None, roll="smooth")
+    s = ROTATING.index("LeftShoulder")
+    assert unsolved[5:25, s].all() and not unsolved[25:, s].any()
+    steps = _steps(local[:, [s]])[:, 0]
+    assert steps[23:27].max() < 5.0, f"the upper arm jumped {steps[23:27].max():.1f} degrees after the gap"
+
+
+def test_roll_settings_changed_at_run_time_count(monkeypatch):
+    # The scan of 2026-11-26: ROLL_PULL was read when the module was imported, so a script
+    # that set it afterwards got 15% with no sign (PALM_PULL was read at call time).
+    rig = _sweep_through_vertical()
+    _, default, _, _ = rotations.solve_rotations(rig, None)
+    monkeypatch.setattr(config, "ROLL_PULL", 0.9)
+    _, changed, _, _ = rotations.solve_rotations(rig, None)
+    assert _angle_between(default, changed).max() > 1.0
+    monkeypatch.setattr(config, "ROLL", "per-frame")
+    _, per_frame, _, _ = rotations.solve_rotations(rig, None)
+    _, explicit, _, _ = rotations.solve_rotations(rig, None, roll="per-frame")
+    assert np.allclose(per_frame, explicit)
+
+
 def test_an_arm_held_still_on_a_spinning_body_trails_then_catches_up():
     # The cost of carrying the twist in the world: a performer spinning half a turn a second
     # (6 degrees a frame at 30 fps) for three seconds with the arms held still relative to
@@ -278,8 +312,52 @@ def test_missing_heel_or_toe_copies_the_shin_and_is_counted(tmp_path):
     _, _, motion = bvh_reader.read_bvh(str(tmp_path / "feet.bvh"))
     columns = 3 + 3 * ROTATING.index("LeftAnkle")
     left_ankle = motion[:, columns:columns + 3]
-    assert np.allclose(left_ankle[10:20], 0.0, atol=1e-6) and np.allclose(left_ankle[30:35], 0.0, atol=1e-6)
+    # the ten-frame dropout has faded fully into the shin's rotation by its eighth frame
+    # (config.DETAIL_FADE_FRAMES); the five-frame one only part of the way
+    assert np.allclose(left_ankle[17:20], 0.0, atol=1e-6)
     assert np.abs(left_ankle[40:]).max() > 1.0           # measured frames really rotate
+
+
+def test_feet_fade_into_the_shin_and_back_when_their_points_drop_out():
+    # Gianni, 2026-11-26, "1a": a foot whose heel and toe points drop out still copies the
+    # shin, but fades into that pose and back out over about a quarter of a second instead
+    # of snapping. Here the left foot is pointed down 40 degrees, its points vanish for 20
+    # frames, then come back. The foot's world rotation must never turn more than about
+    # 40 / 8 degrees a frame, reach the shin's rotation in the middle of the gap, and be
+    # back on the measured pose a quarter of a second after the points return.
+    F = 80
+    rig, _, up, fwd = _standing(F)
+    point = Rotation.from_euler("x", 40, degrees=True).as_matrix()
+    _, local, _, _ = rotations.solve_rotations(rig, None)
+    shin = _world(local, "LeftKnee")
+    ankle = rig[:, RIG["LeftAnkle"]]
+    heel = ankle + 0.05 * shin[:, :, 1] * -1.0
+    toe = heel + 0.2 * np.einsum("fij,j->fi", shin @ point, (0.0, 0.0, 1.0))
+    heel[30:50], toe[30:50] = np.nan, np.nan
+    details = {"LeftHeel": heel, "LeftToe": toe}
+    _, local, _, copied = rotations.solve_rotations(rig, None, details=details)
+    a = ROTATING.index("LeftAnkle")
+    assert copied[:, a].sum() == 20
+    steps = _steps(local[:, [a]])[:, 0]
+    assert steps.max() < 40.0 / 8 + 0.5, f"the foot turned {steps.max():.1f} degrees in one frame"
+    assert _angle_between(local[45, a], np.eye(3)) < 0.5            # copying the shin mid-gap
+    assert _angle_between(local[-1, a], point) < 0.5                # measured again
+    assert _angle_between(local[50 + 8, a], point) < 0.5
+
+
+def test_the_foot_end_site_sits_at_the_toe(tmp_path):
+    # The foot's End Site used to be the heel-to-toe length laid along the heel-to-toe line
+    # from the ankle, so it missed the toe by the ankle-to-heel offset (about 9 cm on the
+    # real take). Rebuilt from the rig's own rotations, it must land on the toe.
+    pose = Scene(routine=SHORT).truth_pose()
+    rig = rotations.solve_rig(pose)
+    world = rotations.world_rotations(rig.local)
+    details = skeleton.detail_points(pose)
+    for side in ("Left", "Right"):
+        a = ROTATING.index(side + "Ankle")
+        end = rig.positions[:, RIG[side + "Ankle"]] + world[:, a] @ np.array(rig.offsets[side + "AnkleEndSite"])
+        miss = np.linalg.norm(end - details[side + "Toe"], axis=1)
+        assert np.nanmedian(miss) < 0.015, f"{side}: End Site {np.nanmedian(miss) * 100:.1f} cm from the toe"
 
 
 # --- hands (checks 2 and 3) -------------------------------------------------------
@@ -347,6 +425,43 @@ def test_a_noisy_palm_does_not_flip_the_forearm():
         assert last < 2.0, f"{side}: forearm still {last:.1f} degrees from the turned palm"
 
 
+def test_a_noisy_palm_does_not_spin_the_hand():
+    # The scan of 2026-11-26: easing only the forearm moved the spins to the hand, which
+    # still took every palm reading at once (up to 160 degrees between frames on the real
+    # MediaPipe take). The same wobbling palm as above, the hand straight along the forearm
+    # so only its twist wobbles: the hand must turn less than 10 degrees between frames too,
+    # and still end up on the turned palm.
+    wobble = np.random.default_rng(1).uniform(-30.0, 30.0, 60)
+    turns = np.r_[wobble, np.full(30, 90.0)]
+    rig, details, expected, bend = _hands(len(turns), turns, bend_degrees=0.0)
+    _, local, _, _ = rotations.solve_rotations(rig, None, roll="smooth", details=details)
+    for side in ("Left", "Right"):
+        hand = _world(local, side + "Wrist")
+        steps = _steps(hand[:60, None])[:, 0]
+        assert steps.max() < 10.0, f"{side}: hand turned {steps.max():.1f} degrees in one frame"
+        last = _angle_between(hand[-1], expected[side][-1] @ bend)
+        assert last < 2.0, f"{side}: hand still {last:.1f} degrees from the turned palm"
+
+
+def test_a_palm_squeezed_to_a_few_millimetres_is_ignored():
+    # The narrowest palm readings on the real take were index and pinky points 5 mm apart
+    # (median 3.9 cm), whose direction is noise. One such frame here points the palm 90
+    # degrees off; with the smooth roll neither the forearm nor the hand may turn for it.
+    # (Per-frame, the default's alternative, takes the natural twist on that frame.)
+    turns = np.zeros(30)
+    rig, details, expected, bend = _hands(len(turns), turns)
+    for side in ("Left", "Right"):
+        knuckles = details[side + "Knuckles"][15]
+        across = np.cross(expected[side][15][:, 0], expected[side][15][:, 2])     # 90 degrees off
+        details[side + "Index"][15], details[side + "Pinky"][15] = knuckles + 0.002 * across, knuckles - 0.002 * across
+    for roll in ("smooth",):
+        _, local, _, _ = rotations.solve_rotations(rig, None, roll=roll, details=details)
+        for side in ("Left", "Right"):
+            for joint in (side + "Elbow", side + "Wrist"):
+                steps = _steps(_world(local, joint)[:, None])[:, 0]
+                assert steps.max() < 1.0, f"{roll} {joint}: turned {steps.max():.1f} degrees for a 4 mm palm"
+
+
 def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(tmp_path, capsys):
     # Check 3: RTMPose's 26-point model has no hand points (stage1 backends.RTMPoseBackend),
     # so its takes have NaN there. The hands copy the forearms as before, and the log and
@@ -368,10 +483,28 @@ def test_without_hand_points_the_hands_follow_the_forearms_and_the_run_says_so(t
         assert rig["feet_and_hands"][side + "Wrist"] == {"measured": 0, "copied": F}
     out = capsys.readouterr().out
     assert "The rtmpose pose model has no hand points, so the hands follow the forearms" in out
+    assert "MediaPipe measures them" in out
     _, _, motion = bvh_reader.read_bvh(str(path))
     for side in ("Left", "Right"):
         c = 3 + 3 * ROTATING.index(side + "Wrist")
         assert np.allclose(motion[:, c:c + 3], 0.0, atol=1e-6)
+
+
+def test_a_mediapipe_take_without_hands_is_not_told_to_use_mediapipe(tmp_path, capsys):
+    # The scan of 2026-11-26: the advice "MediaPipe measures them" was printed for every
+    # take without hand points, including MediaPipe's own.
+    pose = Scene(routine=SHORT).truth_pose()
+    for name in ("LEFT_INDEX", "RIGHT_INDEX", "LEFT_PINKY", "RIGHT_PINKY", "LEFT_THUMB", "RIGHT_THUMB"):
+        pose.points[:, JOINT_INDEX[name]] = np.nan
+    path = tmp_path / "mediapipe.bvh"
+    metrics.start(str(path.with_suffix(".json")))
+    try:
+        run_pipeline.export_bvh(pose, str(path), pose_model="mediapipe")
+    finally:
+        metrics.finish()
+    out = capsys.readouterr().out
+    assert "No hand points were found in this take, so the hands follow the forearms" in out
+    assert "MediaPipe measures them" not in out
 
 
 # --- head (checks 4 and 8) --------------------------------------------------------

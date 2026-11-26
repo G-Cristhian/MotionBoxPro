@@ -403,7 +403,7 @@ def run(
     rtmpose_device: str = "cpu",
     rtmpose_detect_every: int = config.RTMPOSE_DETECT_EVERY,
     sync_signal: str = "clap",
-    roll: str = config.ROLL,
+    roll: str | None = None,
 ) -> None:
     """
     Runs every stage in order. With resume=True a stage whose file (io.stage_paths)
@@ -427,7 +427,8 @@ def run(
     number, see detect_jobs); a video that fails is reported with the others
     once every video has been tried, and the successful ones keep their files.
     roll is how stage 3 chooses the twist of arms and legs ("smooth" or
-    "per-frame", rotations.ROLL_METHODS); the metrics record which.
+    "per-frame", rotations.ROLL_METHODS; config.ROLL when None); the metrics
+    record which.
 
     Every run writes <out>.metrics.json and <out>.log next to the output
     (metrics.py), also when it fails or stops early.
@@ -445,6 +446,7 @@ def run(
     if rtmpose_mode not in RTMPOSE_MODES:
         raise ValueError(f"rtmpose_mode must be one of {RTMPOSE_MODES}, got {rtmpose_mode!r}")
     # checked here, not only in stage 3, so a typo fails before detection's minutes of work
+    roll = config.ROLL if roll is None else roll
     if roll not in rotations.ROLL_METHODS:
         raise ValueError(f"roll must be one of {rotations.ROLL_METHODS}, got {roll!r}")
     if rtmpose_device not in RTMPOSE_DEVICES:
@@ -614,7 +616,7 @@ def _run_stages(
     jobs,
     options=None,
     sync_signal="clap",
-    roll=config.ROLL,
+    roll=None,
 ) -> str | None:
     """The stages in order; returns the stage name if stop_after ended the run early."""
     n = len(video_paths)
@@ -961,13 +963,14 @@ def _run_stages(
     return None
 
 
-def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | None = None) -> None:
+def export_bvh(pose, bvh_path: str, roll: str | None = None, pose_model: str | None = None) -> None:
     """
     Stage 3: Pose3D -> H36M skeleton with fixed bone lengths -> joint rotations -> .bvh.
-    roll is how limb twist is chosen (rotations.ROLL_METHODS; config.ROLL).
+    roll is how limb twist is chosen (rotations.ROLL_METHODS; config.ROLL when None).
     pose_model is the stage 1 detector that made the pose, if known; it only
     names the cause in the log when the take has no hand points.
     """
+    roll = config.ROLL if roll is None else roll
     rig = rotations.solve_rig(pose, roll=roll)
     rig_positions, offsets, root_positions = rig.positions, rig.offsets, rig.root
     local_rotations, unsolved, copied = rig.local, rig.unsolved, rig.copied
@@ -979,7 +982,8 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | N
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
     measured_from_details = {
-        n: {"measured": int(len(copied) - copied[:, i].sum()), "copied": int(copied[:, i].sum())}
+        n: {"measured": int(len(copied) - copied[:, i].sum() - unsolved[:, i].sum()),
+            "copied": int(copied[:, i].sum())}
         for i, n in enumerate(rotating) if n in rotations.DETAIL_RULES
     }
     metrics.record("rig.feet_and_hands", {n: c for n, c in measured_from_details.items() if n != "Head"})
@@ -990,12 +994,13 @@ def export_bvh(pose, bvh_path: str, roll: str = config.ROLL, pose_model: str | N
         model_lacks_hands = pose_model is not None and "LEFT_INDEX" not in joints_provided(pose_model)
         cause = f"The {pose_model} pose model has no hand points" if model_lacks_hands else \
             "No hand points were found in this take"
+        advice = " MediaPipe measures them." if model_lacks_hands else ""
         print(f"{cause}, so the hands follow the forearms in the skeleton file "
-              "(no wrist bend or palm turn); MediaPipe measures them.")
+              f"(no wrist bend or palm turn).{advice}")
     for n, c in measured_from_details.items():
         if c["copied"] and (hand_points or n not in rotations.HAND_RULES):
             print(f"{n}: {c['copied']} of {len(copied)} frames had no usable points to measure it "
-                  "and copy the rotation of the bone above")
+                  "and copy the rotation of the bone above, fading into it and out of it")
     held = int(unsolved.any(axis=1).sum())
     metrics.record("rig.unsolved_frames", held)
     metrics.record("rig.unsolved_frames_per_joint", per_joint)
@@ -1161,7 +1166,9 @@ def main() -> None:
         default=config.ROLL,
         help=f"How the skeleton file twists the arms and legs about their bones (default: {config.ROLL}). "
         "smooth: carry the twist forward and ease it toward the natural one, so it never flips. "
-        "per-frame: the natural twist of each frame alone, with no memory of earlier frames.",
+        "per-frame: the natural twist of each frame alone, with no memory of earlier frames; "
+        "where MediaPipe sees the hand, the forearm and hand take the palm's twist at once, "
+        "noise included.",
     )
     parser.add_argument(
         "--resume",
