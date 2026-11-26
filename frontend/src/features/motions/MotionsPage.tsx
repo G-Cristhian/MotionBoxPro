@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStudio } from '@/app/StudioProvider'
 import { MotionCard } from '@/components/ui/MotionCard'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
@@ -6,7 +6,11 @@ import { PlusIcon, SearchIcon } from '@/components/ui/Icons'
 
 /** Every motion across all projects. A motion is one skeleton built from 2 to 4 recordings. */
 export function MotionsPage() {
-  const { motions } = useStudio()
+  const { motions, refreshMotions } = useStudio()
+  // the cards show each motion's status, which may have changed since the list was loaded
+  useEffect(() => {
+    void refreshMotions()
+  }, [refreshMotions])
   const [dialog, setDialog] = useState(false)
   const [searchBox, setSearchBox] = useState('');
 

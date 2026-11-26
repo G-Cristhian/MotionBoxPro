@@ -3,7 +3,7 @@
 // Needs `tsc -p tsconfig.main.json` first (npm test and the pytest fixture both run it).
 //
 //   node test/harness.cjs replay < doc.json
-//       doc = {videos: [...], lines: [{text, stderr}], exitCode}
+//       doc = {videos: [...], jobs (optional), lines: [{text, stderr}], exitCode}
 //       Feeds the lines through the ProgressTracker as runPipeline would and prints
 //       {progress: [...], result: {...}}.
 //
@@ -17,7 +17,7 @@ const { resolvePython, runPipeline } = require('../dist/main/main/pipeline.js')
 
 function replay() {
   const doc = JSON.parse(readFileSync(0, 'utf8'))
-  const tracker = new ProgressTracker(doc.videos)
+  const tracker = new ProgressTracker(doc.videos, doc.jobs)
   const progress = []
   for (const { text, stderr } of doc.lines) {
     const p = tracker.feed(text, Boolean(stderr))

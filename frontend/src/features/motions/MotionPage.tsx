@@ -1,14 +1,9 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
-import {
-  AlertIcon,
-  ExportIcon,
-  InfoIcon,
-  PauseIcon,
-  PlayIcon,
-} from '@/components/ui/Icons'
-import { rigParts } from '@/lib/data'
+import { useStudio } from '@/app/StudioProvider'
+import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
+import { isNotFound } from '@/lib/django'
 import {
   getMotion,
   loadVersionBvh,
@@ -17,11 +12,13 @@ import {
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
+  type ExportFormat,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
+import { ExportPanel } from './ExportPanel'
+import { LIMBS } from './limbs'
+import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
-import type { Source } from '@/types'
-import { SOURCE_COLOR } from '@/features/projects/SkeletonViewport'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
 import type { ViewerState } from '@/features/viewer/viewerState'
 import '@/features/projects/projects.css'
@@ -30,12 +27,6 @@ import '@/features/projects/projects.css'
 const MotionViewport = lazy(() =>
   import('@/features/viewer/MotionViewport').then((m) => ({ default: m.MotionViewport })),
 )
-
-const LEGEND: { source: Source; label: string }[] = [
-  { source: 'suit', label: 'Suit-driven' },
-  { source: 'ai', label: 'AI-inferred' },
-  { source: 'review', label: 'Needs review' },
-]
 
 /** One camera's device line under its recording: its size and frame rate, as far as the recording knows them. */
 function cameraSpec(r: ApiMotionRecording) {
@@ -63,15 +54,17 @@ function waitingMessage(position: number) {
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
+  const { refreshRecordings } = useStudio()
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
-  const [missing, setMissing] = useState(false)
+  // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
+  const [loadError, setLoadError] = useState<{ notFound: boolean; message: string } | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [addingRecording, setAddingRecording] = useState(false)
-  // processing settings for the next version; not wired to the pipeline yet
-  const [source, setSource] = useState<'pipeline' | 'manual'>('pipeline')
+  // the motion recording whose performer is being set, if any
+  const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
+  // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
-  // manual edits need a processed version to edit
-  const hasOutput = detail?.versions.some((v) => v.status === 'done') ?? false
   // once a version exists, the motion's recordings are fixed
   const locked = (detail?.versions.length ?? 0) > 0
   const [recordingError, setRecordingError] = useState<string | null>(null)
@@ -80,6 +73,8 @@ export function MotionPage() {
   const [rendering, setRendering] = useState(false)
   const [renderError, setRenderError] = useState<string | null>(null)
   const versions = detail?.versions ?? []
+  // the Export tab's format, here so it survives the tab's reset when another version is shown
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
   // the version being rendered: queued or running. The server renders one per motion at a time
   const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
@@ -111,19 +106,13 @@ export function MotionPage() {
   const heightsDiffer =
     new Set(detail?.recordings.map((r) => r.performer_height).filter((h) => h !== null)).size > 1
   const motionName = detail?.name ?? ''
-  // the transport's clock: the motion's length until a file loads
-  const take = { name: motionName, duration: '0:24' }
   const [viewer, setViewer] = useState<ViewerState>({ message: 'Loading motion…' })
-  const [tab, setTab] = useState<'rig' | 'cameras' | 'streaming' | 'export'>('rig')
-  const [selectedPart, setSelectedPart] = useState('left-forearm')
-  const [hidden, setHidden] = useState<Source[]>([])
+  // the limb picked by clicking a joint in the viewer, highlighted there; none at first
+  const [selectedPart, setSelectedPart] = useState('')
   const [playing, setPlaying] = useState(false)
   const [frozen, setFrozen] = useState(settings.freezeViewport)
   const [position, setPosition] = useState(0)
   const [motion, setMotion] = useState<MotionInfo | null>(null)
-  const [rotation, setRotation] = useState(0)
-
-  const takeName = take.name
 
   // the motion itself, with its project and the recordings it uses
   useEffect(() => {
@@ -132,7 +121,7 @@ export function MotionPage() {
     // a reload of the previous motion still on its way is no longer the newest, so it's dropped
     reloadSeq.current += 1
     setDetail(null)
-    setMissing(false)
+    setLoadError(null)
     // errors belong to the motion they came from
     setRecordingError(null)
     setRenderError(null)
@@ -144,14 +133,19 @@ export function MotionPage() {
       .then((d) => {
         if (!cancelled) setDetail(d)
       })
-      .catch(() => {
-        if (!cancelled) setMissing(true)
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadError({
+            notFound: isNotFound(err),
+            message: err instanceof Error ? err.message : "Couldn't load this motion.",
+          })
+        }
       })
 
     return () => {
       cancelled = true
     }
-  }, [motionId])
+  }, [motionId, loadAttempt])
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
@@ -315,28 +309,40 @@ export function MotionPage() {
       if (motionId === openMotion.current) setRendering(false)
     }
   }
-  const length = useMemo(() => {
-    // the loaded file's length; the mocked take length until one loads
-    if (motion) return motion.duration
-    const [m, s] = (take?.duration ?? '0:24').split(':').map(Number)
-    return m * 60 + s
-  }, [take, motion])
+  // the loaded skeleton's length. Until one loads there is nothing to play, so the transport is off
+  const length = motion?.duration ?? 0
 
   useEffect(() => setFrozen(settings.freezeViewport), [settings.freezeViewport])
 
-  // with a file loaded the 3D viewport runs the clock; this is only the fallback
+  // a different skeleton (another version, or none) starts stopped at the beginning
   useEffect(() => {
-    if (!playing || motion) return
-    const id = window.setInterval(() => {
-      setPosition((p) => (p + 1 > length ? 0 : p + 1))
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [playing, length, motion])
+    if (!viewer.src) {
+      setMotion(null)
+      setPlaying(false)
+      setPosition(0)
+    }
+  }, [viewer.src])
 
-  if (!detail && !missing) {
+  if (!detail && loadError === null) {
     return (
       <div className="page">
         <p className="page-sub">Loading motion…</p>
+      </div>
+    )
+  }
+
+  if (!detail && loadError && !loadError.notFound) {
+    return (
+      <div className="page">
+        <h1 className="page-title">Couldn't load this motion</h1>
+        <p className="page-sub" role="alert">
+          {loadError.message}
+        </p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={() => setLoadAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       </div>
     )
   }
@@ -355,7 +361,6 @@ export function MotionPage() {
     )
   }
 
-  const part = rigParts.find((p) => p.id === selectedPart)!
   const clock = (seconds: number) => {
     const n = Math.floor(seconds)
     return `${Math.floor(n / 60)
@@ -408,7 +413,9 @@ export function MotionPage() {
                   <p className="takelist__specs">
                     Cam {r.camera_slot + 1} · {cameraSpec(r)}
                   </p>
-                  <p className="takelist__name">{r.name || 'Untitled recording'}</p>
+                  <p className="takelist__name">
+                    <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                  </p>
                 </div>
               ))}
             </div>
@@ -445,20 +452,35 @@ export function MotionPage() {
 
           <section className="ws__performers">
             <p className="eyebrow">Performer height</p>
-            {renderHeight === null && (
+            {renderHeight === null && detail.recordings.length > 0 && (
               <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
-                No height yet. Set a performer or a height on a recording.
+                No height yet. Use a camera's button below to pick a performer or set a height.
               </p>
             )}
             <div className="takelist">
               {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row">
-                  <p className="takelist__name">
-                    Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
-                  </p>
-                  <p className="takelist__specs">
-                    {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
-                  </p>
+                <div key={r.uuid} className="takelist__row takelist__row--action">
+                  <div className="takelist__text">
+                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
+                    <p
+                      className="takelist__name"
+                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
+                    >
+                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
+                    </p>
+                    <p className="takelist__specs">
+                      {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
+                    </p>
+                  </div>
+                  {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
+                  <button
+                    type="button"
+                    className="takelist__action"
+                    aria-label={`${r.performer || r.performer_height !== null ? 'Change' : 'Set'} performer for Cam ${r.camera_slot + 1}`}
+                    onClick={() => setPerformerFor(r)}
+                  >
+                    {r.performer || r.performer_height !== null ? 'Change' : 'Set performer'}
+                  </button>
                 </div>
               ))}
             </div>
@@ -476,22 +498,7 @@ export function MotionPage() {
           <section id="processing">
             <p className="eyebrow">Processing</p>
             <div className="stack" style={{ gap: 12, marginTop: 10 }}>
-              <label className="field">
-                <span className="field__label">Source</span>
-                <select
-                  className="select"
-                  value={source}
-                  onChange={(e) => setSource(e.target.value as 'pipeline' | 'manual')}
-                >
-                  <option value="pipeline">Pipeline</option>
-                  <option value="manual" disabled={!hasOutput}>
-                    Manual edit
-                  </option>
-                </select>
-              </label>
-
-              {source === 'pipeline' ? (
-                <>
+              <>
                   <label className="field">
                     <span className="field__label">Pose model</span>
                     <select className="select" value={poseModel} onChange={(e) => setPoseModel(e.target.value)}>
@@ -528,18 +535,7 @@ export function MotionPage() {
                       {renderError}
                     </p>
                   )}
-                </>
-              ) : (
-                <button type="button" className="btn btn--primary" disabled title="Manual editing is not connected yet">
-                  Start editing
-                </button>
-              )}
-
-              {!hasOutput && (
-                <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
-                  Manual edit becomes available once a pipeline run has finished.
-                </p>
-              )}
+              </>
             </div>
           </section>
         </aside>
@@ -547,36 +543,20 @@ export function MotionPage() {
         {/* ---------------- viewport ---------------- */}
         <section className="ws__center">
           <div className="viewport">
-            <div className="viewport__legend">
-              {LEGEND.map((l) => (
-                <button
-                  key={l.source}
-                  className="legend"
-                  aria-pressed={!hidden.includes(l.source)}
-                  onClick={() =>
-                    setHidden((h) =>
-                      h.includes(l.source) ? h.filter((s) => s !== l.source) : [...h, l.source],
-                    )
-                  }
-                >
-                  <i style={{ background: SOURCE_COLOR[l.source] }} />
-                  {l.label}
-                </button>
-              ))}
-            </div>
-
-            <Suspense fallback={<span style={{ color: 'var(--muted-2)' }}>Loading the 3D viewer…</span>}>
+            <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
               <MotionViewport
-                parts={rigParts}
+                parts={LIMBS}
                 selectedId={selectedPart}
                 onSelect={setSelectedPart}
-                hidden={hidden}
                 playing={playing && !frozen}
                 time={position}
                 onTimeChange={setPosition}
                 onMotionLoaded={(info) => {
                   setMotion(info)
                   setPosition(0)
+                  // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
+                  // skeleton doesn't start on its own
+                  if (!info) setPlaying(false)
                 }}
                 src={viewer.src}
                 message={viewer.message}
@@ -584,11 +564,12 @@ export function MotionPage() {
               />
             </Suspense>
 
-            {frozen && (
+            {/* only once a skeleton has loaded: before that there is nothing to play */}
+            {frozen && motion && (
               <div className="viewport__frozen">
                 <span>The viewport is frozen until you press play.</span>
                 <button
-                  className="btn btn--white btn--sm"
+                  className="btn btn--primary btn--sm"
                   onClick={() => {
                     setFrozen(false)
                     setPlaying(true)
@@ -603,6 +584,7 @@ export function MotionPage() {
           <div className="transport">
             <button
               className="transport__play"
+              disabled={!motion}
               aria-label={playing ? 'Pause' : 'Play'}
               onClick={() => {
                 setFrozen(false)
@@ -611,199 +593,59 @@ export function MotionPage() {
             >
               {playing ? <PauseIcon /> : <PlayIcon />}
             </button>
-            <span className="transport__name">{takeName}</span>
+            <span className="transport__name">{motionName}</span>
             <input
               type="range"
               min={0}
               max={length}
-              step={motion ? 0.01 : 1}
+              step={0.01}
+              disabled={!motion}
               value={position}
               aria-label="Playhead"
               onChange={(e) => setPosition(Number(e.target.value))}
               style={{ flex: 1 }}
             />
-            <span className="transport__time">
-              {clock(position)} / {clock(length)}
-            </span>
+            <span className="transport__time">{motion ? `${clock(position)} / ${clock(length)}` : '--:-- / --:--'}</span>
           </div>
         </section>
 
         {/* ---------------- inspector ---------------- */}
         <aside className="ws__right">
-          <div className="tabs" role="tablist" aria-label="Inspector">
-            <button role="tab" aria-selected={tab === 'rig'} onClick={() => setTab('rig')}>
-              Rig
-            </button>
-            <button role="tab" aria-selected={tab === 'cameras'} onClick={() => setTab('cameras')}>
-              Cameras
-            </button>
-            <button role="tab" aria-selected={tab === 'streaming'} onClick={() => setTab('streaming')}>
-              Streaming
-            </button>
-            <button role="tab" aria-selected={tab === 'export'} onClick={() => setTab('export')}>
-              Export
-            </button>
-          </div>
-
-          {tab === 'rig' && (
-            <>
-              <h3 style={{ fontSize: 17 }}>Rig parts</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 4 }}>
-                Pick a part to see where its motion came from.
-              </p>
-              <div className="rigparts">
-                {rigParts.map((p) => (
-                  <button
-                    key={p.id}
-                    aria-pressed={p.id === selectedPart}
-                    onClick={() => setSelectedPart(p.id)}
-                  >
-                    {p.name}
-                    <span className="spacer" />
-                    <span className={`badge badge--${p.status}`}>
-                      {p.status === 'review' ? 'Review' : p.status === 'ai' ? 'AI' : 'Suit'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="partcard">
-                <div className="partcard__head">
-                  <h3 style={{ fontSize: 17 }}>{part.name}</h3>
-                  <span className={`badge badge--${part.status}`}>
-                    {part.status === 'review' ? 'Review' : part.status === 'ai' ? 'AI' : 'Suit'}
-                  </span>
-                </div>
-
-                <div>
-                  <p style={{ fontWeight: 700, marginBottom: 8 }}>Tracking confidence</p>
-                  <div className="row">
-                    <span className="meter">
-                      <span style={{ width: `${part.confidence}%` }} />
-                    </span>
-                    <b className="mono">{part.confidence}%</b>
-                  </div>
-                  <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 8 }}>{part.origin}</p>
-                </div>
-
-                <div>
-                  <p style={{ fontWeight: 700 }}>Rotation offset</p>
-                  <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 2 }}>
-                    Nudge this joint if it reads twisted against the video.
-                  </p>
-                  <div className="row" style={{ marginTop: 10 }}>
-                    <input
-                      className="numinput"
-                      type="number"
-                      value={rotation}
-                      aria-label="Rotation offset in degrees"
-                      onChange={(e) => setRotation(Number(e.target.value))}
-                    />
-                    <span>degrees</span>
-                  </div>
-                </div>
-
-                <div className="note">
-                  <InfoIcon />
-                  <span>
-                    <b>You can change this later</b> — edits apply to this take only and never touch
-                    the raw capture.
-                  </span>
-                </div>
-              </div>
-            </>
-          )}
-
-          {tab === 'cameras' && (
-            <div className="stack" style={{ gap: 14 }}>
-              <h3 style={{ fontSize: 17 }}>What each camera saw</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                The 2D joints the detector found in every video, at the time the transport shows. Faint bones
-                mean low confidence; a missing figure means no person was found in that frame.
-              </p>
-              <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
-                The 2D view of each camera is not connected to motion versions yet.
-              </p>
-            </div>
-          )}
-
-          {tab === 'streaming' && (
-            <div className="stack" style={{ gap: 18 }}>
-              <h3 style={{ fontSize: 17 }}>Live streaming</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                Push this rig to an engine while you record.
-              </p>
-              <label className="field">
-                <span className="field__label">Target</span>
-                <select className="select" defaultValue="unreal">
-                  <option value="unreal">Unreal Engine 5 — Live Link</option>
-                  <option value="unity">Unity — Mocap Relay</option>
-                  <option value="blender">Blender — Rokoko bridge</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label">Address</span>
-                <input className="input mono" defaultValue="192.168.1.24:14043" />
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Stream the AI-inferred parts too
-              </label>
-              <label className="check">
-                <input type="checkbox" />
-                Drop frames instead of buffering
-              </label>
-              <button className="btn btn--primary">
-                Start streaming
-              </button>
-            </div>
-          )}
-
-          {tab === 'export' && (
-            <div className="stack" style={{ gap: 18 }}>
-              <h3 style={{ fontSize: 17 }}>Export take</h3>
-              <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-                {take?.name} · {take?.duration} · 60 fps
-              </p>
-              <label className="field">
-                <span className="field__label">Format</span>
-                <select className="select" defaultValue="fbx">
-                  <option value="fbx">FBX — skeleton and animation</option>
-                  <option value="bvh">BVH — animation only</option>
-                  <option value="csv">CSV — joint positions per frame</option>
-                  <option value="glb">glTF / GLB</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label">Frame rate</span>
-                <select className="select" defaultValue="60">
-                  <option value="60">60 fps (native)</option>
-                  <option value="30">30 fps</option>
-                  <option value="24">24 fps</option>
-                </select>
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Bake the rotation offsets
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked />
-                Include parts marked “needs review”
-              </label>
-              <button className="btn btn--primary">
-                <ExportIcon />
-                Export take
-              </button>
-            </div>
+          {motionId && (
+            // keyed on the version, so a download still running for another version can't leave its
+            // message or its busy button on this one
+            <ExportPanel
+              key={current?.uuid ?? 'none'}
+              motionUuid={motionId}
+              motionName={motionName}
+              version={current}
+              latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+              format={exportFormat}
+              onFormatChange={setExportFormat}
+            />
           )}
         </aside>
       </div>
+
+      {performerFor && (
+        <PerformerDialog
+          key={performerFor.recording}
+          recordingId={performerFor.recording}
+          cameraLabel={`Cam ${performerFor.camera_slot + 1}`}
+          onSaved={reloadDetail}
+          onClose={() => setPerformerFor(null)}
+        />
+      )}
 
       {addingRecording && motionId && (
         <AddRecordingDialog
           motionId={motionId}
           inMotion={detail.recordings.map((r) => r.recording)}
-          onSaved={() => void reloadDetail('user')}
+          onSaved={() => {
+            void reloadDetail('user')
+            // the recordings list and pages show which motions each recording is in
+            void refreshRecordings()
+          }}
           onClose={() => setAddingRecording(false)}
         />
       )}

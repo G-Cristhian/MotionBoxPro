@@ -167,6 +167,9 @@ class MotionSerializer(serializers.ModelSerializer):
                     "status": v.status,
                     "error": error,
                     "log_tail": tail,
+                    "fps": v.fps,
+                    "frame_count": v.frame_count,
+                    "duration_s": v.duration_s,
                     "created_at": v.created_at.isoformat(),
                     "queue_position": line.index(v.pk) + 1 if v.pk in line else None,
                 }

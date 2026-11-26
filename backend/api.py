@@ -2,13 +2,11 @@
 HTTP API around the mocap pipeline, for the web frontend.
 
     cd backend
-    python -m pip install -r requirements-api.txt
     uvicorn api:app
 
 On Windows, in PowerShell, from backend and without activating the venv
 (docs/procedures/windows-setup.md):
 
-    .venv\\Scripts\\python.exe -m pip install -r requirements-api.txt
     .venv\\Scripts\\python.exe -m uvicorn api:app
 
 Upload 2 or more videos as a take, the pipeline runs on it in the background (one
@@ -51,10 +49,19 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from live_stream import (
+    router as live_router,
+    handle_desktop_ws,
+    handle_phone_ingest_ws,
+    start_live_broadcast,
+    shutdown_live_stream,
+)
+from live_stream.security import is_allowed_origin, is_allowed_host, is_valid_session, validate_safe_id
 
 try:
     from python_multipart.multipart import MultipartParser, parse_options_header
@@ -275,7 +282,9 @@ async def lifespan(app: FastAPI):
     jobs = app.state.queue = queue.Queue()
     dispatcher = threading.Thread(target=dispatch, args=(app.state, jobs), daemon=True)
     dispatcher.start()
+    start_live_broadcast()
     yield
+    shutdown_live_stream()
     for future in list(app.state.jobs.values()):
         future.cancel()
     jobs.put(None)
@@ -303,6 +312,44 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(live_router)
+
+
+@app.websocket("/ws/live")
+async def websocket_live_endpoint(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        await websocket.close(code=1008, reason="Forbidden host")
+        return
+    await handle_desktop_ws(websocket)
+
+
+@app.websocket("/ws/live/ingest/{session_id}/{cam_id}")
+async def websocket_live_ingest_endpoint(websocket: WebSocket, session_id: str, cam_id: str):
+    origin = websocket.headers.get("origin")
+    if not is_allowed_origin(origin):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    host = websocket.headers.get("host")
+    if not is_allowed_host(host):
+        await websocket.close(code=1008, reason="Forbidden host")
+        return
+    token = websocket.query_params.get("token")
+    if not is_valid_session(session_id, token=token):
+        await websocket.close(code=1008, reason="Invalid or inactive session_id")
+        return
+    try:
+        validate_safe_id(cam_id, field_name="cam_id")
+    except ValueError:
+        await websocket.close(code=1008, reason="Invalid cam_id")
+        return
+    name = websocket.query_params.get("name")
+    await handle_phone_ingest_ws(websocket, session_id, cam_id, name=name)
 
 
 def submit(take_id: str, video_paths: list[str], height_m: float) -> None:
