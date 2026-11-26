@@ -1,6 +1,6 @@
 """
 The two plans and their limits. Silver is free. Gold is $2.99 a month, but nothing is charged:
-the card is only checked for a valid number and expiry date (see card.py) and is never stored.
+the card is only checked for a valid number and expiry date (see serializers.py) and is never stored.
 """
 
 from django.db import models

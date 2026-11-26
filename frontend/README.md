@@ -42,6 +42,7 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Export panel. |
 | `/motions` | — | Every motion across all projects. |
 | `/recordings` | — | The user's recordings, with **Upload recording**. `/recordings/:recordingId` plays one. `/recordings/new` and `/record` redirect to `/recordings` (recording in the browser isn't built). |
+| `/profile` | — | The user's plan (Silver or Gold), its limits and the storage used; switch plan. |
 | `/settings/:section` | 8 | Settings: `accessibility`, the screen in the deck. Any other section opens it too. |
 
 Every route except `/`, `/stream/cam` and the auth pages needs a logged-in user. Anything not routed falls through to a friendly not-found page.
