@@ -45,6 +45,14 @@ class MotionListCreateView(OwnMotionsMixin, generics.ListCreateAPIView):
 
         return super().list(request, *args, **kwargs)
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # the list shows no failed render's log lines, so it does not read the logs (serializers.py)
+        if self.request.method == "GET":
+            context["list"] = True
+
+        return context
+
 
 class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
     """GET one of the logged-in user's motions, with its projects, cameras, performers and versions."""

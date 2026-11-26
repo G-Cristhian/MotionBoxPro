@@ -1,12 +1,13 @@
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Case, Max, TextField, Value, When
+from django.db.models.functions import Right
 from rest_framework import serializers
 
 from motionboxpro.apps.projects.models import Project, ProjectMotion
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
-from .rendering import fail_stale_renders
+from .rendering import ERROR_LIMIT, LOG_TAIL_WINDOW, cap, fail_stale_renders, log_tail, path_replacements, remove_paths
 
 # Camera slots run 0 to 3, so a motion has at most four cameras (see MotionRecording.camera_slot)
 MIN_CAMERAS = 2
@@ -120,9 +121,20 @@ class MotionSerializer(serializers.ModelSerializer):
         return {"height_m": link.recording.effective_height, "camera_slot": link.camera_slot}
 
     def get_versions(self, obj):
-        # only the small fields below are read, so the big outputs of each version (megabytes per
-        # take) stay in the database: motion pages and the polls during a render load quickly
-        versions = list(obj.versions.order_by("number").defer("out3d", "bvh", "log", "calibration", "metrics"))
+        # this runs on every motion list and every 2-second poll: the large outputs are not read, and of a
+        # failed version's log only the end, which is all log_tail looks at (one character more says it was cut).
+        # The motion list shows no log lines, so it reads no log at all (MotionListCreateView sets "list")
+        with_tail = not self.context.get("list")
+        versions = obj.versions.order_by("number").defer("out3d", "bvh", "calibration", "metrics", "log")
+        if with_tail:
+            versions = versions.annotate(
+                log_end=Case(
+                    When(status=MotionVersion.Status.FAILED, then=Right("log", LOG_TAIL_WINDOW + 1)),
+                    default=Value(""),
+                    output_field=TextField(),
+                )
+            )
+        versions = list(versions)
         # a version waiting for a render slot gets its place in the server-wide line, 1 = next to start.
         # The line is only read when this motion has a version in it
         line = []
@@ -133,23 +145,36 @@ class MotionSerializer(serializers.ModelSerializer):
                 .values_list("pk", flat=True)
             )
 
-        return [
-            {
-                "uuid": str(v.uuid),
-                "number": v.number,
-                "source": v.source,
-                "label": v.label,
-                "pose_model": v.pose_model,
-                "status": v.status,
-                "error": v.error,
-                "fps": v.fps,
-                "frame_count": v.frame_count,
-                "duration_s": v.duration_s,
-                "created_at": v.created_at.isoformat(),
-                "queue_position": line.index(v.pk) + 1 if v.pk in line else None,
-            }
-            for v in versions
-        ]
+        # a failed version also shows the last lines the pipeline printed, without server paths or tracebacks
+        replacements = None
+        result = []
+        for v in versions:
+            error, tail = v.error, []
+            if v.status == MotionVersion.Status.FAILED:
+                if replacements is None:
+                    replacements = path_replacements(v)
+                # renders saved before paths were removed (rendering.py) are cleaned here too
+                error = cap(remove_paths(v.error, replacements), ERROR_LIMIT)
+                if with_tail:
+                    tail = log_tail(v.log_end or "", replacements)
+            result.append(
+                {
+                    "uuid": str(v.uuid),
+                    "number": v.number,
+                    "source": v.source,
+                    "label": v.label,
+                    "pose_model": v.pose_model,
+                    "status": v.status,
+                    "error": error,
+                    "log_tail": tail,
+                    "fps": v.fps,
+                    "frame_count": v.frame_count,
+                    "duration_s": v.duration_s,
+                    "created_at": v.created_at.isoformat(),
+                    "queue_position": line.index(v.pk) + 1 if v.pk in line else None,
+                }
+            )
+        return result
 
     def create(self, validated_data):
         project = validated_data.pop("project", None)

@@ -184,7 +184,12 @@ export function MotionPage() {
   const currentNumber = current?.number
   const currentStatus = current?.status
   const currentError = current?.error
+  // joined, so a reload that brings the same lines does not count as a change (and reload the skeleton)
+  const currentLog = current?.log_tail?.join('\n') ?? ''
   const currentQueuePosition = current?.queue_position ?? null
+  // the lost connection changes only what a render still going shows; a finished skeleton, or a failed
+  // render's reason, stays as it is (it used to be reloaded, and replaced by a load error, while lost)
+  const lostWhilePending = lost && currentStatus !== undefined && currentStatus !== 'done' && currentStatus !== 'failed'
   useEffect(() => {
     if (!motionId) return
     if (currentNumber === undefined || currentStatus === undefined) {
@@ -192,12 +197,19 @@ export function MotionPage() {
       return
     }
     if (currentStatus === 'failed') {
-      setViewer({ message: `The render failed: ${currentError || 'unknown error'}` })
+      const details = currentLog ? currentLog.split('\n') : undefined
+      let message = `The render failed.\n${currentError}`
+      if (!currentError) {
+        message = details
+          ? 'The render failed without giving a reason. The details below show how far it got.'
+          : 'The render failed without giving a reason, and printed nothing before it stopped.'
+      }
+      setViewer({ message, details })
       return
     }
     if (currentStatus !== 'done') {
       // with the connection lost the render's progress is unknown, so the page reads as not busy
-      if (lost) setViewer({ message: 'Start rendering to see the skeleton here.' })
+      if (lostWhilePending) setViewer({ message: 'Start rendering to see the skeleton here.' })
       else if (currentStatus === 'running') setViewer({ message: 'Rendering…' })
       else if (currentQueuePosition) setViewer({ message: waitingMessage(currentQueuePosition) })
       else setViewer({ message: 'Queued…' })
@@ -224,12 +236,12 @@ export function MotionPage() {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [motionId, currentNumber, currentStatus, currentError, currentQueuePosition, motionName, lost])
+  }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, motionName, lostWhilePending])
 
   // while a render runs, the motion is asked for again until it has finished. The lost-connection
   // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
   // retried on the next tick. A render that comes back failed needs no banner; the viewer already
-  // says "The render failed: …"
+  // says "The render failed." and why
   useEffect(() => {
     if (!runningUuid || lost) return
     // a fresh window each time polling starts or resumes
@@ -548,6 +560,7 @@ export function MotionPage() {
                 }}
                 src={viewer.src}
                 message={viewer.message}
+                details={viewer.details}
               />
             </Suspense>
 

@@ -65,7 +65,9 @@
 
 .motionview__message {
   position: absolute;
-  inset: 0 16px 60px;
+  /* below the page's legend chips (projects.css, .viewport__legend: 16px down, one row), so a long message
+     scrolled to its top is not read through them; above the viewer's own bottom row */
+  inset: 60px 16px 60px;
   display: grid;
   place-items: center;
   text-align: center;
@@ -74,6 +76,46 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+/* the message's own text takes clicks, so a failure's reason can be selected and copied; the empty
+   space around it still lets the viewport be dragged */
+.motionview__text {
+  pointer-events: auto;
+  user-select: text;
+  cursor: text;
+  /* a long reason with its details open can be taller than the viewer: it scrolls instead of being cut
+     off, and stays centred while it fits */
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* a failed render's log lines */
+.motionview__details {
+  margin: 12px auto 0;
+  max-width: min(720px, 100%);
+  text-align: left;
+  font-size: calc(13px * var(--font-scale));
+}
+
+.motionview__details summary {
+  cursor: pointer;
+  text-align: center;
+}
+
+.motionview__details pre {
+  margin: 8px 0 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: var(--font-mono);
+  font-size: calc(12px * var(--font-scale));
+  white-space: pre-wrap;
+  user-select: text;
 }
 
 .motionview__drop {

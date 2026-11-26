@@ -215,11 +215,97 @@ def test_a_damaged_cached_model_says_which_files_to_delete(tmp_path, monkeypatch
 
 
 def test_other_failures_alike_do_not_say_to_delete_models(tmp_path, monkeypatch):
-    # a crashed worker pool fails every video with one text too; deleting the models would not help
-    error = RuntimeError("A process in the process pool was terminated abruptly")
+    # one error for every video that is not a damaged model: the setup advice, not the delete advice
+    error = RuntimeError("onnxruntime could not find a provider")
     _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
     assert "Every video failed the same way" in message
     assert "DELETE-ADVICE" not in message
+
+
+@pytest.mark.parametrize("error, said", [
+    (MemoryError(), "The computer ran out of memory while detecting"),
+    (MemoryError("Unable to allocate 1.2 GiB for an array with shape (1800, 1080, 1920) and data type uint8"),
+     "The computer ran out of memory while detecting"),
+    (OSError(28, "No space left on device"), "The computer ran out of disk space while detecting"),
+    (OSError(122, "Disk quota exceeded"), "The computer ran out of disk space while detecting"),
+    (RuntimeError("[WinError 112] There is not enough space on the disk"), "The computer ran out of disk space while detecting"),
+])
+def test_running_out_of_memory_or_disk_is_not_blamed_on_the_setup(tmp_path, monkeypatch, error, said):
+    # memory or disk running out fails every video the same way too, but the setup is fine; the advice says
+    # which ran out, so the person frees the right one
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
+    last = message.splitlines()[-1]
+    assert "Every video failed the same way" not in last
+    assert "the cause is the setup" not in last
+    assert "DELETE-ADVICE" not in last and "Check the files" not in last
+    assert said in last
+    assert "memory or disk" not in last
+    if "disk" in said:
+        assert "memory" not in last and "--jobs 1" not in last
+    else:
+        assert "--jobs 1" in last
+
+
+def test_a_worker_that_died_without_a_word_gets_hedged_advice(tmp_path, monkeypatch):
+    # most often memory, but a native crash (no AVX, a broken onnxruntime) looks the same, and that is the setup
+    error = RuntimeError("A process in the process pool was terminated abruptly while the future was running")
+    _, message = rtmpose_run(tmp_path, monkeypatch, lambda mode: ["det.onnx", "pose.onnx"], error=error)
+    last = message.splitlines()[-1]
+    assert "Every video failed the same way" not in last
+    assert "neither the setup nor the videos" not in last
+    assert "Most often the computer did not have enough memory" in last
+    assert "If it keeps happening with plenty of memory free, the cause is most likely the setup" in last
+
+
+def _two_videos_failing(tmp_path, monkeypatch, errors):
+    def fake_detect(video_path, model_path, detector="mediapipe"):
+        raise errors[Path(video_path).name]
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1)
+    return str(info.value).splitlines()[-1]
+
+
+def test_a_worker_lost_beside_a_memory_error_is_memory(tmp_path, monkeypatch):
+    # a worker killed for memory breaks the pool for the other video: one MemoryError, one broken pool
+    from concurrent.futures.process import BrokenProcessPool
+
+    last = _two_videos_failing(tmp_path, monkeypatch, {
+        "cam0.mp4": MemoryError(),
+        "cam1.mp4": BrokenProcessPool("A process in the process pool was terminated abruptly"),
+    })
+    assert "The computer ran out of memory while detecting" in last
+
+
+def test_memory_and_disk_both_running_out_says_both(tmp_path, monkeypatch):
+    last = _two_videos_failing(tmp_path, monkeypatch, {
+        "cam0.mp4": MemoryError(),
+        "cam1.mp4": OSError(28, "No space left on device"),
+    })
+    assert "ran out of memory or disk space" in last and "--jobs 1" in last
+
+
+def test_one_video_out_of_memory_says_the_others_are_saved(tmp_path, monkeypatch):
+    def fake_detect(video_path, model_path, detector="mediapipe"):
+        if Path(video_path).name == "cam1.mp4":
+            raise MemoryError()
+        return make_keypoints(camera_id="cam0", video_path=video_path)
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4"):
+        (tmp_path / name).write_bytes(b"x")
+        videos.append(str(tmp_path / name))
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(tmp_path / "out" / "out3d.json"), model_path="unused", jobs=1)
+    last = str(info.value).splitlines()[-1]
+    assert last.startswith("Detection failed for 1 of 2 video(s): cam1.mp4.")
+    assert "The computer ran out of memory while detecting" in last and "--resume" in last
 
 
 def test_one_video_with_a_damaged_model_still_says_which_files_to_delete(tmp_path, monkeypatch):
@@ -300,3 +386,34 @@ def test_a_damaged_model_on_some_videos_and_another_error_on_others_gets_no_dele
                          detector="rtmpose")
     assert "DELETE-ADVICE" not in str(info.value)
     assert "Check the files" in str(info.value).splitlines()[-1]
+
+
+def test_an_error_naming_both_disk_and_memory_is_the_disk():
+    # a full disk can make a later step fail for memory too; the disk is then the thing to free
+    error = "MemoryError: Cannot allocate memory while writing: OSError: [Errno 28] No space left on device"
+    assert run_pipeline._resource_kind(error) == "disk"
+    assert run_pipeline._resource_kind("MemoryError: ") == "memory"
+    assert run_pipeline._resource_kind("BrokenProcessPool: terminated abruptly") == "worker"
+    assert run_pipeline._resource_kind("KeyError: 'x'") is None
+
+
+
+@pytest.mark.parametrize("error, kind", [
+    ("OSError: [WinError 1455] The paging file is too small for this operation to complete", "memory"),
+    ("OSError: [WinError 1455] Le fichier de pagination est insuffisant", "memory"),
+    ("RuntimeError: Failed to allocate memory for requested buffer of size 2073600", "memory"),
+    ("OSError: [WinError 112] Espace insuffisant sur le disque", "disk"),
+    ("OSError: There is not enough space on the disk", "disk"),
+])
+def test_windows_memory_and_disk_words_are_read_in_the_pipeline(error, kind):
+    assert run_pipeline._resource_kind(error) == kind
+
+
+def test_disk_and_a_lost_worker_say_both(tmp_path, monkeypatch):
+    from concurrent.futures.process import BrokenProcessPool
+
+    last = _two_videos_failing(tmp_path, monkeypatch, {
+        "cam0.mp4": OSError(28, "No space left on device"),
+        "cam1.mp4": BrokenProcessPool("A process in the process pool was terminated abruptly"),
+    })
+    assert "ran out of memory or disk space" in last

@@ -30,6 +30,8 @@ interface Props {
   src?: MotionSource
   /** shown in the middle of the viewport while no motion is loaded */
   message?: string
+  /** shown under the message in a collapsed "Details" */
+  details?: string[]
 }
 
 export interface MotionSource {
@@ -69,7 +71,7 @@ class ViewerErrorBoundary extends Component<{ children: ReactNode }, { error: st
  * replaces whatever is shown (public/samples/sample_take.bvh is a test file).
  */
 export function MotionViewport(props: Props) {
-  const { onMotionLoaded, src, message } = props
+  const { onMotionLoaded, src, message, details } = props
   const [motion, setMotion] = useState<Motion | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState<string | null>(null)
@@ -203,7 +205,22 @@ export function MotionViewport(props: Props) {
         </label>
       </div>
 
-      {!motion && !loading && message && <div className="motionview__message">{message}</div>}
+      {/* always there, so a screen reader announces a new message (a failed render) without moving focus */}
+      <div className="motionview__message" role="status">
+        {!motion && !loading && message && (
+          <div className="motionview__text">
+            {message}
+            {details && details.length > 0 && (
+              <details className="motionview__details">
+                <summary>Details</summary>
+                <pre tabIndex={0} role="region" aria-label="Last lines the render printed">
+                  {details.join('\n')}
+                </pre>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
       {error && (
         <div className="motionview__error" role="alert">
           {error}
