@@ -15,6 +15,7 @@ import {
 
 import { CameraFeedTile } from './CameraFeedTile'
 import { LiveSpatialViewport } from './LiveSpatialViewport'
+import { isDialogOpen } from '@/components/ui/Modal'
 import { AddCameraModal } from './AddCameraModal'
 import { CameraSyncModal } from './CameraSyncModal'
 import { useClapDetector } from './useClapDetector'
@@ -307,10 +308,15 @@ export function StreamingPage() {
     }
   }, [startRecording, stopRecording])
 
+  // a clap while a dialog is open (Add Cameras, camera sync) doesn't start or stop a take behind it
+  const onClapOutsideDialogs = useCallback(() => {
+    if (!isDialogOpen()) toggleRecording()
+  }, [toggleRecording])
+
   // Hybrid Clap Detector hook
   const { audioArmed, audioLevel } = useClapDetector({
     enabled: clapEnabled,
-    onClap: toggleRecording,
+    onClap: onClapOutsideDialogs,
     landmarks2D: primaryLandmarks,
   })
 
@@ -318,6 +324,8 @@ export function StreamingPage() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return
+      // a key pressed in an open dialog (Add Cameras, camera sync) belongs to the dialog, not the take
+      if (isDialogOpen()) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       if (e.key === 'r' || e.key === 'R') {
         e.preventDefault()

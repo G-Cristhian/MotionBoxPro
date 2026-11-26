@@ -472,8 +472,12 @@ export function MotionPage() {
             <div className="takelist">
               {detail.recordings.map((r) => (
                 <div key={r.uuid} className="takelist__row takelist__row--action">
-                  <div>
-                    <p className="takelist__name">
+                  <div className="takelist__text">
+                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
+                    <p
+                      className="takelist__name"
+                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
+                    >
                       Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
                     </p>
                     <p className="takelist__specs">

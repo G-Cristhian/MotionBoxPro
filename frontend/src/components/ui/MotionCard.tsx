@@ -10,6 +10,7 @@ export function MotionCard({ motion }: { motion: Motion }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
 
   // a click anywhere else closes the menu
   useEffect(() => {
@@ -36,6 +37,7 @@ export function MotionCard({ motion }: { motion: Motion }) {
       <div className="mcard-menu" ref={menuRef}>
         <button
           type="button"
+          ref={menuButtonRef}
           className="mcard-menu__btn"
           aria-label={`Actions for ${motion.name}`}
           aria-haspopup="menu"
@@ -51,6 +53,9 @@ export function MotionCard({ motion }: { motion: Motion }) {
               role="menuitem"
               onClick={() => {
                 setMenuOpen(false)
+                // the menu item goes away with the menu, so the Actions button is what the dialog
+                // returns focus to when it closes
+                menuButtonRef.current?.focus()
                 setAdding(true)
               }}
             >
