@@ -4,9 +4,14 @@
 # Three jobs, the same commands the docs give (docs/procedures/mac-setup.md,
 # desktop/README.md, frontend/README.md):
 #   backend   pytest in backend/, including the `desktop` tests that drive the
-#             desktop tester's compiled code with Node against the real pipeline
-#   desktop   the tester's own unit tests and typecheck
+#             desktop tester's compiled code with Node against the real pipeline,
+#             then the Django app tests (manage.py test) on a throwaway SQLite DB,
+#             both under coverage (backend/.coveragerc); the table goes in the run's summary
+#   desktop  the tester's own unit tests (with Node's coverage table) and typecheck
 #   frontend  typecheck and production build
+#
+# Coverage is a map of the code no test runs, not a score: there is no minimum
+# percentage, so a low number never fails a job.
 name: CI
 
 on:
@@ -42,12 +47,12 @@ jobs:
           python-version: "3.12"   # what the project pins (docs/procedures/mac-setup.md)
           cache: pip
           cache-dependency-path: |
-            backend/mocap_pipeline/requirements.txt
-            backend/requirements-api.txt
+            backend/requirements.txt
       # MediaPipe needs these OpenGL/EGL libraries on Linux without a desktop
       # (backend/mocap_pipeline/README.md, Running).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2 libgl1
-      - run: python -m pip install -r mocap_pipeline/requirements.txt -r requirements-api.txt pytest
+      # coverage: pinned to the version the settings were tested with (patch = subprocess needs 7.10 or later)
+      - run: python -m pip install -r requirements.txt pytest coverage==7.17.4
       # Node and desktop/node_modules let tests/test_desktop_tester.py run instead of skipping.
       - uses: actions/setup-node@v4
         with:
@@ -56,7 +61,49 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
         working-directory: desktop
-      - run: python -m pytest tests -q -rs
+      - id: pytest
+        run: python -m coverage run -m pytest tests -q -rs
+      # The steps below also run when that one has failing tests (but not when it never ran),
+      # so one failure does not hide the rest of the results or the coverage table.
+      # The Django apps' tests (motionboxpro/apps/*/tests.py) use Django's own
+      # runner, not pytest, so they need their own step. Only the Django
+      # packages and psutil (the render queue reads free memory with it) are
+      # taken from requirements.txt (at its pinned versions); the rest of that
+      # file is the pipeline, already installed above.
+      - id: django-packages
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        run: python -m pip install $(grep -iE '^(django|psutil)' requirements.txt)
+      - name: Django tests
+        if: ${{ !cancelled() && steps.django-packages.outcome == 'success' }}
+        # settings.py reads these from the environment (or backend/.env, which
+        # CI doesn't have). SQLite keeps the job free of a database service.
+        env:
+          SECRET_KEY: ci-only-not-secret
+          DATABASE_ENGINE: django.db.backends.sqlite3
+          DATABASE_NAME: ci.sqlite3
+          DATABASE_USER: ""
+          DATABASE_PASSWORD: ""
+          DATABASE_HOST: ""
+          DATABASE_PORT: ""
+          ENVIRONMENT: development
+          ALLOWED_HOSTS: localhost,127.0.0.1
+          CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+          CSRF_TRUSTED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+          FRONTEND_URL: http://localhost:5173
+        run: python -m coverage run manage.py test motionboxpro -v 2
+      - name: Coverage report
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        run: |
+          python -m coverage combine -q
+          python -m coverage report
+          {
+            echo '### Backend coverage'
+            echo
+            echo 'Lines and branches the tests run: a map of untested code, not a target (no minimum).'
+            echo 'Missing lists the lines no test ran (a-b is a range of lines; a->b is a branch from line a to line b that no test took).'
+            echo
+            python -m coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
 
   desktop:
     name: Desktop tester (unit tests + typecheck)
@@ -73,7 +120,23 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
-      - run: npm test
+      # shell: bash turns on pipefail, so a failing test still fails the job through tee
+      - id: unit
+        run: npm run test:coverage 2>&1 | tee test-output.txt
+        shell: bash
+      - name: Coverage report
+        if: ${{ !cancelled() && (steps.unit.outcome == 'success' || steps.unit.outcome == 'failure') }}
+        run: |
+          {
+            echo '### Desktop coverage'
+            echo
+            echo 'Only the files the unit tests load (not the Electron window code); no minimum.'
+            echo 'Line numbers are in the compiled files under `dist/`, a few lines off from `src/`.'
+            echo
+            echo '```'
+            sed -n '/start of coverage report/,/end of coverage report/p' test-output.txt | sed -E 's/^(ℹ|#) ?//'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: npm run typecheck
 
   frontend:

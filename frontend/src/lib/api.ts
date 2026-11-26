@@ -2,7 +2,7 @@
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '')
 
-export type TakeStatus = 'queued' | 'running' | 'done' | 'failed'
+export type TakeStatus = 'queued' | 'recording' | 'recorded' | 'running' | 'done' | 'failed'
 export type TakeStage = 'detecting' | 'calibrating' | 'triangulating' | 'writing'
 
 /** A take record as the API returns it (status.json in the take's folder). */
@@ -22,7 +22,7 @@ export interface Take {
 /** Thrown when the API can't be reached at all (not running, wrong URL, blocked by CORS). */
 export class ApiUnreachableError extends Error {
   constructor() {
-    super(`Can't reach the API at ${API_URL}`)
+    super('Something went wrong. Try again.')
     this.name = 'ApiUnreachableError'
   }
 }

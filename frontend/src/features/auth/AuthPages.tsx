@@ -100,7 +100,6 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const { register, user } = useAuth()
-  const navigate = useNavigate()
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
@@ -108,6 +107,8 @@ export function RegisterPage() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Set once the server has answered: the same answer for a new email and a taken one
+  const [sent, setSent] = useState<string | null>(null)
 
   if (user) return <Navigate to="/projects" replace />
 
@@ -121,13 +122,20 @@ export function RegisterPage() {
     setBusy(true)
     setError(null)
     try {
-      await register({ email, password, first_name: firstName, last_name: lastName })
-      navigate('/projects', { replace: true })
+      setSent(await register({ email, password, first_name: firstName, last_name: lastName }))
     } catch (err) {
       setError(messageOf(err))
     } finally {
       setBusy(false)
     }
+  }
+
+  if (sent !== null) {
+    return (
+      <AuthLayout title="Check your email" footer={<Link to="/login">Back to log in</Link>}>
+        <p className="auth__footer" style={{ marginTop: 0 }}>{sent}</p>
+      </AuthLayout>
+    )
   }
 
   return (

@@ -1,7 +1,9 @@
 # Live motion capture: someone walks in and the skeleton moves at once
 
-Status: idea noted 2026-10-19, not designed, not scheduled. Written so the
-question is not lost; nothing here is a commitment.
+Status: in scope since 2026-11-16 (team decision, decisions sheet D-103, which
+replaces the "out of scope this semester" line in D-062). The first version
+arrives with PR #150. The plan below was written on 2026-10-19, before that
+decision, and is kept as background.
 
 ## The wish
 
