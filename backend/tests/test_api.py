@@ -8,11 +8,13 @@ a queued take, refusing to delete a running one, the result and metrics
 routes, and the restart recovery that marks interrupted takes failed.
 """
 import json
+import queue
 import threading
 import time
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -35,6 +37,10 @@ class ThreadExecutor:
     def __init__(self, break_first: bool = False):
         self.break_first = break_first
         self.submitted = 0
+        self.threads = []
+        # submit runs on the dispatcher thread and shutdown on the server's, possibly at the same moment
+        self.lock = threading.Lock()
+        self.closed = False
 
     def submit(self, fn, *args):
         self.submitted += 1
@@ -48,11 +54,25 @@ class ThreadExecutor:
             except BaseException as e:  # pragma: no cover - surfaced through the future
                 future.set_exception(e)
 
-        threading.Thread(target=work, daemon=True).start()
+        with self.lock:
+            if self.closed:
+                # as ProcessPoolExecutor does after shutdown
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            thread = threading.Thread(target=work, daemon=True)
+            thread.start()
+            self.threads.append(thread)
         return future
 
     def shutdown(self, wait=False, cancel_futures=False):
-        pass
+        # The server is stopping. The real pool's worker process is killed then (api.stop_workers), so
+        # nothing of a take outlives its server. A thread can't be killed, so wait for it instead: a take
+        # still running into the next test would swap sys.stdout (run_take's LogWriter) under that
+        # test's take, which then writes to a closed log. Gated runs must have their gate set by now
+        with self.lock:
+            self.closed = True
+            threads = list(self.threads)
+        for thread in threads:
+            thread.join(timeout=15)
 
 
 def fake_run(video_paths, out_path, performer_height_m=None, calibration_path=None, recalibrate=False, **kw):
@@ -285,6 +305,42 @@ def test_takes_run_one_at_a_time_and_a_queued_take_can_be_cancelled(output_dir, 
         assert client.get("/takes").json() == []
 
 
+def test_a_dispatcher_only_serves_the_queue_it_was_started_with(output_dir, monkeypatch):
+    # a server stops while its take still runs, and the next one starts in the same process (as each
+    # test here does), replacing state.queue: the old dispatcher must stop, not run the new server's takes
+    gate = threading.Event()
+    monkeypatch.setattr(api, "run", gated_run(gate))
+    old_jobs, new_jobs = queue.Queue(), queue.Queue()
+    state = SimpleNamespace(executor=ThreadExecutor(), queue=old_jobs)
+    dispatcher = threading.Thread(target=api.dispatch, args=(state, old_jobs), daemon=True)
+    dispatcher.start()
+
+    def job(n):
+        folder = output_dir / f"20261016-00000{n}-abcd"
+        folder.mkdir(parents=True)
+        api.write_status(folder, {"id": folder.name, "status": "queued"})
+        return folder, Future(), (str(folder), ["cam0.mp4", "cam1.mp4"], 1.75)
+
+    first_folder, first, first_args = job(1)
+    old_jobs.put((first, first_args))
+    deadline = time.time() + 5
+    while api.read_status(first_folder)["status"] != "running" and time.time() < deadline:
+        time.sleep(0.01)
+
+    old_jobs.put(None)          # the old server stops...
+    state.queue = new_jobs      # ...and a new one starts
+    later_folder, later, later_args = job(2)
+    new_jobs.put((later, later_args))
+    gate.set()
+
+    dispatcher.join(timeout=5)
+    assert not dispatcher.is_alive()
+    assert first.done()
+    assert not later.running() and not later.done()     # left for the new server's own dispatcher
+    assert api.read_status(later_folder)["status"] == "queued"
+    state.executor.shutdown()
+
+
 def test_delete_many_reports_each_outcome(client):
     done = upload(client).json()["id"]
     wait_for(client, done)
@@ -336,3 +392,24 @@ def test_status_file_is_written_atomically(output_dir):
     assert api.read_status(folder)["status"] == "running"
     (folder / "status.json").write_text("{not json")
     assert api.read_status(folder) is None
+
+
+def test_a_take_ending_after_a_restart_leaves_the_next_servers_jobs_alone(output_dir):
+    # a take's done callback must only touch its own server's jobs: take ids repeat across servers in
+    # these tests, and an old take removing the new server's entry made that queued take impossible to
+    # cancel (DELETE answered 409) and left it out of the cancel at shutdown
+    state = api.app.state
+    saved = {name: getattr(state, name, None) for name in ("jobs", "queue")}
+    try:
+        state.jobs, state.queue = {}, queue.Queue()
+        api.submit("20261016-000001-abcd", ["cam0.mp4", "cam1.mp4"], 1.75)
+        old_future, _ = state.queue.get()
+
+        next_servers_future = Future()
+        state.jobs = {"20261016-000001-abcd": next_servers_future}   # the next server, same take id
+        old_future.set_running_or_notify_cancel()
+        old_future.set_result(None)                                   # the old server's take ends now
+        assert state.jobs == {"20261016-000001-abcd": next_servers_future}
+    finally:
+        for name, value in saved.items():
+            setattr(state, name, value)

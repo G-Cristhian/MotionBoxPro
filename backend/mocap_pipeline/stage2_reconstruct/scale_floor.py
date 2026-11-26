@@ -123,7 +123,7 @@ def make_metric(rig: CameraRig, pose: Pose3D, performer_height_m: float,
                 rescale: bool = True) -> CameraRig:
     """
       1. Scale every camera's t by scale_factor_from_height (skipped with
-         rescale=False, e.g. a ChArUco board calibration already in metres).
+         rescale=False, for a rig already in metres).
       2. Build the rotation that maps the floor normal to +Y (Z towards
          camera 0, X to its right) and the translation that puts the floor
          at Y = 0, under the middle of the performer's footprint.

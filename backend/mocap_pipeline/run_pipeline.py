@@ -21,11 +21,15 @@ backends (api.py, motionboxpro) call run() rather than repeat this logic.
 
 from __future__ import annotations
 import argparse
+import errno
 import multiprocessing
 import os
+import socket
+import ssl
 import sys
 import threading
 import time
+import urllib.error
 import numpy as np
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -33,7 +37,8 @@ from pathlib import Path
 from . import config, io, metrics
 from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
-                                        check_rtmpose_device, joints_provided)
+                                        check_rtmpose_device, joints_provided, prefetch_rtmpose_models,
+                                        rtmpose_cache_dir, rtmpose_damaged_model_advice)
 from .stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from .stage3_rig import bvh_writer, rotations, skeleton
 from .joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
@@ -98,55 +103,49 @@ def camera_intrinsics(keypoints, video_paths, types, fovs):
     return intrinsics
 
 
-def calibrate_cameras(
-    keypoints, video_paths, types, fovs, max_error_px, charuco_videos
-):
+def calibrate_cameras(keypoints, video_paths, types, fovs):
     """
-    Our calibration from the performer; if it fails or its error is above
-    max_error_px, the ChArUco board (needs one board video per camera).
-    Returns (rig, from_board).
+    Our calibration from the performer. Stops the run (SystemExit) when no
+    calibration can be made (the performer moved too little, or a camera saw
+    too little): then the calibration walk has to be filmed again (filming.md,
+    section 11). A calibration with a large error is returned, not refused;
+    calibration_warning() flags it.
     """
-    ids = [kp.camera_id for kp in keypoints]
     try:
         rig = calibrate.calibrate_rig(
             keypoints, camera_intrinsics(keypoints, video_paths, types, fovs)
         )
-        error = float(np.mean(list(rig.reprojection_error_px.values())))
-        print(
-            "Calibration from the performer: "
-            + ", ".join(
-                f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items()
-            )
-        )
-
-        if error <= max_error_px:
-            return rig, False
-
-        reason = f"error {error:.2f} px is above --max-error {max_error_px}"
     except calibrate.CalibrationError as e:
-        reason = str(e)
-
-    # fallback: only load the board code when the performer calibration was not good enough
-    if not charuco_videos:
-        boards = " ".join(f"cam{c}_board.mp4" for c in range(len(video_paths)))
+        # one line, the reason and the advice together (the desktop tester shows the last block of stderr lines)
         raise SystemExit(
-            f"Calibration from the performer failed ({reason}).\n"
-            f"Record the ChArUco board with every camera and rerun with --charuco-videos {boards}"
+            f"Calibration from the performer failed ({e}). Film the calibration walk "
+            "again: longer, covering the whole space, with every camera seeing the performer "
+            "(docs/procedures/filming.md, section 11)."
         )
 
     print(
-        f"Calibration from the performer failed ({reason}), falling back to the ChArUco board"
+        "Calibration from the performer: "
+        + ", ".join(f"{cid} {e:.2f} px" for cid, e in rig.reprojection_error_px.items())
     )
+    return rig
 
-    from .stage2_reconstruct.board_calibration import calibrate_from_board
 
-    cgroup, info = calibrate_from_board(charuco_videos)
-    calibrate._move_origin_to(cgroup, 0)
-    print(f"ChArUco calibration: {info['reprojection_error_px']:.2f} px error")
-
+def calibration_warning(rig, max_error_px) -> str | None:
+    """
+    The warning line for a rig whose mean reprojection error is above
+    max_error_px, or None. Such a rig is kept, not refused: a rough animation is
+    more use than none (D-128), but every joint may be off, so the run says so.
+    """
+    errors = list(rig.reprojection_error_px.values())
+    if not errors:
+        return None
+    error = float(np.mean(errors))
+    if error <= max_error_px:
+        return None
     return (
-        calibrate.group_to_rig(cgroup, ids, {"board": info["reprojection_error_px"]}),
-        True,
+        f"Warning: calibration error {error:.2f} px is above --max-error {max_error_px}, so the "
+        "3D joints and the animation may be wrong. Likely causes: a phone moved, the lens "
+        "switched, or the field of view is wrong (docs/procedures/filming.md, section 11)."
     )
 
 
@@ -162,17 +161,59 @@ def camera_ids_for(video_paths: list[str]) -> list[str]:
     return stems
 
 
-def _mtime(path) -> float:
-    return Path(path).stat().st_mtime
+def _model_record(detector: str, model_path) -> dict | None:
+    """
+    The MediaPipe model file's name and size, stored with the keypoints so a
+    different --model is noticed on --resume. None for RTMPose (its models are
+    named by --rtmpose-mode) or when the file is not there.
+    """
+    if detector != "mediapipe":
+        return None
+    try:
+        return {"name": Path(model_path).name, "size": int(os.path.getsize(model_path))}
+    except (OSError, TypeError):
+        return None
 
 
-def _up_to_date(path, *inputs) -> bool:
-    """True if `path` exists and is at least as new as every existing file in `inputs`."""
-    p = Path(path)
-    if not p.exists():
-        return False
-    t = _mtime(p)
-    return all(t >= _mtime(i) for i in inputs if Path(i).exists())
+def _is_default_model(model_now: dict, model_default: dict | None) -> bool:
+    """
+    True if model_now is the default MediaPipe model. When the default file is
+    not there to compare with, the name decides, so a copy of the default model
+    kept elsewhere still counts as it.
+    """
+    if model_default is None:
+        return model_now.get("name") == Path(default_model_path()).name
+    return model_now == model_default
+
+
+def _stop_if_videos_changed(video_paths, ids, videos_now: dict, step: str) -> None:
+    """
+    Stops the run if a video's fingerprint differs from videos_now, taken before
+    `step` read the videos, so nothing worked out from a video replaced part way
+    through is saved.
+    """
+    changed = []
+    for video, cid in zip(video_paths, ids):
+        try:
+            now = io.video_fingerprint(video)
+        except OSError:
+            now = None
+        if now != videos_now[cid]:
+            changed.append(Path(video).name)
+    if changed:
+        raise SystemExit(
+            f"{', '.join(changed)} changed during {step}, so the result would not match the "
+            f"joints. Run again (with --resume only the changed video is detected again)."
+        )
+
+
+def _describe_inputs(names) -> str:
+    """'the calibration, cam1's joints' for the input names stored with the 3D joints."""
+    words = {"calibration": "the calibration", "sync": "the clap times or timeline"}
+    return ", ".join(
+        words.get(n) or (f"{n[len('keypoints.'):]}'s joints" if n.startswith("keypoints.") else n)
+        for n in names
+    )
 
 
 def _stop(stage: str, stop_after: str | None) -> bool:
@@ -350,7 +391,6 @@ def run(
     calibration_path: str = str(DEFAULT_CALIBRATION),
     recalibrate: bool = False,
     max_error_px: float = config.CALIB_MAX_ERROR_PX,
-    charuco_videos: list[str] | None = None,
     smoothing: bool = True,
     bvh: bool = True,
     resume: bool = False,
@@ -441,7 +481,6 @@ def run(
                 calibration_path,
                 recalibrate,
                 max_error_px,
-                charuco_videos,
                 smoothing,
                 bvh,
                 resume,
@@ -461,6 +500,91 @@ def run(
         print(f"Saved metrics to {path}")
 
 
+# ONNX Runtime's words for a model file it cannot parse or find, and for a file holding the
+# other network (rtmlib 0.0.16 can leave one when downloads collide); rtmlib's for a cut-off zip
+_BROKEN_MODEL_SIGNS = ("INVALID_PROTOBUF", "NO_SUCHFILE", "Protobuf parsing failed", "Load model from",
+                       "Got invalid dimensions for input", "BadZipFile", "File is not a zip file")
+
+
+def _looks_like_broken_model(error: str) -> bool:
+    """True if a detection or download error reads like a damaged or wrong cached model file."""
+    return any(sign in error for sign in _BROKEN_MODEL_SIGNS)
+
+
+# A detection error that comes from the computer, not the setup or the videos, by what ran out. Disk first:
+# a full disk can also make a later step fail for memory, and the disk is then the thing to free.
+_DISK_SIGNS = ("[Errno 28]", "No space left on device", "[Errno 122]", "Disk quota exceeded",
+               "[WinError 112]", "There is not enough space on the disk")
+# Windows says "The paging file is too small for this operation to complete" ([WinError 1455]) when memory and
+# its page file are used up, often while a worker loads the pose model; onnxruntime says "Failed to allocate"
+_MEMORY_SIGNS = ("MemoryError", "Unable to allocate", "Cannot allocate memory", "[WinError 1455]",
+                 "paging file is too small", "Failed to allocate")
+# A worker that died without a word (the pool is then broken for every video it held): most often the
+# system stopped it for memory, but a native crash (a processor without AVX, a broken onnxruntime) looks
+# the same, and that is the setup
+_WORKER_SIGNS = ("BrokenProcessPool", "terminated abruptly")
+
+
+def _resource_kind(error: str) -> str | None:
+    """"disk", "memory" or "worker" when a detection error reads like the computer's own trouble, else None."""
+    for kind, signs in (("disk", _DISK_SIGNS), ("memory", _MEMORY_SIGNS), ("worker", _WORKER_SIGNS)):
+        if any(sign in error for sign in signs):
+            return kind
+    return None
+
+
+def _resource_advice(kinds: set[str]) -> str:
+    """
+    The advice when every failed video failed for the computer's own reasons (kinds from _resource_kind):
+    it names what ran out, so the person frees the right thing, and hedges where the cause is a guess.
+    """
+    if kinds == {"disk"}:
+        return ("The computer ran out of disk space while detecting, so neither the setup nor the videos are "
+                "the cause: free some disk space and run again.")
+    if kinds <= {"memory", "worker"} and "memory" in kinds:
+        # a worker that died beside a MemoryError was stopped for memory too
+        return ("The computer ran out of memory while detecting, so neither the setup nor the videos are the "
+                "cause: free some memory, or detect fewer videos at once (--jobs 1), and run again.")
+    if kinds == {"worker"}:
+        # worded without "out of memory": the website reads that as certain (rendering.py, explain_error).
+        # Not "if it stops again with --jobs 1": with one job, detection runs in this process, so a system
+        # kill for memory there ends the pipeline before it can give any advice
+        return ("A detection worker stopped without saying why. Most often the computer did not have enough "
+                "memory for it: free some memory, or detect fewer videos at once (--jobs 1), and run again. If "
+                "it keeps happening with plenty of memory free, the cause is most likely the setup (the pose model, "
+                "its Python packages, or a processor they do not support), or more rarely a damaged video.")
+    return ("The computer ran out of memory or disk space while detecting, so neither the setup nor the videos "
+            "are the cause: free some memory and disk space, or detect fewer videos at once (--jobs 1), and "
+            "run again.")
+
+
+def _prefetch_advice(e: Exception, mode: str) -> str:
+    """
+    The last line of the message when RTMPose's models cannot be fetched, chosen by
+    the cause: it is the line the desktop tester shows, so it carries the fix.
+    """
+    if isinstance(e, ImportError):
+        return (f"rtmlib or a package it needs could not be imported ({e}): install the backend's "
+                f"requirements (pip install -r requirements.txt in backend/) and run again.")
+    if _looks_like_broken_model(f"{type(e).__name__}: {e}"):
+        # a cut-off download is kept and never fetched again (rtmlib checks no size or hash)
+        return "A model download was cut off and kept: " + rtmpose_damaged_model_advice(mode)
+    if isinstance(e, urllib.error.HTTPError):       # before URLError, its parent: the server did answer
+        return (f"The model server answered {e.code}: the file may have moved or the server may be busy; "
+                f"try again later, and if it keeps failing, update rtmlib.")
+    if isinstance(e, urllib.error.URLError) and isinstance(e.reason, ssl.SSLError):
+        return ("The model server's certificate could not be checked (a network that inspects HTTPS, or "
+                "Python without its certificates): set SSL_CERT_FILE or install the certificates, then run again.")
+    if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, socket.gaierror)):
+        return (f"rtmlib downloads them on first use into {rtmpose_cache_dir()}; "
+                f"check the internet connection and run again.")
+    if isinstance(e, OSError) and e.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC):
+        return (f"The models could not be saved in {rtmpose_cache_dir()}: the folder is not writable or the "
+                f"disk is full. Free space or fix the folder's permissions, then run again.")
+    return ("Check the internet connection and run again. If it fails the same way again, "
+            "a damaged download may be the cause: " + rtmpose_damaged_model_advice(mode))
+
+
 def _run_stages(
     video_paths,
     out_path,
@@ -472,7 +596,6 @@ def _run_stages(
     calibration_path,
     recalibrate,
     max_error_px,
-    charuco_videos,
     smoothing,
     bvh,
     resume,
@@ -504,10 +627,22 @@ def _run_stages(
     todo = []
     options = options or {}
     settings = detector_settings(options)
+    model_now = _model_record(detector, model_path)
+    model_default = _model_record(detector, default_model_path())
+    # the checksum of each camera's keypoints file as this run read it, for the 3D joints' record
+    kp_checksums: dict = {}
+    # the video fingerprint each camera's joints belong to, checked again once detection is over
+    kp_videos: dict = {}
     for i, (video, cid) in enumerate(zip(video_paths, ids)):
         kp_path = paths["keypoints"][cid]
+        saved = None
         if resume and kp_path.exists():
-            saved, fingerprint = io.load_keypoints(str(kp_path), with_fingerprint=True)
+            try:
+                saved, fingerprint, saved_checksum = io.load_keypoints(
+                    str(kp_path), with_fingerprint=True, with_checksum=True)
+            except io.StageFileDamaged as e:
+                print(f"{e}, detecting again")
+        if saved is not None:
             # files saved before --detector existed were all made by MediaPipe
             saved_detector = fingerprint.get("detector", "mediapipe")
             if not io.fingerprint_matches(fingerprint, video):
@@ -523,14 +658,31 @@ def _run_stages(
                     f"{kp_path.name} was made with other {detector} settings "
                     f"({fingerprint.get('detector_settings') or 'defaults'}), detecting again"
                 )
+            elif fingerprint.get("model") and model_now and fingerprint["model"] != model_now:
+                print(
+                    f"{kp_path.name} was made with another MediaPipe model "
+                    f"({fingerprint['model'].get('name')}), detecting again"
+                )
+            # files saved before the model was recorded were almost all made with the default model
+            elif saved_detector == "mediapipe" and not fingerprint.get("model") and model_now \
+                    and not _is_default_model(model_now, model_default):
+                print(
+                    f"{kp_path.name} does not record its model, and {model_now['name']} is not "
+                    f"the default one, detecting again"
+                )
             else:
                 print(f"Using saved joints for {video} ({kp_path.name})")
                 saved.camera_id = cid
                 keypoints[i] = saved
+                kp_checksums[cid] = saved_checksum
+                # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
+                kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
                 continue
+        kp_videos[cid] = io.video_fingerprint(video)
         todo.append(
-            (video, cid, kp_path, {**io.video_fingerprint(video), "detector": detector,
-                                   **({"detector_settings": settings} if settings else {})})
+            (video, cid, kp_path, {**kp_videos[cid], "detector": detector,
+                                   **({"detector_settings": settings} if settings else {}),
+                                   **({"model": model_now} if model_now else {})})
         )
 
     if todo:
@@ -540,6 +692,15 @@ def _run_stages(
                   + "".join(f", {k} {v}" for k, v in options.items()) + ")")
         if at_once > 1:
             print(f"Detecting {len(todo)} videos at once, {at_once} processes")
+        if detector == "rtmpose":
+            # once, here: detection processes that each find the models missing race to save them
+            mode = options.get("mode", config.RTMPOSE_MODE)
+            try:
+                prefetch_rtmpose_models(mode)
+            except Exception as e:
+                raise SystemExit(
+                    f"Could not download RTMPose's {mode} models: {type(e).__name__}: {e}\n"
+                    + _prefetch_advice(e, mode))
         with metrics.time("detect_total"):
             seconds, failures = _detect_videos(todo, model_path, detector, at_once, options=options)
         for cid, took in seconds.items():
@@ -552,7 +713,21 @@ def _run_stages(
                 for cid, error in failures.items()
             ]
             saved = len(todo) - len(failures)
-            if saved:
+            if detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
+                # also for one video (a --resume run): rtmlib trusts any model file already in its
+                # cache, so a damaged one keeps failing every run until it is deleted
+                advice = ("RTMPose's model file could not be loaded or is the wrong model, so a file in "
+                          "its model cache is damaged: "
+                          + rtmpose_damaged_model_advice(options.get("mode", config.RTMPOSE_MODE)))
+                if saved:
+                    advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
+            elif all(_resource_kind(e) for e in failures.values()):
+                # every video failing alike would otherwise be blamed on the setup below; memory or disk running
+                # out fails every video the same way too, and the setup is fine
+                advice = _resource_advice({_resource_kind(e) for e in failures.values()})
+                if saved:
+                    advice += f" The other {saved} video(s)' joints are saved; rerun with --resume."
+            elif saved:
                 advice = (
                     f"The other {saved} video(s)' joints are saved next to the output: "
                     f"fix or leave out the failed ones and rerun with --resume."
@@ -572,7 +747,7 @@ def _run_stages(
             raise SystemExit("\n".join(lines))
         for i, (video, cid) in enumerate(zip(video_paths, ids)):
             if keypoints[i] is None:
-                keypoints[i] = io.load_keypoints(str(paths["keypoints"][cid]))
+                keypoints[i], kp_checksums[cid] = io.load_keypoints(str(paths["keypoints"][cid]), with_checksum=True)
                 keypoints[i].camera_id = cid
 
     for cid, kp in zip(ids, keypoints):
@@ -582,33 +757,95 @@ def _run_stages(
         return "keypoints"
 
     # Stage 2a: one shared clock. A saved sync file supplies the clap times
-    # (skipping the audio search); resampling is cheap and always runs.
+    # (skipping the audio search) while the videos, the sync signal and the
+    # clap threshold are the ones it was made with; resampling is cheap and
+    # always runs, and the file is rewritten every time, so its timeline always
+    # matches the joints it came from (same contents give the same checksum,
+    # so the 3D joints stay reusable).
     sync_path = paths["sync"]
-    sync_from_file = False
+    mark = "chirp" if sync_signal == "chirp" else "clap"
+    videos_now = {cid: io.video_fingerprint(v) for v, cid in zip(video_paths, ids)}
+    moved = [cid for cid in ids if {k: kp_videos[cid].get(k) for k in ("size", "mtime_ns")} != videos_now[cid]]
+    if moved:
+        raise SystemExit(
+            f"{', '.join(Path(video_paths[ids.index(cid)]).name for cid in moved)} changed while this run was "
+            f"using it, so its joints and its {mark} time would not match. Run again "
+            f"(with --resume only the changed video is detected again)."
+        )
+    sync_settings = {"signal": sync_signal, "threshold": float(clap_threshold)}
+    clap_source = "audio" if clap_times is None else "given"
+    typed_by_hand = list(ids) if clap_times is not None else []
+    search_only = None          # camera ids whose mark is searched for alone; the rest keep saved times
+    replaced = []               # cameras whose hand-typed time gives way to the audio search
+    saved_sync = info = None
     if clap_times is None and resume and sync_path.exists():
-        saved_sync = io.load_sync(str(sync_path))
         try:
-            clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
-            sync_from_file = True
-            print(f"Using saved clap times from {sync_path.name}")
-        except KeyError:
-            print(
-                f"{sync_path.name} is for different cameras, searching for the clap again"
-            )
+            saved_sync, info = io.load_sync(str(sync_path), with_info=True)
+        except io.StageFileDamaged as e:
+            print(f"{e}, searching for the {mark} again")
+    if saved_sync is not None:
+        saved_typed = [cid for cid in (info["typed_by_hand"] or []) if cid in ids]
+        saved_settings = info["settings"] or {}
+        if any(cid not in saved_sync.clap_time_s for cid in ids):
+            print(f"{sync_path.name} is for different cameras, searching for the {mark} again")
+            replaced = saved_typed
+        else:
+            if info["video_fingerprints"] is None:
+                changed = []
+                print(f"{sync_path.name} was saved before it recorded its videos, using its clap times this once")
+            else:
+                changed = [cid for cid in ids if info["video_fingerprints"].get(cid) != videos_now[cid]]
+            # files saved before the settings were recorded count as made with these
+            other = []
+            if saved_settings.get("signal", sync_signal) != sync_signal:
+                other.append(f"the {saved_settings['signal']}")
+            old_threshold = float(saved_settings.get("threshold", clap_threshold))
+            if old_threshold != float(clap_threshold) and set(saved_typed) != set(ids):
+                other.append(f"clap threshold {old_threshold:g} (now {float(clap_threshold):g})")
+            names = ", ".join(Path(video_paths[ids.index(cid)]).name for cid in changed)
+            if other:
+                print(f"{sync_path.name} was made with {' and '.join(other)}, searching for the {mark} again")
+                replaced = saved_typed
+            elif not changed:
+                clap_times = [saved_sync.clap_time_s[cid] for cid in ids]
+                clap_source = "saved file"
+                typed_by_hand = saved_typed
+                print(f"Using saved clap times from {sync_path.name}")
+            elif mark == "chirp" and len(changed) < len(ids):
+                # each chirp is found on its own, against the known sweep
+                search_only = changed
+                typed_by_hand = [cid for cid in saved_typed if cid not in changed]
+                replaced = [cid for cid in saved_typed if cid in changed]
+                print(f"{names} changed since {sync_path.name} was saved, searching for the chirp again "
+                      f"in {'it' if len(changed) == 1 else 'them'}; the other videos keep their saved times")
+            else:
+                # each clap is cross-checked against camera 0's, so all are found together
+                print(f"{names} changed since {sync_path.name} was saved, searching for the {mark} again"
+                      + (" in every video" if len(changed) < len(ids) else ""))
+                replaced = saved_typed
+    if replaced:
+        print(f"The {mark} times typed by hand for {', '.join(replaced)} are replaced by the audio search; "
+              f"to keep yours, give every video's time with --sync")
     try:
         with metrics.time("sync"):
+            if search_only:
+                found = sync.detect_sync_times(
+                    [video_paths[ids.index(cid)] for cid in search_only], sync_signal, clap_threshold)
+                found = dict(zip(search_only, found))
+                clap_times = [found.get(cid, saved_sync.clap_time_s[cid]) for cid in ids]
+                clap_source = "saved file and audio"
             sync_result, keypoints = sync.synchronise(
                 video_paths, keypoints, clap_times, clap_threshold, signal=sync_signal
             )
     except sync.ClapNotFoundError as e:
-        mark = "chirp" if sync_signal == "chirp" else "clap"
         raise SystemExit(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
             f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
         )
-    # rewriting an unchanged sync file would make the saved 3D points look stale
-    if not sync_from_file:
-        io.save_sync(sync_result, str(sync_path))
+    _stop_if_videos_changed(video_paths, ids, videos_now, f"the {mark} sync")
+    io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)
+    # what the 3D joints depend on: the clap times and timeline, not the settings saved beside them
+    sync_checksum = io.sync_checksum(sync_result)
 
     # api.py takes "Clap at" / "Chirp at", the desktop tester "Clap at", as the end of sync
     print(
@@ -616,14 +853,7 @@ def _run_stages(
         + ", ".join(f"{cid} {t:.3f} s" for cid, t in sync_result.clap_time_s.items())
     )
     metrics.record("sync.clap_time_s", sync_result.clap_time_s)
-    metrics.record(
-        "sync.clap_times_from",
-        (
-            "given"
-            if clap_times is not None and not sync_from_file
-            else "saved file" if sync_from_file else "audio"
-        ),
-    )
+    metrics.record("sync.clap_times_from", clap_source)
     metrics.record("sync.signal", sync_signal)
     metrics.record("sync.clap_threshold", float(clap_threshold))
     metrics.record("sync.common_frames", int(len(sync_result.common_timestamps)))
@@ -636,7 +866,7 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
-        rig = io.load_rig(str(calib_path))
+        rig, calib_checksum = io.load_rig(str(calib_path), with_checksum=True)
         metrics.record("calibrate.reused_file", str(calib_path))
 
         if len(rig.cameras) != n:
@@ -652,37 +882,54 @@ def _run_stages(
             )
 
         with metrics.time("calibrate"):
-            rig, from_board = calibrate_cameras(
-                keypoints, video_paths, types, fov, max_error_px, charuco_videos
-            )
+            rig = calibrate_cameras(keypoints, video_paths, types, fov)
             rough_pose = triangulate.triangulate_sequence(keypoints, rig)
-
-            # a board calibration is already in metres, it only needs the floor and Y up
-            rig = scale_floor.make_metric(
-                rig, rough_pose, performer_height_m, rescale=not from_board
-            )
-        metrics.record("calibrate.from_board", bool(from_board))
-        io.save_rig(rig, str(calib_path))
+            rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
+        _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
+        calib_checksum = io.save_rig(rig, str(calib_path))
 
         print(f"Saved calibration to {calib_path}")
 
     metrics.record("calibrate.reprojection_error_px", rig.reprojection_error_px)
+    # a reused file is checked too: its errors are saved with it (None: a file without them, unknown)
+    warning = calibration_warning(rig, max_error_px)
+    metrics.record("calibrate.over_max_error", (warning is not None) if rig.reprojection_error_px else None)
+    if warning:
+        print(warning, flush=True)
     metrics.record("calibrate.camera_types", dict(zip(ids, types)))
 
     if _stop("calibrate", stop_after):
         return "calibrate"
 
     # Stage 2c: final 3D joints. Saved before smoothing, since smoothing is the
-    # cheap step most likely to be tuned. Stale if any input file is newer.
+    # cheap step most likely to be tuned. The file keeps a checksum of each
+    # input: the calibration and keypoints files as this run read or wrote them,
+    # and the clap times and timeline from sync (not the whole sync file, whose
+    # settings and video records do not change the joints). A resumed run reuses
+    # it only while all of them are unchanged (file times tie within
+    # milliseconds, and an older file can replace a newer one).
     pose_path = paths["pose"]
-    inputs = [calib_path, sync_path, *paths["keypoints"].values()]
-    if resume and _up_to_date(pose_path, *inputs):
-        print(f"Using saved 3D joints from {pose_path.name}")
-        pose = io.load_pose3d(str(pose_path))
-    else:
+    inputs = {"calibration": calib_checksum, "sync": sync_checksum,
+              **{f"keypoints.{cid}": kp_checksums[cid] for cid in ids}}
+    pose = None
+    if resume and pose_path.exists():
+        try:
+            saved_pose, saved_inputs = io.load_pose3d(str(pose_path), with_inputs=True)
+        except io.StageFileDamaged as e:
+            print(f"{e}, triangulating again")
+        else:
+            changed = sorted(n for n in set(saved_inputs) | set(inputs) if saved_inputs.get(n) != inputs.get(n))
+            if not saved_inputs:
+                print(f"{pose_path.name} was saved before it recorded its inputs, triangulating again")
+            elif changed:
+                print(f"{_describe_inputs(changed)} changed since {pose_path.name} was saved, triangulating again")
+            else:
+                pose = saved_pose
+                print(f"Using saved 3D joints from {pose_path.name}")
+    if pose is None:
         with metrics.time("triangulate"):
             pose = triangulate.triangulate_sequence(keypoints, rig)
-        io.save_pose3d(pose, str(pose_path))
+        io.save_pose3d(pose, str(pose_path), inputs)
     metrics.record("pose_raw", metrics.pose_summary(pose, joints_provided(detector)))
 
     if _stop("triangulate", stop_after):
@@ -849,13 +1096,7 @@ def main() -> None:
         "--max-error",
         type=float,
         default=config.CALIB_MAX_ERROR_PX,
-        help="Calibration above this reprojection error (px) falls back to the ChArUco board.",
-    )
-    parser.add_argument(
-        "--charuco-videos",
-        nargs="+",
-        default=None,
-        help="Board video from each camera, used only if calibration from the performer fails.",
+        help="Calibration above this mean reprojection error (px) is kept but flagged with a warning.",
     )
     parser.add_argument(
         "--smoother",
@@ -902,8 +1143,6 @@ def main() -> None:
         )
     if args.sync is not None and len(args.sync) != n:
         parser.error(f"--sync needs one clap time per video ({n})")
-    if args.charuco_videos and len(args.charuco_videos) != n:
-        parser.error(f"--charuco-videos needs one board video per camera ({n})")
 
     run(
         args.videos,
@@ -916,7 +1155,6 @@ def main() -> None:
         calibration_path=args.calibration,
         recalibrate=args.recalibrate,
         max_error_px=args.max_error,
-        charuco_videos=args.charuco_videos,
         smoothing=not args.no_smooth,
         bvh=not args.no_bvh,
         resume=args.resume,
