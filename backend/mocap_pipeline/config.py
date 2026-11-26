@@ -14,6 +14,19 @@ POSE_MODEL_PATH = "models/pose_landmarker_heavy.task"
 # this process, as before. --jobs overrides it per run.
 DETECT_JOBS = 0
 DETECT_MAX_AUTO_JOBS = 4
+# (ours) Whether RTMPose's ONNX Runtime threads may busy-wait ("spin") between
+# jobs, ONNX Runtime's default. Each session already runs one thread per
+# physical core, so with several detection processes the spinning threads
+# starve each other's work. Measured 2026-10-20 on a Ryzen 9 7950X (16 cores,
+# 32 threads), RTMPose balanced on CPU, 1920x1080 iPhone video, frames per
+# second per process: 4 processes at once 1.2 with spinning, 4.7 without (4.6
+# and 18.8 in total); 1 process alone 9.2 with, 10.1 without. Limiting the
+# thread count instead helped less (4 threads each: 3.9) and nothing once
+# spinning was off (8 threads each: 4.7). A whole 4-phone take (Chair Spin,
+# 17,500 frames) took 18 minutes instead of 59 (part of that run shared the
+# CPU with tests), with bit-identical joints.
+# MediaPipe does not use ONNX Runtime.
+RTMPOSE_THREAD_SPINNING = False
 
 # ---- Cameras (ours) ----------------------------------------------------------
 # At least two cameras in a front arc, iPhones and webcams mixed; no upper
@@ -73,8 +86,7 @@ SYNC_MAX_INTERP_GAP_FRAMES = 2.5
 # correlating each video's audio with the same sweep (a matched filter). The
 # sweep stays inside what phone speakers play well and under the Nyquist
 # frequency of CLAP_AUDIO_RATE (8 kHz). Changing any of these four means the
-# chirp played on set must be regenerated (python -m mocap_pipeline.stage2_reconstruct.chirp,
-# and frontend/src/lib/chirp.ts uses the same numbers).
+# chirp played on set must be regenerated (python -m mocap_pipeline.stage2_reconstruct.chirp).
 CHIRP_F0_HZ = 1500.0
 CHIRP_F1_HZ = 6000.0
 CHIRP_DURATION_S = 0.5
@@ -110,8 +122,8 @@ DEFAULT_HFOV_DEG = 65.0
 CALIB_MIN_CORRESPONDENCES = 200
 # (ours) 3D points a further camera must see to be placed (solvePnP).
 CALIB_MIN_PNP_POINTS = 50
-# (ours) calibration above this mean reprojection error (px) falls back to the
-# ChArUco board (stage2_reconstruct/board_calibration.py).
+# (ours) calibration above this mean reprojection error (px) is kept but flagged
+# with a warning and the metric calibrate.over_max_error (D-128).
 CALIB_MAX_ERROR_PX = 10.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------

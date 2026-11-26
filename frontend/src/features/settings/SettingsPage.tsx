@@ -1,20 +1,10 @@
 import { Link, useParams } from 'react-router-dom'
 import { SETTING_RANGES, useSettings, type TextSize } from '@/app/SettingsProvider'
-import {
-  AccessibilityIcon,
-  CalibrateIcon,
-  DeviceIcon,
-  InfoIcon,
-  LinkIcon,
-} from '@/components/ui/Icons'
-import { savedDevices } from '@/lib/data'
+import { AccessibilityIcon, InfoIcon } from '@/components/ui/Icons'
 import { rangeFill } from '@/lib/rangeFill'
 import './settings.css'
 
 const SECTIONS = [
-  { id: 'devices', title: 'Saved devices', sub: 'Suits, gloves and cameras', Icon: DeviceIcon },
-  { id: 'calibration', title: 'Scene calibration', sub: 'Floor, volume and markers', Icon: CalibrateIcon },
-  { id: 'api', title: 'API and integrations', sub: 'Keys, webhooks, engines', Icon: LinkIcon },
   { id: 'accessibility', title: 'Accessibility', sub: 'Motion, sound, text spacing', Icon: AccessibilityIcon },
 ] as const
 
@@ -217,162 +207,12 @@ export function SettingsPage() {
               <div className="settings__preview">
                 <p style={{ fontWeight: 700 }}>Preview</p>
                 <div className="settings__previewbox">
-                  <h4>Sprint Cycle — Take 04</h4>
+                  <h4>Sample heading</h4>
                   <p>
-                    Recorded from Suit A with four cameras. The AI filled in the forearms and head
-                    where the suit has no sensor.
+                    This is how body text looks with these settings. Change the size and spacing on the
+                    left to see it here.
                   </p>
                 </div>
-              </div>
-            </>
-          )}
-
-          {active === 'devices' && (
-            <>
-              <h2 className="settings__title">Saved devices</h2>
-              <p className="settings__sub">
-                Suits, gloves and camera rigs this studio has paired before.
-              </p>
-              <div className="settings__stack" style={{ marginTop: 26 }}>
-                {savedDevices.map((d) => (
-                  <div className="devicerow" key={d.id}>
-                    <span className="settings__icon">
-                      <DeviceIcon />
-                    </span>
-                    <div className="stack">
-                      <strong>{d.name}</strong>
-                      <span style={{ color: 'var(--muted)', fontSize: 13 }}>{d.kind}</span>
-                    </div>
-                    <span className="spacer" />
-                    <span className="mono" style={{ color: 'var(--muted)', fontSize: 13 }}>
-                      {d.battery}% · seen {d.lastSeen.toLowerCase()}
-                    </span>
-                    <span className={`badge badge--${d.status === 'Connected' ? 'suit' : 'review'}`}>
-                      {d.status}
-                    </span>
-                    <button className="btn btn--sm btn--ghost">
-                      Rename
-                    </button>
-                    <button className="btn btn--sm btn--danger">
-                      Forget
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {active === 'calibration' && (
-            <>
-              <h2 className="settings__title">Scene calibration</h2>
-              <p className="settings__sub">
-                Where the floor is, how big the capture volume is, and which marker set the suit uses.
-              </p>
-              <div className="settings__cols">
-                <fieldset className="fieldset">
-                  <legend>Volume</legend>
-                  <label className="field">
-                    <span className="field__label">Floor height</span>
-                    <input className="input mono" defaultValue="0.00 m" />
-                  </label>
-                  <label className="field" style={{ marginTop: 16 }}>
-                    <span className="field__label">Capture volume</span>
-                    <span className="field__hint">Width × depth × height, in metres.</span>
-                    <input className="input mono" defaultValue="6.0 × 6.0 × 3.2" />
-                  </label>
-                  <label className="check" style={{ marginTop: 16 }}>
-                    <input type="checkbox" defaultChecked />
-                    Lock feet to the floor plane
-                  </label>
-                </fieldset>
-
-                <fieldset className="fieldset">
-                  <legend>Markers</legend>
-                  <label className="field">
-                    <span className="field__label">Marker set</span>
-                    <select className="select" defaultValue="17">
-                      <option value="17">17-point full body</option>
-                      <option value="23">23-point full body + hands</option>
-                      <option value="34">34-point full body + face</option>
-                    </select>
-                  </label>
-                  <p className="note" style={{ marginTop: 18 }}>
-                    <InfoIcon />
-                    <span>
-                      Last calibrated <b>today at 09:14</b> from Suit A. Recalibrating clears the
-                      current skeleton offsets.
-                    </span>
-                  </p>
-                  <button
-                    className="btn btn--primary"
-                    style={{ marginTop: 18 }}
-                  >
-                    Recalibrate now
-                  </button>
-                </fieldset>
-              </div>
-            </>
-          )}
-
-          {active === 'api' && (
-            <>
-              <h2 className="settings__title">API and integrations</h2>
-              <p className="settings__sub">
-                Keys for the capture API, webhooks for finished takes, and the engines you stream to.
-              </p>
-              <div className="settings__cols">
-                <fieldset className="fieldset">
-                  <legend>Keys</legend>
-                  <div className="keyrow">
-                    <div className="stack">
-                      <strong>Studio key</strong>
-                      <code>mcp_live_••••••••••4f2a</code>
-                    </div>
-                    <span className="spacer" />
-                    <button className="btn btn--sm btn--ghost">
-                      Copy
-                    </button>
-                  </div>
-                  <div className="keyrow" style={{ borderBottom: 0 }}>
-                    <div className="stack">
-                      <strong>Read-only key</strong>
-                      <code>mcp_read_••••••••••91c7</code>
-                    </div>
-                    <span className="spacer" />
-                    <button className="btn btn--sm btn--ghost">
-                      Rotate
-                    </button>
-                  </div>
-                </fieldset>
-
-                <fieldset className="fieldset">
-                  <legend>Webhook</legend>
-                  <label className="field">
-                    <span className="field__label">Take finished</span>
-                    <span className="field__hint">Called once a take is processed and stored.</span>
-                    <input className="input mono" defaultValue="https://hooks.example.edu/mocap" />
-                  </label>
-                  <label className="check" style={{ marginTop: 16 }}>
-                    <input type="checkbox" defaultChecked />
-                    Include the confidence report
-                  </label>
-                </fieldset>
-
-                <fieldset className="fieldset">
-                  <legend>Engines</legend>
-                  <label className="check">
-                    <input type="checkbox" defaultChecked />
-                    Unreal Engine 5 — Live Link
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" />
-                    Unity — Mocap Relay
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" defaultChecked />
-                    Blender bridge
-                  </label>
-                </fieldset>
               </div>
             </>
           )}

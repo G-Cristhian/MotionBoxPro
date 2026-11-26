@@ -33,10 +33,10 @@ Blender read it as is). Rotation channels are Zrotation Xrotation Yrotation.
 Check the result by importing it into Blender (File > Import > Motion Capture).
 """
 from __future__ import annotations
-from pathlib import Path
 
 import numpy as np
 
+from .. import io
 from ..joints import RIG_END_SITES, RIG_JOINTS, RIG_PARENTS
 
 CM_PER_M = 100.0
@@ -126,6 +126,5 @@ def write_bvh(path: str, rest_offsets, root_positions, euler_degrees, fps: float
     for pos, rot in zip(root_cm, angles):
         lines.append(" ".join(f"{v:.6f}" for v in np.r_[pos, rot]))
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+    # saved whole or not at all, like every stage file (io.write_atomically)
+    io.write_text_atomically(path, "\n".join(lines) + "\n", encoding="ascii")

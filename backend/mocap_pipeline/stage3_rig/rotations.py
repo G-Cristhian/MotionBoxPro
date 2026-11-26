@@ -23,7 +23,7 @@ Rig files store, per frame, how each joint is ROTATED relative to its parent
 plus the root's position. This is the hardest part of stage 3.
 
 Input : rig joint positions (F, R, 3) and the rest pose offsets.
-Output: root position (F, 3) and local rotations per joint per frame.
+Output: root position (F, 3), local rotations per joint per frame, and which were held.
 
 How (video2bvh's approach): every joint's orientation is built from two
 directions measured in the pose, e.g. the hips from the hip line (left/right)
@@ -127,32 +127,6 @@ def _hold(matrices, solved):
     last = np.maximum.accumulate(np.where(solved, frames, -1))
 
     return np.where((last >= 0)[:, None, None], matrices[np.maximum(last, 0)], np.eye(3))
-
-
-def bone_rotation(rest_direction, current_direction):
-    """
-    Smallest rotation (3x3) taking one unit vector onto another: axis = cross
-    product, angle = arccos of the dot product; handles the parallel and
-    opposite cases.
-    """
-    a = _normalize(np.asarray(rest_direction, dtype=float))
-    b = _normalize(np.asarray(current_direction, dtype=float))
-    axis = np.cross(a, b)
-    s, c = np.linalg.norm(axis), float(np.dot(a, b))
-
-    if s < 1e-9:
-        if c > 0:
-            return np.eye(3)
-        
-        # opposite: half a turn about any axis perpendicular to a
-        perp = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
-        perp = _normalize(perp)
-
-        return 2 * np.outer(perp, perp) - np.eye(3)
-    
-    k = axis / s
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-    return np.eye(3) + s * K + (1 - c) * K @ K
 
 
 def solve_rotations(rig_positions, rest_offsets):

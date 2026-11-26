@@ -291,6 +291,16 @@ textarea {
   font-size: calc(13px * var(--font-scale));
   margin-top: 2px;
 }
+/* The red star after a required field's label; the input itself carries aria-required for screen readers */
+.field__required {
+  color: var(--pink);
+  margin-left: 2px;
+}
+/* A field that failed its check: red until it holds a valid value (the hover rule below would win otherwise) */
+.input[aria-invalid='true'],
+.input[aria-invalid='true']:hover:not(:disabled):not([readonly]) {
+  border-color: var(--pink);
+}
 .input,
 .select {
   width: 100%;
