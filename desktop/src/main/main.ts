@@ -91,7 +91,7 @@ ipcMain.handle('compare-triangulation', async (event, outDir: string, smoother: 
   const send = (channel: string, payload: unknown) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
   }
-  // kept like a run: refused beside a run, a check or another comparison, and Quit waits for its stop
+  // kept like a run: refused beside a run or another comparison (a check going is not tracked yet), and Quit waits for its stop
   return runs.track(() => runCompare(outDir, smoother, (line) => send('log', line)))
 })
 

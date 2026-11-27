@@ -5,7 +5,7 @@
  * backend/mocap_pipeline/compare_triangulation.py, the same way.
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
-import { existsSync, promises as fs } from 'node:fs'
+import { existsSync, statSync, promises as fs } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 
@@ -244,6 +244,16 @@ export async function stopAndWait(
   return warning
 }
 
+/** A file's modification time and size, or null when it is not there: enough to see it was rewritten. */
+function fileStamp(file: string): string | null {
+  try {
+    const st = statSync(file)
+    return `${st.mtimeMs}:${st.size}`
+  } catch {
+    return null
+  }
+}
+
 function isRunning(child: ChildProcess): boolean {
   return child.pid !== undefined && child.exitCode === null && child.signalCode === null
 }
@@ -254,15 +264,36 @@ function isRunning(child: ChildProcess): boolean {
  * output pipes open, so the run would never report back, and they would still
  * write their joints files.
  */
-async function killTree(child: ChildProcess, onLine: (line: string) => void): Promise<string | undefined> {
+async function killTree(
+  child: ChildProcess,
+  onLine: (line: string) => void,
+  words: StopWords = PIPELINE_WORDS,
+): Promise<string | undefined> {
   if (!isRunning(child)) return undefined
-  if (process.platform === 'win32') return taskkillTree(child.pid!, () => child.kill(), onLine)
+  if (process.platform === 'win32') return taskkillTree(child.pid!, () => child.kill(), onLine, nodeSpawn, process.env, words)
   try {
     process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
   } catch {
     child.kill()
   }
   return undefined
+}
+
+/** What the log says when taskkill cannot start: what it was meant to stop, and what may be left running. */
+export interface StopWords {
+  target: string
+  left: string
+}
+
+const PIPELINE_WORDS: StopWords = {
+  target: 'the detection workers',
+  left: 'The pipeline itself was stopped, but its workers may still be running',
+}
+
+/** A comparison starts no workers: what may be left is the comparison's own Python behind a launcher. */
+export const COMPARISON_WORDS: StopWords = {
+  target: 'the comparison',
+  left: "Only the Python launcher was stopped, so the comparison itself may still be running",
 }
 
 /** Windows' own taskkill, by its full path, so a PATH without System32 still finds it. */
@@ -336,6 +367,7 @@ export function taskkillTree(
   onLine: (line: string) => void,
   spawn: typeof nodeSpawn = nodeSpawn,
   env: NodeJS.ProcessEnv = process.env,
+  words: StopWords = PIPELINE_WORDS,
 ): Promise<string | undefined> {
   const commands = [taskkillPath(env), 'taskkill']
   return new Promise((resolve) => {
@@ -356,9 +388,8 @@ export function taskkillTree(
         if (i + 1 < commands.length) return attempt(i + 1)
         const why = e instanceof Error ? e.message : String(e)
         onLine(
-          `Could not start taskkill to stop the detection workers: ${why}. ` +
-            'The pipeline itself was stopped, but its workers may still be running: ' +
-            'if python.exe shows in Task Manager, end it there.',
+          `Could not start taskkill to stop ${words.target}: ${why}. ` +
+            `${words.left}: if python.exe shows in Task Manager, end it there.`,
         )
         endParent()
         resolve(WORKERS_MAY_BE_LEFT)
@@ -463,18 +494,29 @@ export type CompareHandle = Stoppable<CompareResult>
  * run's cancel does (killTree), and its result waits for that stop (at most
  * STOP_RESULT_WAIT_MS) so a warning (COMPARISON_MAY_BE_LEFT) is in it. A cancel
  * that arrives after the comparison already finished and saved its report
- * gives the normal result.
+ * gives the normal result, with no warning: also when it lands while Python is
+ * still printing the table it has saved (the report file changed since the
+ * start, compared by its time and size, so the PC's and a NAS's clocks need
+ * not agree), and when taskkill then fails on a Python that was exiting.
  */
 export function runCompare(
   outDir: string,
   smoother: Smoother,
   onLine: (line: string) => void,
   spawn: typeof nodeSpawn = nodeSpawn,
+  kill: typeof killTree = killTree,
 ): CompareHandle {
   const python = resolvePython()
   const args = compareArgs(outDir, smoother)
   onLine(commandLine(python, args))
   const errLines: string[] = []
+  const file = path.join(outDir, COMPARISON_FILE)
+  const before = fileStamp(file)
+  // the comparison saved a new report since it started (Python writes it in one step: tmp file, then replace)
+  const saved = () => {
+    const now = fileStamp(file)
+    return now !== null && now !== before
+  }
   let child: ChildProcess | null = null
   let cancelled = false
   let stopWarning: string | undefined
@@ -528,16 +570,16 @@ export function runCompare(
         if (line.trim()) errLines.push(line)
       })
     proc.on('close', async (code) => {
-      // exit code 0 means it finished and saved its report before the cancel could stop it
-      if (cancelled && code !== 0) {
+      // exit code 0, or a cancel that ended it after it saved its report: it finished before the cancel could stop it
+      const finished = code === 0 || (cancelled && saved())
+      if (!finished && cancelled) {
         cancelledResult()
         return
       }
-      if (code !== 0) {
+      if (!finished) {
         finish({ ok: false, error: errLines.slice(-1)[0] ?? `The comparison stopped with exit code ${code}` })
         return
       }
-      const file = path.join(outDir, COMPARISON_FILE)
       try {
         finish({ ok: true, report: parseComparison(await fs.readFile(file, 'utf8')) })
       } catch (e) {
@@ -552,7 +594,10 @@ export function runCompare(
     if (!c || !isRunning(c)) return undefined
     cancelled = true
     // the leftover is the comparison's own Python, not detection workers: its own words for the person
-    stopWarning = (await killTree(c, onLine)) ? COMPARISON_MAY_BE_LEFT : undefined
+    const failed = await kill(c, onLine, COMPARISON_WORDS)
+    // taskkill also "fails" on a Python that was exiting after it finished: nothing is left to warn about
+    const finishedAnyway = c.exitCode === 0 || saved()
+    stopWarning = failed && !finishedAnyway ? COMPARISON_MAY_BE_LEFT : undefined
     return stopWarning
   }
 

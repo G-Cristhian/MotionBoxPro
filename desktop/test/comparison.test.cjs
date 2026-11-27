@@ -217,3 +217,79 @@ test('Cancel after the comparison has already failed keeps its own message, and 
   assert.equal(handle.cancel(), first, 'a second Cancel started a second stop')
   assert.equal(await first, undefined)
 })
+
+// ---- a stop that lands as the comparison finishes (D-004 merge scan, findings 1 and 2) ----------------
+
+const fs = require('node:fs')
+const os = require('node:os')
+const { COMPARISON_MAY_BE_LEFT } = require('../dist/main/main/pipeline.js')
+
+/** A stand-in Python that is running (it has a pid) until end(code) is called. */
+function runningChild() {
+  const child = new EventEmitter()
+  Object.assign(child, { pid: 4321, exitCode: null, signalCode: null })
+  child.end = (code) => {
+    child.exitCode = code
+    setImmediate(() => {
+      child.emit('exit', code, null)
+      child.emit('close', code, null)
+    })
+  }
+  return child
+}
+
+/** A run folder, holding an older comparison report when `older` is given. */
+function runFolder(older) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd004-compare-'))
+  if (older) {
+    const file = path.join(dir, COMPARISON_FILE)
+    fs.writeFileSync(file, JSON.stringify(older))
+    const longAgo = new Date(Date.now() - 3600 * 1000)
+    fs.utimesSync(file, longAgo, longAgo)
+  }
+  return dir
+}
+
+const saveReport = (dir, r = report()) => fs.writeFileSync(path.join(dir, COMPARISON_FILE), JSON.stringify(r))
+
+test('quitting just as the comparison finishes gives its table and no Task Manager warning', async () => {
+  const dir = runFolder()
+  const child = runningChild()
+  // the Python saves its report and exits while taskkill runs; taskkill then says it "could not be terminated"
+  const kill = async () => {
+    saveReport(dir)
+    child.end(0)
+    return 'taskkill ended with exit code 128: ERROR: The process with PID 4321 could not be terminated.'
+  }
+  const handle = runCompare(dir, 'savgol', () => {}, () => child, kill)
+  assert.equal(await handle.cancel(), undefined, 'the stop warned about a comparison that had finished')
+  const result = await handle.done
+  assert.equal(result.ok, true)
+  assert.equal(result.report.frames, 669)
+})
+
+test('a Cancel pressed after the comparison saved its report shows the table, not "cancelled"', async () => {
+  const dir = runFolder(report({ frames: 1 })) // an older comparison of the same run
+  const child = runningChild()
+  const handle = runCompare(dir, 'savgol', () => {}, () => child, async () => {
+    child.end(1) // taskkill ends the Python while it prints the table it has already saved
+    return undefined
+  })
+  saveReport(dir)
+  const stop = handle.cancel()
+  const result = await handle.done
+  assert.equal(result.ok, true, `a finished comparison was reported as ${JSON.stringify(result)}`)
+  assert.equal(result.report.frames, 669, 'the older report was shown instead of the new one')
+  assert.equal(await stop, undefined)
+})
+
+test('a Cancel in the middle still says cancelled, and keeps the warning when the stop failed', async () => {
+  const dir = runFolder(report({ frames: 1 })) // the older report is left as it was
+  const child = runningChild()
+  const handle = runCompare(dir, 'savgol', () => {}, () => child, async () => {
+    child.end(1)
+    return 'taskkill ended with exit code 1: ERROR: Access is denied.'
+  })
+  assert.equal(await handle.cancel(), COMPARISON_MAY_BE_LEFT)
+  assert.deepEqual(await handle.done, { ok: false, error: 'Cancelled', stopWarning: COMPARISON_MAY_BE_LEFT })
+})
