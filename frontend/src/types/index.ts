@@ -53,14 +53,6 @@ export interface Recording {
   fps?: number | null
 }
 
-export interface Camera {
-  id: number
-  label: string
-  status: 'streaming' | 'offline'
-  resolution: string
-  fps: number
-}
-
 export type RigStatus = Source
 
 export interface RigPart {

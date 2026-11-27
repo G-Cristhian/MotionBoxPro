@@ -4,7 +4,6 @@ import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { StickFigure } from '@/components/ui/StickFigure'
 import { displayName } from '@/lib/auth'
-import { cameras } from '@/lib/data'
 import { getRecording, recordingVideoUrl } from '@/lib/recordings'
 import { isNotFound } from '@/lib/django'
 import type { Recording } from '@/types'
@@ -83,7 +82,6 @@ export function RecordingPage() {
   const performerSource = fresh ?? (fetchError ? found : undefined)
   // the motions this recording is a camera of, as the server listed them
   const inMotions = recording?.motions ?? []
-  const camera = cameras[0]
   const accountName = user ? displayName(user) : ''
 
   const [live, setLive] = useState(false)
@@ -186,34 +184,16 @@ export function RecordingPage() {
                 <span className="dot dot--rec" /> REC {clock(elapsed)}
               </span>
             )}
-            {!recording && (
-              <span className="recording__label">
-                {camera.label} · {camera.resolution} · {camera.fps} fps
-              </span>
-            )}
           </div>
         </section>
 
         <aside className="recording__side">
           <dl>
-            {recording ? (
-              // A stored video: what the server measured. It keeps no camera name, so none is shown.
-              <>
-                <dt>Resolution</dt>
-                <dd>{formatResolution(recording.width, recording.height)}</dd>
-                <dt>Frame rate</dt>
-                <dd>{formatFrameRate(recording.fps)}</dd>
-              </>
-            ) : (
-              <>
-                <dt>Camera</dt>
-                <dd>{camera.label}</dd>
-                <dt>Resolution</dt>
-                <dd>{camera.resolution}</dd>
-                <dt>Frame rate</dt>
-                <dd>{camera.fps} fps</dd>
-              </>
-            )}
+            {/* what the server measured; a dash where it has no value (e.g. no video loaded) */}
+            <dt>Resolution</dt>
+            <dd>{formatResolution(recording?.width, recording?.height)}</dd>
+            <dt>Frame rate</dt>
+            <dd>{formatFrameRate(recording?.fps)}</dd>
             <dt>Duration</dt>
             <dd>{isNew ? '—' : recording?.duration}</dd>
             <dt>{inMotions.length > 1 ? 'Motions' : 'Motion'}</dt>
