@@ -838,9 +838,12 @@ def _run_stages(
                 video_paths, keypoints, clap_times, clap_threshold, signal=sync_signal
             )
     except sync.ClapNotFoundError as e:
+        # a lower threshold cannot help when the audio itself cannot be decoded
+        weaker = "" if isinstance(e, sync.AudioUnreadableError) else \
+            f" --clap-threshold 0.5 accepts weaker {mark}s."
         raise SystemExit(
             f"{e}\n--sync takes one {mark} time per video in seconds, e.g. --sync 1.25 0.80 1.10; "
-            f"a video player shows the time. --clap-threshold 0.5 accepts weaker {mark}s."
+            f"a video player shows the time.{weaker}"
         )
     _stop_if_videos_changed(video_paths, ids, videos_now, f"the {mark} sync")
     io.save_sync(sync_result, str(sync_path), videos_now, sync_settings, typed_by_hand)

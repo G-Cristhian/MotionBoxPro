@@ -67,3 +67,19 @@ def write_video(path, fps, seconds, clap_at, width=640, height=360, seed=0, clap
                 out.mux(pkt)
         for pkt in a.encode():
             out.mux(pkt)
+
+
+def damage_audio(path, first=5, count=5):
+    """
+    Zero the bytes of audio packets first..first+count-1 in place, as a damaged
+    copy would have them. The video packets and the container are left whole,
+    so the file still opens and its video still plays; decoding the audio
+    raises av.error.InvalidDataError at the first zeroed packet.
+    """
+    with av.open(str(path)) as c:
+        packets = [(p.pos, p.size) for p in c.demux(c.streams.audio[0]) if p.size]
+    data = bytearray(open(path, "rb").read())
+    for pos, size in packets[first:first + count]:
+        data[pos:pos + size] = bytes(size)
+    with open(path, "wb") as f:
+        f.write(data)

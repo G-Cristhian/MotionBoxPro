@@ -171,6 +171,26 @@ def test_clap_threshold_reaches_the_clap_search(fakes, fake_videos, tmp_path):
         run(fake_videos, tmp_path, clap_threshold=0)
 
 
+def test_unreadable_audio_stops_the_run_with_sync_advice_but_no_threshold_advice(
+        fakes, fake_videos, tmp_path, monkeypatch):
+    def unreadable(*a, **kw):
+        raise sync.AudioUnreadableError("cam1.mp4: Audio is unreadable.")
+    monkeypatch.setattr(sync, "synchronise", unreadable)
+    with pytest.raises(SystemExit) as info:
+        run(fake_videos, tmp_path)
+    message = str(info.value)
+    assert message.startswith("cam1.mp4: Audio is unreadable.\n--sync takes one clap time per video")
+    assert "--clap-threshold" not in message
+
+
+def test_a_missing_clap_still_suggests_a_lower_threshold(fakes, fake_videos, tmp_path, monkeypatch):
+    def no_clap(*a, **kw):
+        raise sync.ClapNotFoundError("cam1.mp4: no clear clap")
+    monkeypatch.setattr(sync, "synchronise", no_clap)
+    with pytest.raises(SystemExit, match=r"--sync takes one clap time(.|\n)*--clap-threshold 0\.5"):
+        run(fake_videos, tmp_path)
+
+
 def test_unknown_detector_is_rejected(fakes, fake_videos, tmp_path):
     with pytest.raises(ValueError, match="detector"):
         run(fake_videos, tmp_path, detector="openpose")

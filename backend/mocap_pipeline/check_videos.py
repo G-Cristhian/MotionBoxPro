@@ -90,14 +90,21 @@ def lens_report(path: str) -> list[str]:
 
 
 def clap_time(path: str, threshold: float = 1.0, signal: str = "clap") -> tuple[float | None, str | None]:
-    """Clap (or chirp) time in seconds, or (None, reason). threshold as in sync.find_clap_time."""
+    """
+    Clap (or chirp) time in seconds, or (None, reason) where reason is the text
+    of check()'s FAIL line: "no clap: ..." or "Audio is unreadable.". threshold
+    as in sync.find_clap_time.
+    """
     try:
         if signal == "chirp":
             return sync.find_chirp_time(path, threshold), None
         audio = sync._read_audio(path, config.CLAP_SEARCH_WINDOW_S)
         return sync._clap_from_loudness(sync._loudness(audio), path, threshold), None
+    except sync.AudioUnreadableError:
+        # not "no clap": the desktop tester suggests a lower threshold for those, which cannot help here
+        return None, "Audio is unreadable."
     except sync.ClapNotFoundError as e:
-        return None, str(e)
+        return None, f"no {signal}: {e}"
 
 
 def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") -> int:
@@ -125,7 +132,7 @@ def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") 
 
         t, reason = clap_time(path, threshold, signal)
         if t is None:
-            print(f"  FAIL    no {signal}: {reason}")
+            print(f"  FAIL    {reason}")
             problems += 1
         else:
             print(f"  {signal:<7} {t:.3f} s")

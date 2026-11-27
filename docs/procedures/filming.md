@@ -183,6 +183,7 @@ $videos = (Get-ChildItem ..\field_test_2026-10\take01\* -Include *.MOV, *.mp4 | 
 For each video it prints the resolution, frame rate, length, whether the iPhone lens metadata is there, and the time it finds the clap (a video with no audio track fails that line). Then it cross-checks the claps between cameras. Anything it flags with WARNING or FAIL is a reason to record that take again now, while that is still cheap:
 
 - no audio or no clap found: the phone was muted or the clap was too quiet;
+- "Audio is unreadable.": the file's audio is damaged; copy the file from the phone again;
 - frame rate not what was set, or different between phones in a take[^25]: a setting was missed;
 - ".MOV without iPhone lens metadata" on an iPhone video: the file was re-exported, copy it again;
 - "0.5x ultra wide lens", "telephoto lens" or "Cinematic mode": the file's metadata says the phone was not in Video mode at 1x;
@@ -240,6 +241,7 @@ Messages the pipeline prints, and what they mean on the day of recording.
 |---|---|---|
 | `no clear clap in the first 10 s. The sharpest sound is at 2.31 s: 2.9x the background (need 4.0) ...` | clap too quiet for the room, or music or talking at that moment | if the time it names is the clap, rerun with `--clap-threshold 0.5` (also works with `check_videos`); if not, scrub each video in a player (QuickTime shows the time) and pass `--sync 1.25 0.80 1.10`, one time per video in order |
 | `has no audio track` | phone muted or recorded without sound | `--sync` as above, or retake |
+| `Audio is unreadable.` | the audio in the file is damaged | copy the file from the phone again; if the phone's copy is damaged too, `--sync` as above (`--clap-threshold` cannot help) |
 | `only N distinct joints seen by cam0 and cam1 together, need 200` | the calibration walk was too short or did not cover the space, or one camera could not see the performer | retake with a longer walk that covers the whole space, with every camera seeing the performer |
 | `only N frames with the performer standing upright` | height pose too short or not facing the cameras | hold the pose for 3 full seconds |
 | `feet seen in too few frames to find the floor` | feet cut off at the bottom of the frame | tilt the cameras down or move them back |
