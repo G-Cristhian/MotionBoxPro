@@ -99,3 +99,60 @@ def test_run_reports_every_failed_file_and_keeps_the_good_ones(tmp_path, monkeyp
     assert (out.parent / "out3d.keypoints.cam0.npz").exists()      # the good one is saved for --resume
     m = metrics.load(str(out))
     assert m["run"]["status"] == "failed" and set(m["stage1"]["failed"]) == {"bad1", "bad2"}
+
+
+
+def three_videos(tmp_path, monkeypatch, errors):
+    """cam0, cam1, cam2 as small files; detect_video raises errors[name] for those named."""
+    def fake_detect(video_path, model_path, detector="mediapipe"):
+        name = Path(video_path).name
+        if name in errors:
+            raise errors[name]
+        return make_keypoints(camera_id=Path(video_path).stem, video_path=video_path)
+
+    monkeypatch.setattr(detect, "detect_video", fake_detect)
+    monkeypatch.setattr(detect, "video_duration", lambda path: 12 / 29.97)   # matches make_keypoints
+    videos = []
+    for name in ("cam0.mp4", "cam1.mp4", "cam2.mp4"):
+        (tmp_path / name).write_bytes(b"x" + name.encode())
+        videos.append(str(tmp_path / name))
+    return videos, tmp_path / "output" / "out3d.json"
+
+
+def failure_summary(videos, out, **kw):
+    with pytest.raises(SystemExit) as info:
+        run_pipeline.run(videos, str(out), model_path="unused", jobs=1, **kw)
+    return str(info.value)
+
+
+def test_summary_counts_cameras_whose_joints_were_reused(tmp_path, monkeypatch):
+    # cam0 and cam1 are reused from a first run; cam2 was replaced and now fails.
+    # The last line is what the desktop app shows: it must not say "1 of 1 ...
+    # are they videos the computer can play?"
+    errors = {}
+    videos, out = three_videos(tmp_path, monkeypatch, errors)
+    run_pipeline.run(videos, str(out), model_path="unused", jobs=1, stop_after="keypoints")
+    (tmp_path / "cam2.mp4").write_bytes(b"a different cam2")
+    errors["cam2.mp4"] = RuntimeError("cannot decode")
+    message = failure_summary(videos, out, resume=True, stop_after="keypoints")
+    assert message.splitlines()[-1].startswith("Detection failed for 1 of 3 video(s): cam2.mp4.")
+    assert "The other 2 video(s)' joints are saved" in message
+    assert "videos the computer can play" not in message
+
+
+def test_summary_for_reads_that_stopped_partway_points_at_the_drive(tmp_path, monkeypatch):
+    cut = detect.IncompleteVideoError("Read only 1.3 s of the 3.3 s of cam1.mp4 ...")
+    videos, out = three_videos(tmp_path, monkeypatch, {"cam1.mp4": cut, "cam2.mp4": cut})
+    last = failure_summary(videos, out).splitlines()[-1]
+    assert last.startswith("Detection failed for 2 of 3 video(s): cam1.mp4, cam2.mp4.")
+    assert "stopped partway" in last and "drive or network share" in last
+    assert "copy the videos to this computer" in last and "--resume" in last
+    assert "The other 1 video(s)' joints are saved" in last
+
+
+def test_summary_with_one_cut_off_read_and_one_other_failure_keeps_the_general_advice(tmp_path, monkeypatch):
+    videos, out = three_videos(tmp_path, monkeypatch, {
+        "cam1.mp4": detect.IncompleteVideoError("Read only 1.3 s ..."),
+        "cam2.mp4": RuntimeError("cannot decode")})
+    last = failure_summary(videos, out).splitlines()[-1]
+    assert "drive or network share" not in last and "--resume" in last

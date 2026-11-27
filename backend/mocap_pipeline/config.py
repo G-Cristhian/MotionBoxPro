@@ -14,19 +14,19 @@ POSE_MODEL_PATH = "models/pose_landmarker_heavy.task"
 # this process, as before. --jobs overrides it per run.
 DETECT_JOBS = 0
 DETECT_MAX_AUTO_JOBS = 4
-# (ours) A video counts as read to the end when stage 1 got all but at most
-# max(DETECT_SHORT_READ_FRAMES, DETECT_SHORT_READ_FRACTION * frame count) of
-# the frames its container reports. Complete videos fall a little short: an
-# iPhone .MOV counts the frames stamped before the start of its trimmed
-# recording, which OpenCV skips (3 iPhone takes of 2026-11-02, 120 fps, ~27 s:
-# 0, 5 and 12 frames short of 3242, 3226 and 3061). That gap does not grow with
-# the length, so the floor is 30 frames (0.25 s at 120 fps) rather than a few.
-# A read that fails partway (a network share dropping, a computer waking from
-# sleep; 906 of 3242 frames on 2026-11-08) falls far shorter. Detection then
-# fails rather than save joints for part of a video, and --resume detects
-# again a saved keypoints file that is that short.
-DETECT_SHORT_READ_FRAMES = 30
-DETECT_SHORT_READ_FRACTION = 0.01
+# (ours) A video counts as read to the end when its last frame, plus one
+# frame, is within DETECT_SHORT_READ_S seconds of the end of its video stream
+# (detect.video_duration: the stream's stated length, or its last packet for
+# a live-recorded webm/mkv that states none). Complete videos measured on
+# 2026-11-14 end 0.007 to 0.033 s before it: 3 iPhone takes (120 fps, ~27 s;
+# 0, 5 and 12 of their frames skipped before the trimmed start, which the
+# stated length leaves out), files with 12 to 90 frames trimmed at the start,
+# and mp4, mov, mkv, webm and avi at 30 fps. A read that fails partway (a
+# network share dropping, a computer waking from sleep; 7.6 of 27.0 s on
+# 2026-11-08) falls far shorter. Detection then fails rather than save joints
+# for part of a video, and --resume detects again a saved keypoints file that
+# short. Being in seconds, the allowance does not grow with the video's length.
+DETECT_SHORT_READ_S = 0.25
 
 # ---- Cameras (ours) ----------------------------------------------------------
 # At least two cameras in a front arc, iPhones and webcams mixed; no upper

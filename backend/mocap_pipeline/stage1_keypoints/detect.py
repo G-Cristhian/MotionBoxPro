@@ -25,33 +25,68 @@ from .backends import DEFAULT_BACKEND, create_backend
 
 
 class IncompleteVideoError(ValueError):
-    """The video stopped giving frames well before the frame count its container reports."""
+    """The video stopped giving frames well before the end of its video stream."""
 
 
-def video_frame_count(video_path: str) -> int:
-    """The frame count the video's container reports; 0 when the video cannot be opened or does not say."""
-    cap = cv2.VideoCapture(str(video_path))
+class UnreadableVideoError(ValueError):
+    """PyAV could not open the video, or read its packets, to find its length."""
+
+
+def video_duration(video_path: str) -> float | None:
+    """
+    Length in seconds of the video's first video stream, so a read can be
+    checked against it (seconds_missing). From the stream's header when it
+    states one (no decoding); otherwise (live-recorded webm/mkv) from the
+    end of its last packet, which reads the packets but decodes nothing.
+    The container's own length is not used: it can include an audio track
+    that runs past the video. None when no length can be found.
+
+    Raises UnreadableVideoError when PyAV cannot open the file, it has no
+    video stream, or its packets stop being readable.
+    """
+    import av   # PyAV, as in sync.py
+
     try:
-        if not cap.isOpened():
-            return 0
-        return max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
-    finally:
-        cap.release()
+        container = av.open(str(video_path))
+    except (av.error.FFmpegError, OSError) as e:
+        raise UnreadableVideoError(f"{video_path}: could not open ({e})") from e
+
+    with container:
+        if not container.streams.video:
+            raise UnreadableVideoError(f"{video_path}: no video stream")
+        stream = container.streams.video[0]
+        if not stream.time_base:
+            return None
+        if stream.duration:
+            return float(stream.duration * stream.time_base)
+
+        first = end = None
+        try:
+            for packet in container.demux(stream):
+                if packet.pts is None:
+                    continue
+                stop = packet.pts + (packet.duration or 0)
+                first = packet.pts if first is None else min(first, packet.pts)
+                end = stop if end is None else max(end, stop)
+        except av.error.FFmpegError as e:
+            raise UnreadableVideoError(f"{video_path}: packets stopped being readable ({e})") from e
+        if end is None:
+            return None
+        return float((end - first) * stream.time_base)
 
 
-def frames_missing(frames_read: int, total_frames: int) -> int:
+def seconds_missing(last_frame_s: float, length_s: float | None, fps: float) -> float:
     """
-    How many of the container's total_frames are missing from frames_read,
-    or 0 when the shortfall is within what an estimated count can be off by
-    (config.DETECT_SHORT_READ_FRAMES, DETECT_SHORT_READ_FRACTION) or the
-    count is unknown (0 or less).
+    How many seconds of a video of length_s (video_duration) a read whose
+    last frame was at last_frame_s left out, or 0.0 when that is within
+    config.DETECT_SHORT_READ_S or the length is unknown. The last frame
+    itself lasts one frame (1/fps), so a complete read ends there.
     """
-    if total_frames <= 0:
-        return 0
-    allowed = max(config.DETECT_SHORT_READ_FRAMES,
-                  int(config.DETECT_SHORT_READ_FRACTION * total_frames))
-    short = total_frames - frames_read
-    return short if short > allowed else 0
+    if not length_s or length_s <= 0:
+        return 0.0
+    frame_s = 1.0 / fps if fps and fps > 0 else 0.0
+    short = length_s - (last_frame_s + frame_s)
+    return short if short > config.DETECT_SHORT_READ_S + 1e-9 else 0.0
 
 
 def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKEND,
@@ -68,15 +103,17 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
     dropped, so the arrays stay aligned with timestamps. Low-confidence joints
     are kept (with their confidence), later stages decide what to ignore.
 
-    Raises IncompleteVideoError when the frames stop well before the count
-    the container reports (frames_missing): a read that failed partway is
-    not returned as if it were the whole video.
+    Raises IncompleteVideoError when the frames stop before the end of the
+    video stream (video_duration, seconds_missing): a read that failed
+    partway is not returned as if it were the whole video. When no length
+    can be found, a line says the video could not be checked.
     """
 
     cap = cv2.VideoCapture(str(video_path))
 
     if not cap.isOpened():
         raise FileNotFoundError(f"Could not open video: {video_path}")
+    reader = cap.getBackendName()   # named if the read stops short (FFMPEG on every platform here)
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     # MOCAP_PROGRESS=1 (set by the desktop tester) prints a line every 30 frames so a
@@ -84,6 +121,15 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
     # container's estimate and can be off by a few frames.
     progress_every = 30 if os.getenv("MOCAP_PROGRESS") else 0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    # the length to check the read against, found before the long pass so a
+    # share that drops partway cannot hide it
+    try:
+        length_s = video_duration(video_path)
+        why_unknown = "the file states no length"
+    except UnreadableVideoError as e:
+        length_s, why_unknown = None, str(e)
+    if length_s is None:
+        print(f"{video_path}: could not check whether it was read to the end ({why_unknown})", flush=True)
     width = 0   # set to 0 for now, will be updated later!
     height = 0  # set to 0 for now, will be updated later!
 
@@ -95,7 +141,7 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
         while True:     # while video can still be read, continues
             ok, frame = cap.read()
             if not ok:
-                break   # the end, or a failed read: checked against total_frames below
+                break   # the end, or a failed read: checked against length_s below
 
             # calculates based from decoded frame
             height, width = frame.shape[:2]
@@ -121,11 +167,13 @@ def detect_video(video_path: str, model_path: str, detector: str = DEFAULT_BACKE
 
     if frame_idx == 0:
         raise ValueError(f"No frames could be read from video: {video_path}")
-    if frames_missing(frame_idx, total_frames):
+    if seconds_missing(timestamps[-1], length_s, fps):
+        read_s = timestamps[-1] + 1.0 / fps
         raise IncompleteVideoError(
-            f"Read only {frame_idx} of {total_frames} frames of {video_path}: the video "
-            f"stopped partway (is the file complete, and is its drive or network share "
-            f"still connected?). Its joints were not saved."
+            f"Read only {read_s:.1f} s of the {length_s:.1f} s of {video_path} "
+            f"({frame_idx} frames, OpenCV reader {reader}): the video stopped partway "
+            f"(is the file complete, and is its drive or network share still connected?). "
+            f"Its joints were not saved."
         )
 
     return Keypoints2D(

@@ -502,6 +502,7 @@ def _run_stages(
     # own process; every one is attempted, and the failures are reported together.
     keypoints: list = [None] * n
     todo = []
+    redetected_short = []     # cameras whose saved joints held only part of the video
     options = options or {}
     settings = detector_settings(options)
     for i, (video, cid) in enumerate(zip(video_paths, ids)):
@@ -525,23 +526,37 @@ def _run_stages(
                 )
             else:
                 # a file saved before detection checked for a read that stopped
-                # partway can hold only part of the video
-                total = detect.video_frame_count(video)
-                if detect.frames_missing(len(saved.timestamps), total):
-                    print(
-                        f"{kp_path.name} has only {len(saved.timestamps)} of the {total} frames "
-                        f"in {video} (an earlier read stopped partway), detecting again"
-                    )
+                # partway can hold only part of the video: check it against the
+                # video's length, and do not trust it when the video cannot be opened
+                held_s = saved.timestamps[-1] + 1.0 / saved.fps if len(saved.timestamps) else 0.0
+                try:
+                    length_s = detect.video_duration(video)
+                except detect.UnreadableVideoError as e:
+                    print(f"{video} could not be opened to check {kp_path.name} against it ({e}), "
+                          f"detecting again")
                 else:
-                    print(f"Using saved joints for {video} ({kp_path.name})")
-                    saved.camera_id = cid
-                    keypoints[i] = saved
-                    continue
+                    if length_s and (not len(saved.timestamps) or detect.seconds_missing(
+                            saved.timestamps[-1], length_s, saved.fps)):
+                        print(
+                            f"{kp_path.name} holds only {held_s:.1f} s of the {length_s:.1f} s "
+                            f"in {video} (an earlier read stopped partway), detecting again; "
+                            f"if {Path(calibration_path).name} was made from that run, add --recalibrate"
+                        )
+                        redetected_short.append(cid)
+                    else:
+                        unchecked = ("" if length_s else
+                                     " (not checked for a cut-off read: the video states no length)")
+                        print(f"Using saved joints for {video} ({kp_path.name}){unchecked}")
+                        saved.camera_id = cid
+                        keypoints[i] = saved
+                        continue
         todo.append(
             (video, cid, kp_path, {**io.video_fingerprint(video), "detector": detector,
                                    **({"detector_settings": settings} if settings else {})})
         )
 
+    if redetected_short:
+        metrics.record("stage1.redetected_short", redetected_short)
     if todo:
         at_once = detect_jobs(len(todo), jobs)
         for video, cid, _, _ in todo:
@@ -560,8 +575,16 @@ def _run_stages(
                 f"Detection failed for {names[cid]}: {error}"
                 for cid, error in failures.items()
             ]
-            saved = len(todo) - len(failures)
-            if saved:
+            # every camera counts, including those whose saved joints were reused
+            saved = n - len(failures)
+            kept = f"The other {saved} video(s)' joints are saved next to the output. " if saved else ""
+            if all(e.startswith(f"{detect.IncompleteVideoError.__name__}:") for e in failures.values()):
+                advice = (
+                    kept + "Every failed video stopped partway through being read: check that its "
+                    "drive or network share stays connected (or copy the videos to this computer), "
+                    "then rerun with --resume."
+                )
+            elif saved:
                 advice = (
                     f"The other {saved} video(s)' joints are saved next to the output: "
                     f"fix or leave out the failed ones and rerun with --resume."
@@ -575,7 +598,7 @@ def _run_stages(
             else:
                 advice = "Check the files (are they videos the computer can play?)."
             lines.append(
-                f"Detection failed for {len(failures)} of {len(todo)} video(s): "
+                f"Detection failed for {len(failures)} of {n} video(s): "
                 f"{', '.join(names[c] for c in failures)}. " + advice
             )
             raise SystemExit("\n".join(lines))
@@ -645,6 +668,12 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
+        if redetected_short:
+            print(
+                f"Warning: {calib_path.name} was not remade, but the saved joints of "
+                f"{', '.join(redetected_short)} held only part of the video and were detected "
+                f"again. If {calib_path.name} was made from that earlier run, rerun with --recalibrate."
+            )
         rig = io.load_rig(str(calib_path))
         metrics.record("calibrate.reused_file", str(calib_path))
 
