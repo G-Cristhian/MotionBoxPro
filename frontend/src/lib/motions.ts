@@ -39,6 +39,8 @@ export interface ApiMotionVersion {
   stage_label: string | null
   /** how far the render has got: per camera, its detection count and state (backend progress.py) */
   progress: RenderProgressData | null
+  /** Cancel was pressed; a running render stops within a few seconds */
+  cancel_requested: boolean
   /** why the render failed, when it did, with server paths taken out */
   error: string
   /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
@@ -109,6 +111,7 @@ export const MOTION_STATUS_LABEL: Record<string, string> = {
   running: 'Running',
   done: 'Done',
   failed: 'Failed',
+  cancelled: 'Cancelled',
 }
 
 /**
@@ -274,6 +277,14 @@ export async function getVersionQuality(motionUuid: string, number: number, sign
     if (signal?.aborted) throw err
     throw new ApiError('the file the server sent is not valid JSON', response.status)
   }
+}
+
+/**
+ * Stops a waiting or running render (POST .../versions/<n>/cancel/). A waiting one is cancelled at once; a
+ * running one within a few seconds. Answers the motion as it is now.
+ */
+export async function cancelRender(motionUuid: string, number: number): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${motionUuid}/versions/${number}/cancel/`, { method: 'POST' })
 }
 
 /** What one version's render printed so far, without server paths or tracebacks. */

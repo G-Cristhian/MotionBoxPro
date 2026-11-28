@@ -5,6 +5,7 @@ import { useStudio } from '@/app/StudioProvider'
 import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
+  cancelRender,
   getMotion,
   getVersionResults,
   loadVersionBvh,
@@ -199,11 +200,16 @@ export function MotionPage() {
   const currentQueuePosition = current?.queue_position ?? null
   // the lost connection changes only what a render still going shows; a finished skeleton, or a failed
   // render's reason, stays as it is (it used to be reloaded, and replaced by a load error, while lost)
-  const lostWhilePending = lost && currentStatus !== undefined && currentStatus !== 'done' && currentStatus !== 'failed'
+  const lostWhilePending =
+    lost && currentStatus !== undefined && currentStatus !== 'done' && currentStatus !== 'failed' && currentStatus !== 'cancelled'
   useEffect(() => {
     if (!motionId) return
     if (currentNumber === undefined || currentStatus === undefined) {
       setViewer({ message: 'Start rendering to see the skeleton here.' })
+      return
+    }
+    if (currentStatus === 'cancelled') {
+      setViewer({ message: 'This render was cancelled. Start rendering to make a new version.' })
       return
     }
     if (currentStatus === 'failed') {
@@ -303,6 +309,15 @@ export function MotionPage() {
 
     return () => window.clearInterval(id)
   }, [runningUuid, lost])
+
+  // Cancel on a waiting or running render: the answer is the motion as it is now. Errors go back to the button
+  async function onCancelRender() {
+    if (!motionId || !current) return
+    const fresh = await cancelRender(motionId, current.number)
+    if (motionId !== openMotion.current) return
+    setDetail(fresh)
+    lastSuccess.current = Date.now()
+  }
 
   // "New version" renders nothing by itself: the pose model and the start button are in the processing panel
   function showProcessing() {
@@ -620,6 +635,7 @@ export function MotionPage() {
                 version={current}
                 recordings={detail.recordings}
                 waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
+                onCancel={onCancelRender}
               />
             )}
             <div className="viewport">

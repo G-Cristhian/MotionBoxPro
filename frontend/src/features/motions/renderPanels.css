@@ -127,3 +127,16 @@
   font-size: calc(14px * var(--font-scale));
   color: var(--ink-2);
 }
+.rprogress__cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.rprogress__error {
+  margin: 0;
+  width: 100%;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--pink);
+  font-weight: 700;
+}

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import type { ApiMotionRecording, ApiMotionVersion } from '@/lib/motions'
 import { cameraShare, cameraText, stageSteps } from './renderProgress'
 import './renderPanels.css'
@@ -14,12 +15,38 @@ export function RenderProgress({
   version,
   recordings,
   waitingText,
+  onCancel,
 }: {
   version: ApiMotionVersion
   recordings: ApiMotionRecording[]
   /** what to say while it waits for a render slot, if it does */
   waitingText: string | null
+  /** stops the render; rejects with a message when the server refused */
+  onCancel: () => Promise<void>
 }) {
+  // Cancel asks once more inline, since the work done so far is lost
+  const [confirming, setConfirming] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+  const stopButton = useRef<HTMLButtonElement>(null)
+  const active = version.status === 'queued' || version.status === 'running'
+  // a cancel that was asked for shows until the render has stopped
+  const asked = cancelling || (active && version.cancel_requested)
+  useEffect(() => {
+    if (confirming) stopButton.current?.focus()
+  }, [confirming])
+  const cancel = async () => {
+    setCancelling(true)
+    setCancelError(null)
+    try {
+      await onCancel()
+      setConfirming(false)
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : 'The render could not be cancelled.')
+    } finally {
+      setCancelling(false)
+    }
+  }
   const cameras = version.progress?.cameras ?? []
   const steps = stageSteps(version.stage, version.status)
   const nameOf = (slot: number, file: string) => {
@@ -39,6 +66,34 @@ export function RenderProgress({
               : 'The render stopped'}
       </h2>
       {waitingText && <p className="rprogress__note">{waitingText}</p>}
+      {active && (
+        <div className="rprogress__cancel">
+          {asked ? (
+            <p className="rprogress__note" role="status">
+              Stopping the render…
+            </p>
+          ) : confirming ? (
+            <>
+              <span className="rprogress__note">Stop this render? What it has done so far is lost.</span>
+              <button ref={stopButton} type="button" className="btn btn--primary btn--sm" onClick={() => void cancel()}>
+                Stop render
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirming(false)}>
+                Keep rendering
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirming(true)}>
+              Cancel render
+            </button>
+          )}
+          {cancelError && (
+            <p className="rprogress__error" role="alert">
+              {cancelError}
+            </p>
+          )}
+        </div>
+      )}
       <ol className="rprogress__steps">
         {steps.map((s) => (
           <li key={s.key} className={`rprogress__step rprogress__step--${s.state}`}>

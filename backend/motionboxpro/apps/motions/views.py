@@ -160,6 +160,25 @@ class MotionVersionLogView(OneMotionMixin, APIView):
         })
 
 
+class MotionVersionCancelView(OneMotionMixin, APIView):
+    """
+    POST: stop a waiting or running render of the user's motion (desktop port SPEC done check 5). A waiting
+    one is cancelled at once; a running one within a few seconds, when its heartbeat sees the request
+    (rendering.cancel_render). Answers the motion, as starting a render does, so the page shows it at once.
+    409 when the version has already ended.
+    """
+
+    def post(self, request, motion_uuid, number):
+        from .rendering import cancel_render
+
+        motion = self.get_motion()
+        version = get_object_or_404(MotionVersion, motion=motion, number=number)
+        if cancel_render(version) == "ended":
+            return Response({"detail": "This render has already ended, so there is nothing to cancel."}, status=409)
+        motion.refresh_from_db()
+        return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
+
+
 def camera_labels(motion, count: int) -> list[str]:
     """
     "Camera 1 · Front phone": calibration lists cameras in camera-slot order (rendering.py), so

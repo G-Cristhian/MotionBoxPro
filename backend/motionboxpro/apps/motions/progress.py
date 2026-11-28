@@ -170,6 +170,14 @@ class ProgressReader:
             self._set_stage(WRITING)
             return
 
+    def cancel(self) -> None:
+        """The render was cancelled: every camera still waiting or detecting is marked cancelled."""
+        with self._lock:
+            for c in self.cameras:
+                if c["state"] in (WAITING, RUNNING):
+                    c.update(state="cancelled", detail="")
+            self.changed = True
+
     def snapshot(self, clean=lambda text: text) -> dict:
         """What the page is sent: the stage and each camera, its file name and how far it got. `clean`
         takes server paths out of a camera's detail (rendering.remove_paths)."""
