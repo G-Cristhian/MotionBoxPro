@@ -1,0 +1,67 @@
+// The per-camera 2D view (desktop port SPEC done check 13): points classed by how sure the model was, missing
+// joints listed, and each camera's video put at the right moment from its clap.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointClass, pointsAt, pointText, videoTime,
+} from '../src/features/results/points2d.ts'
+import type { CameraPoints, Points2dFile } from '../src/features/results/points2d.ts'
+
+const cam = (id: string, clap: number): CameraPoints => ({
+  id, width: 1080, height: 1920, fps: 120, clap_time_s: clap,
+  detected: [[[100, 200], [null, null], [300, 400]], [[110, 210], [150, 250], [310, 410]]],
+  confidence: [[0.95, null, 0.3], [0.6, 0.9, 0.8]],
+  reprojected: [[[103, 204], [null, null], [null, null]], [[110, 210], [150, 250], [310, 410]]],
+})
+const file: Points2dFile = {
+  format: 1, fps: 30, times: [0.2, 0.2333], joints: ['LEFT_WRIST', 'RIGHT_WRIST', 'NOSE'], min_confidence: 0.5,
+  cameras: [cam('IMG_5624', 4.736), cam('IMG_3511', 1.49)],
+}
+
+test('each camera plays at the right moment of its own video, from its clap', () => {
+  // the real take of 2026-11-28: claps at 4.736 s and 1.490 s; the shared clock starts 0.2 s after the clap
+  assert.equal(videoTime(file, file.cameras[0], 0).toFixed(3), '4.936')
+  assert.equal(videoTime(file, file.cameras[1], 10).toFixed(3), '11.690')
+})
+
+test('points are classed by how sure the model was, at the pipeline cut and at 0.8', () => {
+  assert.equal(pointClass(0.95, 0.5), 'sure')
+  assert.equal(pointClass(0.8, 0.5), 'sure')
+  assert.equal(pointClass(0.6, 0.5), 'used')
+  assert.equal(pointClass(0.5, 0.5), 'used')
+  assert.equal(pointClass(0.3, 0.5), 'unsure')
+})
+
+test('a joint the model placed nowhere is listed as missing, not drawn', () => {
+  const { points, missing } = pointsAt(file, file.cameras[0], 0)
+  assert.deepEqual(missing, ['RIGHT_WRIST'])
+  assert.deepEqual(points.map((p) => [p.joint, p.cls]), [['LEFT_WRIST', 'sure'], ['NOSE', 'unsure']])
+  assert.equal(points[0].gap, 5)
+  assert.equal(points[1].gap, null)
+})
+
+test('a point reads out in words, so colour is never the only signal', () => {
+  const { points } = pointsAt(file, file.cameras[0], 0)
+  assert.equal(pointText(points[0]), 'Left wrist: 95% sure, the 3D joint lands 5 px away')
+  assert.equal(pointText(points[1]), 'Nose: 30% sure, too unsure to be used, no 3D position')
+  assert.equal(jointLabel('RIGHT_ANKLE'), 'Right ankle')
+})
+
+test('a portrait video sits centred in a landscape box, and points scale with it', () => {
+  const fit = containFit(1080, 1920, 400, 300)
+  assert.equal(fit.scale, 300 / 1920)
+  assert.equal(fit.dy, 0)
+  assert.ok(Math.abs(fit.dx - (400 - 1080 * fit.scale) / 2) < 1e-9)
+})
+
+test('the point under the pointer is the nearest within reach', () => {
+  const { points } = pointsAt(file, file.cameras[0], 1)
+  assert.equal(nearestPoint(points, 152, 252, 10)?.joint, 'RIGHT_WRIST')
+  assert.equal(nearestPoint(points, 600, 600, 10), null)
+})
+
+test('a file for another skeleton, or of another layout, is refused with words', () => {
+  assert.equal(checkPoints2dFile(file, 2), null)
+  assert.equal(checkPoints2dFile(file, 3), 'the camera points cover 2 frames but the skeleton has 3')
+  assert.equal(checkPoints2dFile({ format: 2 }, 2), 'the camera points file has an unknown layout')
+})

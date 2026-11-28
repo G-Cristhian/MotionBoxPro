@@ -4,6 +4,7 @@ import { useSettings } from '@/app/SettingsProvider'
 import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { AtAGlance } from './AtAGlance'
+import { CameraTiles } from './CameraTiles'
 import { CameraList } from './CameraList'
 import { JointSummary } from './JointSummary'
 import { panelRows, sceneReadout } from './panel'
@@ -297,6 +298,9 @@ export function VersionResults({
             one frame, arrows on the time bar jump 5 seconds.
           </p>
         </div>
+        {skeleton.kind === 'ready' && (
+          <CameraTiles motionId={motionId} number={number} results={results} playback={skeleton.playback} />
+        )}
         {skeleton.kind === 'ready' && (
           <QualityTimeline
             table={table}

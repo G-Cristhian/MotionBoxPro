@@ -698,3 +698,91 @@
 .ws__right.results__side {
   gap: 14px;
 }
+
+/* the per-camera 2D view (CameraTiles) */
+.ctiles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ctiles__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.ctiles__legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ctiles__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.ctile {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ctile__name {
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+  overflow-wrap: anywhere;
+}
+.ctile__screen {
+  position: relative;
+  width: 100%;
+  max-height: 60vh;
+  background: #0e1116;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.ctile__video,
+.ctile__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ctile__video {
+  object-fit: contain;
+}
+.ctile__hover {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 12px;
+  pointer-events: none;
+}
+.ctile__note,
+.ctile__missing {
+  margin: 0;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+.ctile__list {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+.ctile__list summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+.ctile__list ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
