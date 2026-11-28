@@ -117,6 +117,9 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
                                            "clap once, loudly, where every phone can hear it,")
                                         + " in the first few seconds."
                                         + (f" ({detail})" if detail else "")))
+        elif v.get("typed"):
+            notes.append(_note(INFO, f"{sound.capitalize()} time typed under \"More settings\": {v['clap_s']:.2f} s. "
+                                     "The sound is not searched."))
         elif v["clap_late"]:
             notes.append(_note(WARNING, f"The {sound} is near the end of the first {window_s:.0f} seconds the server "
                                         f"listens to. Next time, {sound} sooner after pressing record."))
@@ -165,11 +168,28 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
     else:
         verdict = "ok"
         summary = "The videos can be rendered. Nothing to fix."
-    return {"verdict": verdict, "summary": summary, "videos": videos, "across": together}
+    return {"verdict": verdict, "summary": summary, "videos": videos, "across": together, "signal": signal}
 
 
-def check_motion(motion) -> dict:
-    """Runs the check on the motion's recordings in camera order. Raises AlreadyChecking if one is running."""
+def _use_typed_times(data: dict, clap_times: list[float]) -> None:
+    """
+    Typed clap times (More settings) stand in for the ones found from the sound, as they do in a render (the
+    pipeline skips the clap search when times are given): each readable video takes its typed time, and what the
+    sound search said about it (not found, late, not lining up across cameras) no longer applies.
+    """
+    for v, t in zip(data["videos"], clap_times):
+        if v["readable"]:
+            v["clap_s"], v["clap_reason"], v["clap_late"], v["typed"] = float(t), None, False, True
+    data["across"]["disagreements"] = []
+    data["across"]["cross_check_error"] = None
+
+
+def check_motion(motion, settings: dict | None = None) -> dict:
+    """
+    Runs the check on the motion's recordings in camera order, with the clap loudness, sync signal and typed clap
+    times chosen under "More settings" (render_settings.py; the defaults when left out). Raises AlreadyChecking if
+    one is running.
+    """
     from mocap_pipeline import config
     from mocap_pipeline.check_videos import check_data
 
@@ -183,7 +203,10 @@ def check_motion(motion) -> dict:
         names = [link.recording.name for link in links]
         slots = [link.camera_slot for link in links]
         started = time.perf_counter()
-        data = check_data(paths)
+        settings = settings or {}
+        data = check_data(paths, float(settings.get("clap_loudness") or 1.0), settings.get("sync_signal") or "clap")
+        if settings.get("clap_times"):
+            _use_typed_times(data, settings["clap_times"])
         result = words(data, names, config.CLAP_SEARCH_WINDOW_S, slots)
         result["seconds"] = round(time.perf_counter() - started, 1)
         return result

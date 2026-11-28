@@ -18,8 +18,12 @@ import {
   type ApiMotion,
   type ApiMotionRecording,
   type ApiVersionResults,
+  type ApiVideoCheck,
   type ExportFormat,
 } from '@/lib/motions'
+import { RenderSettingsForm } from './RenderSettingsForm'
+import { RenderSettingsSummary } from './RenderSettingsSummary'
+import { formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
 import { LIMBS } from './limbs'
@@ -78,6 +82,12 @@ export function MotionPage() {
   const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
   // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
+  // "More settings" for the next render (SPEC-wave2.md item 3): from the last render's settings until edited
+  const [settingsForm, setSettingsForm] = useState<SettingsForm>(() => formFrom(null, 0))
+  // the key of the motion and camera count the form was last filled for; an edit sets it to 'edited'
+  const settingsFor = useRef('')
+  // the video check's latest answer, for "Use the video check's times" and which cameras have lens data
+  const [checkResult, setCheckResult] = useState<ApiVideoCheck | null>(null)
   // once a version exists, the motion's recordings are fixed
   const locked = (detail?.versions.length ?? 0) > 0
   const [recordingError, setRecordingError] = useState<string | null>(null)
@@ -164,6 +174,21 @@ export function MotionPage() {
       cancelled = true
     }
   }, [motionId, loadAttempt])
+
+  // the next render's settings start from the last render's (done check 6), or the defaults; once edited they stay
+  const cameraCount = detail?.recordings.length ?? 0
+  const lastSettings = [...(detail?.versions ?? [])].reverse().find((v) => v.source === 'pipeline')?.settings ?? null
+  useEffect(() => {
+    if (!detail) return
+    const key = `${detail.uuid}:${cameraCount}`
+    if (settingsFor.current === key || settingsFor.current === `edited:${key}`) return
+    settingsFor.current = key
+    setSettingsForm(formFrom(lastSettings, cameraCount))
+    // only when the motion or its camera count changes, not on every poll
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.uuid, cameraCount])
+  const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
+  const settingsCheck = toRequest(settingsForm, cameraNames)
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
@@ -360,7 +385,11 @@ export function MotionPage() {
           return
         }
       }
-      await startRendering(motionId, poseModel)
+      if (!settingsCheck.ok) {
+        setRenderError(settingsCheck.problems.join(' '))
+        return
+      }
+      await startRendering(motionId, poseModel, settingsCheck.settings)
       // switched to another motion while the request was out: the render has started, but the page
       // now belongs to the other motion, so nothing here is touched
       if (motionId !== openMotion.current) return
@@ -372,6 +401,27 @@ export function MotionPage() {
       }
     } finally {
       // after a switch, `rendering` belongs to the other motion (cleared on the switch, maybe set again)
+      if (motionId === openMotion.current) setRendering(false)
+    }
+  }
+  // "Rerun with <the other smoother>" on a finished render (SPEC-wave2.md item 4): a new render with the same pose
+  // model and settings but the other smoother
+  async function onRerunOtherSmoother() {
+    if (!motionId || !current) return
+    const source = current
+    setRendering(true)
+    setRenderError(null)
+    try {
+      await startRendering(motionId, source.pose_model, rerunSettings(source.settings))
+      if (motionId !== openMotion.current) return
+      setSelectedVersion(null)
+      await reloadDetail('user')
+    } catch (err) {
+      if (motionId === openMotion.current) {
+        setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+        showProcessing()
+      }
+    } finally {
       if (motionId === openMotion.current) setRendering(false)
     }
   }
@@ -530,6 +580,8 @@ export function MotionPage() {
                 motionId={motionId}
                 recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
                 count={detail.recordings.length}
+                settings={settingsCheck.ok ? settingsCheck.settings : null}
+                onResult={setCheckResult}
               />
             )}
           </section>
@@ -593,7 +645,28 @@ export function MotionPage() {
                       ))}
                     </select>
                   </label>
-                  <button type="button" className="btn btn--primary" disabled={!canRender} onClick={onStartRendering}>
+                  <RenderSettingsForm
+                    form={settingsForm}
+                    onChange={(next) => {
+                      settingsFor.current = `edited:${detail.uuid}:${cameraCount}`
+                      setSettingsForm(next)
+                    }}
+                    cameraNames={cameraNames}
+                    check={checkResult}
+                  />
+                  {!settingsCheck.ok && (
+                    <ul role="alert" style={{ color: 'var(--pink)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
+                      {settingsCheck.problems.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={!canRender || !settingsCheck.ok}
+                    onClick={onStartRendering}
+                  >
                     {rendering ? 'Starting…' : 'Start rendering'}
                   </button>
                   {(detail.recordings.length < 2) && (
@@ -674,6 +747,16 @@ export function MotionPage() {
                     latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
                     format={exportFormat}
                     onFormatChange={setExportFormat}
+                  />
+                )}
+                {current && (
+                  <RenderSettingsSummary
+                    version={current}
+                    versions={versions}
+                    cameraNames={cameraNames}
+                    onRerun={() => void onRerunOtherSmoother()}
+                    rerunDisabled={busy}
+                    rerunning={rendering}
                   />
                 )}
               </>

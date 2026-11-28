@@ -20,6 +20,7 @@ from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 from . import points_files, quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
+from .render_settings import normalised
 from .website_words import website_words
 from .serializers import (
     MotionProjectAddSerializer,
@@ -226,11 +227,18 @@ class MotionCheckVideosView(OneMotionMixin, APIView):
     def post(self, request, motion_uuid):
         from .video_check import AlreadyChecking, check_motion
 
+        from .render_settings import RenderSettingsSerializer
+
         motion = self.get_motion()
-        if motion.motion_recordings.count() == 0:
+        cameras = motion.motion_recordings.count()
+        if cameras == 0:
             return Response({"detail": "Add recordings to this motion first."}, status=400)
+        # the clap loudness, sync signal and typed clap times from "More settings", so the check hears what the
+        # render will (SPEC-wave2.md item 3); an empty body checks with the defaults
+        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras})
+        settings.is_valid(raise_exception=True)
         try:
-            return Response(check_motion(motion))
+            return Response(check_motion(motion, dict(settings.validated_data)))
         except AlreadyChecking:
             return Response({"detail": "These videos are being checked already. Wait a moment."}, status=409)
 
@@ -414,6 +422,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "stage": version.stage,
             "stage_label": version.get_stage_display() if version.stage else None,
             "error": website_words(version.error),
+            # what "More settings" chose for this render (render_settings.py)
+            "settings": normalised(version.settings),
             "fps": version.fps,
             "frame_count": version.frame_count,
             "duration_s": version.duration_s,

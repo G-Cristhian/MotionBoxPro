@@ -148,6 +148,10 @@ class MotionVersion(models.Model):
     progress = models.JSONField(null=True, blank=True)
     # when the owner pressed Cancel on a running render; its process sees it on the next beat and stops
     cancel_requested_at = models.DateTimeField(null=True, blank=True)
+    # what "More settings" chose for this render: smoother, clap loudness, clap times, field of view, sync
+    # signal, calibration source (render_settings.py). Empty for renders from before settings existed, which
+    # read as the defaults
+    settings = models.JSONField(default=dict, blank=True)
     error = models.TextField(blank=True)
 
     # Outputs of the run, kept in the database (the pipeline writes them to a temporary folder, which is then deleted)

@@ -227,3 +227,77 @@
 .vcheck__note--warning {
   border-left-color: #e0a800;
 }
+
+/* "More settings" under the pose model (RenderSettingsForm, SPEC-wave2.md item 3) */
+.rsettings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.rsettings__toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rsettings__toggle:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.rsettings__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rsettings__hint {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--font-scale));
+}
+.rsettings__group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.rsettings__boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.rsettings__box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.rsettings__box span {
+  font-weight: 600;
+}
+.rsettings__box--note {
+  color: var(--ink-2);
+}
+.rsettings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.rsettings__summary {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.5;
+}

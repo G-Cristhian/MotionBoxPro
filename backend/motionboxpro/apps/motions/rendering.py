@@ -630,6 +630,8 @@ def _run_pipeline(version, folder: Path, log) -> None:
     # imported here: the pipeline pulls in mediapipe, which only a render needs
     from mocap_pipeline.run_pipeline import run
 
+    from .render_settings import run_kwargs
+
     videos = _video_paths(version)
 
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
@@ -641,6 +643,8 @@ def _run_pipeline(version, folder: Path, log) -> None:
             recalibrate=True,
             detector=version.pose_model,
             bvh=True,
+            # what "More settings" changed; nothing for a render with the defaults (render_settings.py)
+            **run_kwargs(version.settings),
         )
 
 

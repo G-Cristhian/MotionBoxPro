@@ -7,6 +7,7 @@ from motionboxpro.apps.projects.models import Project, ProjectMotion
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
+from .render_settings import RenderSettingsSerializer, normalised
 from .website_words import website_words
 from .rendering import ERROR_LIMIT, LOG_TAIL_WINDOW, cap, fail_stale_renders, log_tail, path_replacements, remove_paths
 
@@ -166,6 +167,8 @@ class MotionSerializer(serializers.ModelSerializer):
                     "source": v.source,
                     "label": v.label,
                     "pose_model": v.pose_model,
+                    # what "More settings" chose (render_settings.py); the defaults for older renders
+                    "settings": normalised(v.settings),
                     "status": v.status,
                     # how far a render has got, live while it runs and kept after (rendering._beat)
                     "stage": v.stage,
@@ -274,10 +277,17 @@ class StartRenderingSerializer(serializers.Serializer):
     """
 
     pose_model = serializers.ChoiceField(choices=MotionVersion.PoseModel.choices, default=MotionVersion.PoseModel.MEDIAPIPE)
+    # "More settings" (render_settings.py); left out, the defaults
+    settings = serializers.DictField(required=False, default=dict)
 
     def validate(self, attrs):
         motion = self.context["motion"]
         links = list(motion.motion_recordings.select_related("recording__performer").order_by("camera_slot"))
+
+        checked = RenderSettingsSerializer(data=attrs.get("settings") or {}, context={**self.context, "cameras": len(links)})
+        if not checked.is_valid():
+            raise serializers.ValidationError({"settings": checked.errors})
+        attrs["settings"] = dict(checked.validated_data)
 
         if len(links) < MIN_CAMERAS:
             raise serializers.ValidationError(f"Add at least {MIN_CAMERAS} recordings to the motion before rendering.")
@@ -316,6 +326,7 @@ class StartRenderingSerializer(serializers.Serializer):
             number=last + 1,
             source=MotionVersion.Source.PIPELINE,
             pose_model=validated_data["pose_model"],
+            settings=validated_data["settings"],
             height_m=validated_data["height_m"],
             status=MotionVersion.Status.QUEUED,
             # in line until start_next_renders gives it a slot, which it does at once when one is free

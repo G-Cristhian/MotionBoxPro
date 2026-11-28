@@ -3,6 +3,7 @@ import type { ApiGlance } from '@/features/results/glance'
 import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
 import type { ViewCamera } from '@/features/results/cameras'
+import type { RenderSettings } from '@/features/motions/renderSettings'
 
 /** A performer, as a motion lists them. */
 export interface ApiPerformerRef {
@@ -33,6 +34,8 @@ export interface ApiMotionVersion {
   source: string
   label: string
   pose_model: string
+  /** what "More settings" chose for this render (backend render_settings.py); the defaults for older renders */
+  settings: RenderSettings
   status: string
   /** the pipeline stage a render is in or ended in ("detecting"), and its label; null before it starts */
   stage: string | null
@@ -196,10 +199,10 @@ export async function deleteVersion(motionUuid: string, number: number): Promise
  * Renders the motion as a new version with the given pose model. Answers at once; the version's
  * status (queued, running, done or failed) says how the render is going.
  */
-export async function startRendering(motionUuid: string, poseModel: string): Promise<void> {
+export async function startRendering(motionUuid: string, poseModel: string, settings?: RenderSettings): Promise<void> {
   await djangoJson(`${BASE}${motionUuid}/versions/`, {
     method: 'POST',
-    body: JSON.stringify({ pose_model: poseModel }),
+    body: JSON.stringify(settings ? { pose_model: poseModel, settings } : { pose_model: poseModel }),
   })
 }
 
@@ -312,6 +315,8 @@ export interface CheckNote {
 /** The video check's answer (POST /motions/<uuid>/check/, backend video_check.py). */
 export interface ApiVideoCheck {
   verdict: 'ok' | 'warnings' | 'problems'
+  /** what was listened for: the clap, or the played chirp */
+  signal: 'clap' | 'chirp'
   summary: string
   videos: {
     slot: number
@@ -333,8 +338,18 @@ export interface ApiVideoCheck {
 }
 
 /** Checks the motion's videos before a render: sizes, frame rates, lengths, lens and clap. Takes seconds. */
-export async function checkVideos(motionUuid: string): Promise<ApiVideoCheck> {
-  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, { method: 'POST' })
+/**
+ * The video check, listening as the next render will: with the clap loudness, sync signal and typed clap times
+ * from "More settings" (SPEC-wave2.md item 3); the defaults when none are given.
+ */
+export async function checkVideos(
+  motionUuid: string,
+  settings?: Pick<RenderSettings, 'clap_loudness' | 'sync_signal' | 'clap_times'>,
+): Promise<ApiVideoCheck> {
+  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, {
+    method: 'POST',
+    body: JSON.stringify(settings ?? {}),
+  })
 }
 
 /** What one version's render printed so far, without server paths or tracebacks. */
