@@ -1,5 +1,5 @@
 """
-The per-frame quality file kept beside each motion version (PLAN.md 1.1): the pipeline's
+The per-frame quality file kept beside each motion version (docs/specs/take-results/PLAN.md 1.1): the pipeline's
 out3d.quality.json, trimmed to the joints the skeleton is made from and gzip-compressed, in
 Django's default file storage (the one recording videos use) at
 motionversion/<version uuid>/out3d.quality.json.gz.

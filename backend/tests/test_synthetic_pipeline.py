@@ -320,7 +320,7 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
         values = [e / 100 for e, s in zip(q["error_cpx"][name], q["state"][name]) if s in "gsb" and e is not None]
         if mean is not None and values:
             assert abs(np.mean(values) - mean) < 0.1, name
-    # and metrics.json carries the whole-take summary of the same file (PLAN.md 1.3)
+    # and metrics.json carries the whole-take summary of the same file (docs/specs/take-results/PLAN.md 1.3)
     from mocap_pipeline import quality as pipeline_quality
     kept = json.loads(out.with_suffix(".metrics.json").read_text())["quality"]["summary"]
     assert kept["frames"] == q["frames"] and kept["joints"] == pipeline_quality.summary(q)["joints"]

@@ -1,5 +1,5 @@
 """
-Removes a version's stored files when the version is deleted (PLAN.md 1.5). Connected in apps.py.
+Removes a version's stored files when the version is deleted (docs/specs/take-results/PLAN.md 1.5). Connected in apps.py.
 
 Known cost (check round 1, finding 4; Gianni, 10 November 2026: accepted for now, to be opened
 as its own issue together with the missing delete endpoint): a receiver on MotionVersion stops

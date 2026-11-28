@@ -1,5 +1,5 @@
 """
-Per-frame, per-joint quality for the website's take results view (SPEC.md), written as
+Per-frame, per-joint quality for the website's take results view (docs/specs/take-results/SPEC.md), written as
 out3d.quality.json next to out3d.json.
 
 The measure is reprojection error: how far, in pixels, each joint's 3D point lands from where

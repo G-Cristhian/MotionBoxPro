@@ -1,5 +1,5 @@
 // The whole-take table under the quality panel (SPEC done check 14; arm F's table, ported in
-// PLAN.md 1.7): one row per skeleton joint with its share of frames in each state, its mean error,
+// docs/specs/take-results/PLAN.md 1.7): one row per skeleton joint with its share of frames in each state, its mean error,
 // and the frames of its largest error and its longest gap. Built from the per-frame quality table
 // when the page has it, otherwise from the summary the pipeline keeps in metrics (no jump targets
 // then, as the frames are unknown). The backend's quality.summary uses the same rules; a shared

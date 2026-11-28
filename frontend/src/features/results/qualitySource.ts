@@ -1,4 +1,4 @@
-// Where the take results view gets its per-frame quality (PLAN.md 1.6): the version's stored file
+// Where the take results view gets its per-frame quality (docs/specs/take-results/PLAN.md 1.6): the version's stored file
 // when the server has one, otherwise the development sample file when VITE_QUALITY_SAMPLE_URL is
 // set, otherwise a reason in words. No React; tested in test/qualitySource.test.ts. The page's
 // hook (useVersionQuality.ts) fetches whatever this chooses.

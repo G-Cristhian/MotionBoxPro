@@ -131,7 +131,7 @@ CALIB_MAX_ERROR_PX = 10.0
 CALIB_GOOD_PX = 3.0
 # Colour cut-offs for each joint's reprojection error per frame in the
 # website's results view (quality.py): good under QUALITY_GOOD_PX, so-so from
-# there to QUALITY_BAD_PX, bad over it. Decided by the project owner, SPEC.md
+# there to QUALITY_BAD_PX, bad over it. Decided by the project owner, docs/specs/take-results/SPEC.md
 # "Decided", 10 November 2026 ("3 approved as listed").
 QUALITY_GOOD_PX = 3.0
 QUALITY_BAD_PX = 10.0

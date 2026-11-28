@@ -1,4 +1,4 @@
-// Loads the per-frame quality for the take results view (PLAN.md 1.6): the version's stored file
+// Loads the per-frame quality for the take results view (docs/specs/take-results/PLAN.md 1.6): the version's stored file
 // when the server has one, the development sample when set, otherwise a reason. The choice itself is
 // chooseQualitySource (qualitySource.ts, tested); this hook only fetches and checks what it picks.
 import { useEffect, useState } from 'react'

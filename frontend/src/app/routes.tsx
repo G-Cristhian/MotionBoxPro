@@ -45,7 +45,7 @@ export const router = createBrowserRouter([
           { path: 'projects/:projectId', element: <ProjectDetailPage /> },
           { path: 'motions', element: <MotionsPage /> },
           { path: 'motions/:motionId', element: <MotionPage /> },
-          // one take's results view: skeleton, cameras and per-joint quality (SPEC.md)
+          // one take's results view: skeleton, cameras and per-joint quality (docs/specs/take-results/SPEC.md)
           { path: 'motions/:motionId/versions/:number/results', element: <TakeResultsPage /> },
           { path: 'recordings', element: <RecordingsPage /> },
           // recording from the browser isn't built yet: the old timer-only page sends people to the list,

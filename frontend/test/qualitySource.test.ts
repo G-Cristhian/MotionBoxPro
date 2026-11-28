@@ -1,4 +1,4 @@
-// Where the take results view gets its per-frame quality (PLAN.md 1.6; SPEC done checks 13 and 15):
+// Where the take results view gets its per-frame quality (docs/specs/take-results/PLAN.md 1.6; SPEC done checks 13 and 15):
 // the server's file when the version has one, otherwise the development sample when it is set,
 // otherwise a reason. Tested as a pure function; the page's hook only fetches what it says.
 import { test } from 'node:test'

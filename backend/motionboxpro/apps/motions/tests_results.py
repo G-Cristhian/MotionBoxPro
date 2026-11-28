@@ -1,5 +1,5 @@
 """
-The results endpoint the website's take results view reads (SPEC.md done checks 2, 3 and 10):
+The results endpoint the website's take results view reads (docs/specs/take-results/SPEC.md done checks 2, 3 and 10):
 GET /api/v1/motions/<uuid>/versions/<n>/results/; and the per-frame quality file kept beside
 each version (done checks 13, 15 and 16): GET .../versions/<n>/quality/.
 
@@ -140,7 +140,7 @@ class ResultsEndpointTests(TestCase):
         self.assertIn(self.results(client=APIClient()).status_code, (401, 403))
 
 
-# ---- the per-frame quality file (PLAN.md 1.1 to 1.5) ------------------------------------------
+# ---- the per-frame quality file (docs/specs/take-results/PLAN.md 1.1 to 1.5) -------------------------------
 
 import gzip
 import shutil

@@ -1,7 +1,7 @@
 // Quality classes for every skeleton joint and bone on every frame, worked out once when a take
 // loads so that playback only looks them up. No React or three.js; tested in test/quality.test.ts.
 //
-// Rules (PLAN.md 1.4, as changed in check round 2; no published source sets them, so each lives
+// Rules (docs/specs/take-results/PLAN.md 1.4, as changed in check round 2; no published source sets them, so each lives
 // in one small function):
 // - a joint's class is the pipeline's letter for that frame (out3d.quality.json format 2), classed
 //   there on the exact error with SPEC's cut-offs; a joint the cameras saw but disagreed on so

@@ -1,5 +1,5 @@
 """
-Per-frame, per-joint quality for the website's results view (SPEC.md: limb colour from reprojection
+Per-frame, per-joint quality for the website's results view (docs/specs/take-results/SPEC.md: limb colour from reprojection
 error per joint per frame; a joint no camera saw, filled in by the pipeline, is its own state).
 mocap_pipeline/quality.py turns what triangulation keeps into out3d.quality.json.
 """
@@ -183,7 +183,7 @@ def test_writing_rebuilds_missing_arrays_and_writes_the_file(tmp_path):
     assert data["rebuilt"] is True        # approximate, and the file says so
 
 
-# ---- whole-take summary (PLAN.md 1.3; SPEC done check 14) -------------------------------------
+# ---- whole-take summary (docs/specs/take-results/PLAN.md 1.3; SPEC done check 14) --------------------------
 # tests/data/quality_small.json is a hand-made 8-frame file; the counts below were made by hand
 # from its letters. The website's test (frontend/test/summary.test.ts) reads the same file and
 # quality_small.summary.json, so the browser's rows and the pipeline's summary cannot drift apart.
