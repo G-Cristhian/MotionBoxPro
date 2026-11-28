@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from mocap_pipeline import config
-from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS
+from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS, RIG_PARENTS
 from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
 from tests import bvh_reader
@@ -245,16 +245,15 @@ def test_sync_resamples_mixed_frame_rates_onto_one_clock():
 
 def test_bvh_round_trip_reproduces_the_rig_positions(tmp_path):
     pose = Scene(routine=SHORT).truth_pose()
-    rig_pos = skeleton.rig_joint_positions(pose)
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_pos))
-    root, local, _ = rotations.solve_rotations(rig_pos, offsets)
+    rig = rotations.solve_rig(pose)
+    rig_pos, offsets, root, local = rig.positions, rig.offsets, rig.root, rig.local
     euler = rotations.to_euler_degrees(local, bvh_writer.ROTATION_ORDER)
     path = tmp_path / "truth.bvh"
     bvh_writer.write_bvh(str(path), offsets, root, euler, pose.fps)
 
     fk = bvh_reader.joint_positions(str(path))
     for j, name in enumerate(RIG_JOINTS):
-        key = name if name in fk else "Neck_end"     # Head is written as the End Site of Neck
+        key = name if name in fk else RIG_PARENTS[name] + "_end"     # End Sites (HeadTop) are named after their parent
         assert np.linalg.norm(fk[key] - rig_pos[:, j], axis=1).max() < 1e-4, name
 
 
@@ -300,7 +299,7 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
     assert al < 0.015
     # the BVH, read back with forward kinematics, against the true H36M skeleton
     fk = bvh_reader.joint_positions(str(out.with_suffix(".bvh")))
-    fk_pts = np.stack([fk[n if n in fk else "Neck_end"] for n in RIG_JOINTS], axis=1)
+    fk_pts = np.stack([fk[n if n in fk else RIG_PARENTS[n] + "_end"] for n in RIG_JOINTS], axis=1)
     truth_rig = skeleton.rig_joint_positions(scene.truth_pose(np.array([f["t"] for f in frames])))
     al_bvh, _, _ = aligned_mpjpe(fk_pts, truth_rig)
     assert al_bvh < 0.03

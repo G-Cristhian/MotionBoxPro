@@ -26,7 +26,7 @@ import warnings
 import numpy as np
 
 from mocap_pipeline import config, metrics
-from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS
+from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS, RIG_PARENTS
 from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from mocap_pipeline.run_pipeline import OUTPUT_DIR
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
@@ -148,9 +148,8 @@ def main() -> None:
 
     print("\nStage 3 (skeleton, rotations, BVH) on the realistic 3-camera result, read back with forward kinematics\n")
     scene, pose = keep
-    rig_pos = skeleton.rig_joint_positions(pose)
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_pos))
-    root, local, _ = rotations.solve_rotations(rig_pos, offsets)
+    rig = rotations.solve_rig(pose)
+    rig_pos, offsets, root, local = rig.positions, rig.offsets, rig.root, rig.local
     euler = rotations.to_euler_degrees(local, bvh_writer.ROTATION_ORDER)
     path = args.bvh
     bvh_writer.write_bvh(path, offsets, root, euler, pose.fps)
@@ -158,7 +157,7 @@ def main() -> None:
     truth_rig = skeleton.rig_joint_positions(scene.truth_pose())
     A, origin = scene.pipeline_frame()
     truth_rig = (truth_rig - origin) @ A.T
-    fk_pts = np.stack([fk[n if n in fk else "Neck_end"] for n in RIG_JOINTS], axis=1)
+    fk_pts = np.stack([fk[n if n in fk else RIG_PARENTS[n] + "_end"] for n in RIG_JOINTS], axis=1)
     e_fk = joint_errors(fk_pts, rig_pos)
     al, _, _ = aligned_mpjpe(fk_pts, truth_rig)
     print(f"  BVH forward kinematics vs the rig positions it was built from: mean {np.nanmean(e_fk)*1000:.1f} mm, "

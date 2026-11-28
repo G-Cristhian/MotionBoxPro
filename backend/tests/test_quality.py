@@ -63,7 +63,7 @@ def test_the_file_carries_the_numbers_in_hundredths_of_a_pixel_with_null_for_non
     q = quality.build(raw, raw, ["a", "b"])
     assert q["format"] == 2 and q["frames"] == 3 and q["fps"] == 30.0
     assert q["rebuilt"] is False
-    assert q["rig_sources"]["LeftKnee"] == ["LEFT_KNEE"] and len(q["rig_sources"]["Head"]) == 4
+    assert q["rig_sources"]["LeftKnee"] == ["LEFT_KNEE"] and sorted(q["rig_sources"]["Head"]) == ["LEFT_EAR", "RIGHT_EAR"]
     assert q["thresholds_px"] == {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX}
     assert q["joints"] == MEDIAPIPE_JOINTS and q["cameras"] == ["a", "b"]
     # the joint's error is the mean over the views triangulation kept: the dropped 23 px view is left out
