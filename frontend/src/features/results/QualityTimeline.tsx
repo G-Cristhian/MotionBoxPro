@@ -6,6 +6,7 @@ import { frameAt } from './playback'
 import type { Playback } from './playback'
 import { Q, rigJointFor } from './quality'
 import type { QualityTable } from './quality'
+import type { TimelineMark } from './marks'
 import { columnAt, columnBox, frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
 import { clockText } from './Transport'
 
@@ -36,6 +37,8 @@ export function QualityTimeline({
   open,
   onToggle,
   onJump,
+  marks = [],
+  onMark,
   children,
 }: {
   table: QualityTable | null
@@ -46,8 +49,13 @@ export function QualityTimeline({
   open: boolean
   onToggle: () => void
   onJump: (frame: number, jointIndex: number) => void
+  /** stretches where a joint was lost or a camera disagreed (marks.ts, SPEC-wave2.md item 9) */
+  marks?: TimelineMark[]
+  /** a mark was chosen: jump there and pick its joint (and camera) */
+  onMark?: (mark: TimelineMark) => void
   children: ReactNode
 }) {
+  const [marksOpen, setMarksOpen] = useState(true)
   const graph = useRef<HTMLDivElement>(null)
   const nowLine = useRef<SVGLineElement>(null)
   const [width, setWidth] = useState(0)
@@ -210,10 +218,55 @@ export function QualityTimeline({
               </p>
             )}
           </div>
+          {marks.length > 0 && series.frames > 0 && (
+            // where each mark lies, under the graph (pointer only; the list below does the same by keyboard)
+            <div className="qtimeline__marks" aria-hidden="true">
+              {marks.map((m, i) => (
+                <span
+                  key={i}
+                  className={`qtimeline__mark qtimeline__mark--${m.kind}`}
+                  style={{ left: `${(m.start / series.frames) * 100}%`, width: `${Math.max(0.4, ((m.end - m.start + 1) / series.frames) * 100)}%` }}
+                  title={m.sentence}
+                  onClick={() => onMark?.(m)}
+                />
+              ))}
+            </div>
+          )}
           <p className="qtimeline__key">
             <span className="qtimeline__swatch qtimeline__swatch--unseen" aria-hidden="true" /> Grey strip: some joint was
             filled in or not tracked.
+            {marks.length > 0 && (
+              <>
+                {' '}
+                <span className="qtimeline__swatch qtimeline__swatch--lost" aria-hidden="true" /> Joint lost.{' '}
+                <span className="qtimeline__swatch qtimeline__swatch--camera" aria-hidden="true" /> A camera disagreed.
+              </>
+            )}
           </p>
+          {marks.length > 0 ? (
+            <div className="qtimeline__marklist">
+              <button
+                type="button"
+                className="qtimeline__marktoggle"
+                aria-expanded={marksOpen}
+                aria-controls="qtimeline-marks"
+                onClick={() => setMarksOpen((o) => !o)}
+              >
+                {marksOpen ? '▾' : '▸'} {marks.length} {marks.length === 1 ? 'stretch' : 'stretches'} to look at
+              </button>
+              <ul id="qtimeline-marks" hidden={!marksOpen}>
+                {marks.map((m, i) => (
+                  <li key={i}>
+                    <button type="button" className={`qtimeline__markitem qtimeline__markitem--${m.kind}`} onClick={() => onMark?.(m)}>
+                      {m.sentence}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="qtimeline__key">No stretch longer than 0.2 s where a joint was lost or a camera disagreed.</p>
+          )}
         </>
       ) : (
         <p className="results__muted" role="status">

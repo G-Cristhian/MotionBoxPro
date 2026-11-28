@@ -18,6 +18,7 @@ import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { QualityPanel } from './QualityPanel'
 import { QualityTimeline } from './QualityTimeline'
+import { findMarks, skeletonJointFor, type TimelineMark } from './marks'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
 import { clockText, Transport } from './Transport'
@@ -216,6 +217,25 @@ export function VersionResults({
   // why no cameras are drawn, if none are
   const cameraProblem = results ? results.cameras_problem : resultsProblem
   const jointNames = skeleton.kind === 'ready' ? skeleton.motion.joints : []
+  // the timeline's marks (SPEC-wave2.md item 9) and the camera a mark picked in the 2D view
+  const cameraLabelMap = useMemo(
+    () => Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label])),
+    [results],
+  )
+  const marks = useMemo(
+    () => (quality.kind === 'ready' ? findMarks(quality.file, cameraLabelMap) : []),
+    [quality, cameraLabelMap],
+  )
+  const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  const jumpToMark = (mark: TimelineMark) => {
+    if (quality.kind !== 'ready') return
+    jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
+    setPickedCamera(mark.camera)
+    if (mark.camera) {
+      const tile = document.getElementById(`ctile-${mark.camera}`)
+      tile?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }
   const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
 
   return (
@@ -318,6 +338,7 @@ export function VersionResults({
             resultsProblem={resultsProblem}
             onRetryResults={onRetryResults}
             playback={skeleton.playback}
+            picked={pickedCamera}
           />
         )}
         {skeleton.kind === 'ready' && (
@@ -329,6 +350,8 @@ export function VersionResults({
             open={jointsOpen}
             onToggle={() => setJointsOpen((o) => !o)}
             onJump={jumpFromTimeline}
+            marks={marks}
+            onMark={jumpToMark}
           >
             <QualityPanel
               rows={rows}
