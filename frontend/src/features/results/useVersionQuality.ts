@@ -3,7 +3,7 @@
 // chooseQualitySource (qualitySource.ts, tested); this hook only fetches and checks what it picks.
 import { useEffect, useState } from 'react'
 import type { ApiVersionResults } from '@/lib/motions'
-import { DjangoError } from '@/lib/django'
+import { ApiError } from '@/lib/django'
 import { getVersionQuality } from '@/lib/motions'
 import { checkQualityFile } from './qualityFile'
 import type { QualityFile } from './qualityFile'
@@ -26,7 +26,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
  * login has ended, nor when the file is gone (check round 1, Fable's note on a 401 or 403).
  */
 function serverFailure(err: unknown): QualityLoad {
-  const status = err instanceof DjangoError ? err.status : null
+  const status = err instanceof ApiError ? (err.status ?? null) : null
   const neutral = 'The skeleton is shown in a neutral colour.'
   if (status === 401 || status === 403) {
     return { kind: 'missing', reason: `Your login session has ended, so the joint quality could not be loaded. Log in again to see it. ${neutral}` }

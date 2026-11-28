@@ -23,4 +23,9 @@ urlpatterns = [
         views.MotionVersionQualityView.as_view(),
         name="motion_version_quality",
     ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/export/<str:file_format>/",
+        views.MotionVersionExportView.as_view(),
+        name="motion_version_export",
+    ),
 ]

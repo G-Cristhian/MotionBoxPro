@@ -28,11 +28,23 @@ npm test
 npm run typecheck
 ```
 
+To see which lines the tests run (coverage; `requirements.txt` installs it), from `backend/`:
+
+```
+python -m coverage erase
+python -m coverage run -m pytest tests -q
+python -m coverage run manage.py test motionboxpro
+python -m coverage combine
+python -m coverage report
+```
+
+`python -m coverage html` writes a page per file to `backend/htmlcov/`, with the lines no test ran highlighted. The settings are in `backend/.coveragerc`; they also count the code run by the detection workers and by the pipeline runs the desktop tests start. `erase` comes first because each run adds data files and only `combine` clears them: without it, a run that stopped early leaves lines counted as covered that the latest run never ran. The Django line needs one thing the setup above does not give: a database Django can create its test database in. With PostgreSQL from `backend/.env_dev`, the database user needs the right to create databases (`ALTER USER <user> CREATEDB;`); otherwise use SQLite for the run by setting, for that command only, `SECRET_KEY` to any text, `DATABASE_ENGINE=django.db.backends.sqlite3`, `DATABASE_NAME=ci.sqlite3` and the other `DATABASE_` variables empty, as CI does in `.github/workflows/ci.yml`. Without that line the table shows the Django apps (`motionboxpro/`) as untested. Read the table as a map of untested code, not a score: there is no minimum, and a line counts as covered when a test runs it, even if no test checks what it does. CI's summary has the same kind of table. In `desktop/`, `npm run test:coverage` gives the table for the tester's unit tests.
+
 ## 2. A run on real footage
 
 The suite never sees a person, so one real take goes through the tester before a pull request that touches a stage. Any take folder from a session will do; the shortest one is fine. Follow [desktop-tester.md](desktop-tester.md): check the videos, run with the defaults, then read the glance numbers before you watch.[^4]
 
-Compare them with the numbers written in the session log for that take ([processing-a-take.md](processing-a-take.md), step 4). A pull request that changes them says so and why. A failure on a take that passed before the change is a regression, whatever the message; the tester shows the last line the pipeline wrote (for the two-line clap and calibration messages that is the advice line, footnote 2) and opens the log, where the table in [filming.md](filming.md) section 11 says what each message means.
+Compare them with the numbers written in the session log for that take ([processing-a-take.md](processing-a-take.md), step 4). A pull request that changes them says so and why. A failure on a take that passed before the change is a regression, whatever the message; the tester shows the last line the pipeline wrote (for the two-line clap message that is the advice line; the calibration message is one line, footnote 2) and opens the log, where the table in [filming.md](filming.md) section 11 says what each message means.
 
 ## 3. What to put in the pull request
 
@@ -44,6 +56,6 @@ Compare them with the numbers written in the session log for that take ([process
 ## Sources
 
 [^1]: `backend/tests/`: `test_synthetic_pipeline.py` (stages 2 and 3 against the truth, `synthetic_scene.py`), `test_check_videos.py` (encoded videos from `synthetic_video.py`), `test_api.py` (FastAPI test client, `run` replaced), `test_desktop_tester.py` (Node runs `desktop/test/harness.cjs`, which loads the compiled `desktop/dist/main`; the fixture compiles it with the tester's own TypeScript first).
-[^2]: The tester sets `MOCAP_PROGRESS=1` so `stage1_keypoints/detect.py` prints a progress line every 30 frames; the failure message is the `SystemExit` raised in `run_pipeline.calibrate_cameras` when no board videos are given. The tester takes the last stderr line as the error, so the second line of that message ("Record the ChArUco board…") is what the window shows; the reason is the line before it in the log. Cancel kills the pipeline's whole process tree (`desktop/src/main/pipeline.ts`, `killTree`), because stage 1 runs each video in its own process (`--jobs`) and a worker left alive holds the output pipes open, so the window would never get its result.
+[^2]: The tester sets `MOCAP_PROGRESS=1` so `stage1_keypoints/detect.py` prints a progress line every 30 frames; the failure message is the `SystemExit` raised in `run_pipeline.calibrate_cameras`, one line with the reason and the retake advice, which the tester shows as the error. Cancel kills the pipeline's whole process tree (`desktop/src/main/pipeline.ts`, `killTree`), because stage 1 runs each video in its own process (`--jobs`) and a worker left alive holds the output pipes open, so the window would never get its result.
 [^3]: Measured on 2026-10-19 on a Windows laptop: 131 tests in 62 s, of which the seven desktop tests take 25 s (four of them spawn the real pipeline with MediaPipe).
 [^4]: The glance numbers and their thresholds are desktop-tester.md step 4, the same as processing-a-take.md step 4.

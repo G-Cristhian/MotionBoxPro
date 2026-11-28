@@ -9,8 +9,8 @@ The detector (the GitHub workflow `design-decisions.yml`, which runs after every
 ## Reviewing on a laptop
 
 1. Open the pull request. The description and comments list the new rows and the commits they came from.
-2. Open `docs/decisions/DECISIONS.md` on the branch and, for each new row, set the Status column to one of `approved`, `rejected`, `more research requested` or `out of scope`, and write a line in Reviewer notes if the verdict needs one. Leave a row alone if you want to come back to it; it stays `cited, pending review` or `needs human research`.
-3. Merge. Squash is fine; the branch is deleted on merge and the next run starts fresh from main.
+2. Open `docs/decisions/DECISIONS.md` on the branch and, for each new row, set the Status column to one of `approved`, `rejected`, `more research requested` or `out of scope`, and write a line in Reviewer notes if the verdict needs one. Check its Feature cell too, and change it if another feature from the list in `docs/decisions/README.md` fits better. Leave a row alone if you want to come back to it; it stays `cited, pending review` or `needs human research`.
+3. Merge. Squash is fine. The branch should be deleted on merge; if it is still there after the pull request closes, delete it, or the next run will try to merge it again. The next run starts fresh from main.
 
 ## Reviewing on a phone
 

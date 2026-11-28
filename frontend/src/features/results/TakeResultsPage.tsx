@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import { AlertIcon } from '@/components/ui/Icons'
-import { DjangoError } from '@/lib/django'
+import { ApiError } from '@/lib/django'
 import {
   getMotion,
   getVersionResults,
@@ -51,7 +51,7 @@ type SkeletonLoad =
   | { kind: 'ready'; motion: Motion; playback: Playback }
 
 function errorLoad(err: unknown): MotionLoad {
-  if (err instanceof DjangoError) return { kind: 'error', status: err.status, message: err.message }
+  if (err instanceof ApiError) return { kind: 'error', status: err.status ?? null, message: err.message }
   return { kind: 'error', status: 0, message: err instanceof Error ? err.message : String(err) }
 }
 
@@ -112,7 +112,7 @@ export function TakeResultsPage() {
       )
       if (signal.cancelled || !gate.current.accept(id)) return
       if (!out.motion) {
-        const status = out.motionError instanceof DjangoError ? out.motionError.status : null
+        const status = out.motionError instanceof ApiError ? (out.motionError.status ?? null) : null
         if (mode === 'poll' && !pollFailureIsFinal(status)) {
           const reason = out.motionError
           setPollProblem(

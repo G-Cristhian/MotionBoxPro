@@ -1,4 +1,4 @@
-import { DJANGO_URL, DjangoError, djangoJson } from '@/lib/django'
+import { ApiError, DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
 import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
 import type { ViewCamera } from '@/features/results/cameras'
@@ -33,9 +33,20 @@ export interface ApiMotionVersion {
   label: string
   pose_model: string
   status: string
-  /** why the render failed, when it did */
+  /** why the render failed, when it did, with server paths taken out */
   error: string
+  /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
+  log_tail: string[]
+  /** from the version's out3d.json once it is done; null before */
+  fps: number | null
+  frame_count: number | null
+  duration_s: number | null
   created_at: string
+  /**
+   * while the version waits for one of the server's render slots: its place in the server-wide line,
+   * 1 = next to start. null once it has a slot (or never needed one)
+   */
+  queue_position: number | null
 }
 
 /** A motion as the Django API returns it. */
@@ -67,6 +78,19 @@ export const MOTION_STATUS_LABEL: Record<string, string> = {
   failed: 'Failed',
 }
 
+/**
+ * A status in plain words. A status this list does not know yet (say "cancelled") is still shown,
+ * as its own word with a capital letter, so a new server status never reads as blank or "undefined".
+ */
+export function motionStatusLabel(status: string | null | undefined): string {
+  if (!status) return 'Unknown'
+  const known = MOTION_STATUS_LABEL[status]
+  if (known) return known
+  const words = status.replace(/[_-]+/g, ' ').trim()
+
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Unknown'
+}
+
 /** Labels for a version's source and pose model, matching the backend's choices. */
 export const SOURCE_LABEL: Record<string, string> = { pipeline: 'Pipeline', manual: 'Manual edit' }
 export const POSE_LABEL: Record<string, string> = { mediapipe: 'MediaPipe', rtmpose: 'RTMPose' }
@@ -88,6 +112,7 @@ function toMotion(api: ApiMotion): Motion {
     source: 'ai',
     accent: ACCENTS[seed % ACCENTS.length],
     pose: 'stand',
+    status: api.status,
   }
 }
 
@@ -103,9 +128,12 @@ export async function listMotions(): Promise<Motion[]> {
   return body.map(toMotion)
 }
 
-/** One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's. */
-export async function getMotion(uuid: string): Promise<ApiMotion> {
-  return djangoJson<ApiMotion>(`${BASE}${uuid}/`)
+/**
+ * One of the logged-in user's motions, with its projects, cameras and performers. Fails for anyone else's,
+ * and when `signal` aborts first (e.g. AbortSignal.timeout).
+ */
+export async function getMotion(uuid: string, signal?: AbortSignal): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${uuid}/`, { signal })
 }
 
 /** Creates a motion. With a projectId it goes into that project; with null it goes into none. */
@@ -141,7 +169,7 @@ export async function loadVersionBvh(motionUuid: string, number: number): Promis
 }
 
 /**
- * The skeleton (.bvh) of one finished version, as text. Throws a DjangoError whose status is null
+ * The skeleton (.bvh) of one finished version, as text. Throws an ApiError whose status is undefined
  * when the server did not answer, so the page can tell "unreachable" from "missing".
  */
 export async function loadVersionBvhText(motionUuid: string, number: number, signal?: AbortSignal): Promise<string> {
@@ -150,9 +178,12 @@ export async function loadVersionBvhText(motionUuid: string, number: number, sig
     response = await fetch(`${BASE}${motionUuid}/versions/${number}/bvh/`, { credentials: 'include', signal })
   } catch (err) {
     if (signal?.aborted) throw err
-    throw new DjangoError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`, null)
+    throw new ApiError(SOMETHING_WENT_WRONG)
   }
-  if (!response.ok) throw new DjangoError(`Could not load the skeleton (HTTP ${response.status})`, response.status)
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`Could not load the skeleton (HTTP ${response.status})`, response.status)
+  }
 
   return response.text()
 }
@@ -188,7 +219,7 @@ export interface ApiVersionResults {
 /**
  * The per-frame quality file of one finished version, parsed but not yet checked (the page checks it
  * against the skeleton with checkQualityFile). The server sends it gzip-encoded; the browser unpacks
- * it. Throws a DjangoError whose status is null when the server did not answer.
+ * it. Throws an ApiError whose status is undefined when the server did not answer.
  */
 export async function getVersionQuality(motionUuid: string, number: number, signal?: AbortSignal): Promise<unknown> {
   let response: Response
@@ -196,14 +227,17 @@ export async function getVersionQuality(motionUuid: string, number: number, sign
     response = await fetch(`${BASE}${motionUuid}/versions/${number}/quality/`, { credentials: 'include', signal })
   } catch (err) {
     if (signal?.aborted) throw err
-    throw new DjangoError(`Can't reach the server at ${DJANGO_URL}. Is Django running?`, null)
+    throw new ApiError(SOMETHING_WENT_WRONG)
   }
-  if (!response.ok) throw new DjangoError(`HTTP ${response.status}`, response.status)
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`HTTP ${response.status}`, response.status)
+  }
   try {
     return await response.json()
   } catch (err) {
     if (signal?.aborted) throw err
-    throw new DjangoError('the file the server sent is not valid JSON', response.status)
+    throw new ApiError('the file the server sent is not valid JSON', response.status)
   }
 }
 
@@ -229,4 +263,74 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
     method: 'PUT',
     body: JSON.stringify({ recordings: recordingUuids }),
   })
+}
+
+/** The files a finished version can be downloaded as (the server's export address). */
+export const EXPORT_FORMATS = [
+  // units and axes as the pipeline writes them: bvh_writer.py (centimetres) and io.save_pose3d_json (metres)
+  { value: 'bvh', label: 'BVH: skeleton animation (cm, Y up)' },
+  { value: 'json', label: 'JSON: 3D joint positions (m, Y up)' },
+  { value: 'csv', label: 'CSV: joint positions table (m, Y up)' },
+] as const
+export type ExportFormat = (typeof EXPORT_FORMATS)[number]['value']
+
+/** The file name the server would give, for when its header can't be read: walk-v2.bvh */
+export function exportFileName(motionName: string, number: number, format: ExportFormat): string {
+  const slug = motionName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/[-\s]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+  return `${slug || 'motion'}-v${number}.${format}`
+}
+
+/** The file name in a Content-Disposition header, if it has one. */
+function fileNameFrom(header: string | null): string | null {
+  const match = header?.match(/filename="([^"]+)"/)
+  return match ? match[1] : null
+}
+
+/**
+ * Downloads one finished version as a file and saves it in the browser. The request carries the
+ * login cookie, which a plain link to another origin would not, so the file is fetched first and
+ * then saved under the name the server chose (fallback: exportFileName). Returns that name.
+ * Throws an Error with a readable message: server unreachable, signed out, or the server's reason.
+ */
+export async function downloadVersionExport(
+  motionUuid: string,
+  motionName: string,
+  number: number,
+  format: ExportFormat,
+): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/export/${format}/`, { credentials: 'include' })
+  } catch {
+    throw new Error(SOMETHING_WENT_WRONG)
+  }
+  if (response.status === 401 || response.status === 403) {
+    // the same as every other call: the app goes back to the sign-in page if the login has ended
+    reportSessionLost()
+    throw new Error('You are signed out. Sign in again to export.')
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null)
+    throw new Error(errorMessage(body, response.status))
+  }
+
+  const name = fileNameFrom(response.headers.get('Content-Disposition')) ?? exportFileName(motionName, number, format)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // give the browser a moment to start the download before the data is freed
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+  return name
 }

@@ -4,8 +4,8 @@ import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { StickFigure } from '@/components/ui/StickFigure'
 import { displayName } from '@/lib/auth'
-import { cameras } from '@/lib/data'
 import { getRecording, recordingVideoUrl } from '@/lib/recordings'
+import { isNotFound } from '@/lib/django'
 import type { Recording } from '@/types'
 import { PerformerPanel } from './PerformerPanel'
 import './recordings.css'
@@ -19,6 +19,29 @@ function clock(seconds: number) {
   return `${m}:${s}`
 }
 
+/** Shown in place of a camera detail the server did not measure. */
+const UNKNOWN = '–'
+
+/** A positive, finite number, or null for anything else (missing, zero, NaN). */
+function measured(value: number | null | undefined) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/** "1920 × 1080", or a dash when either side is unknown. */
+function formatResolution(width: number | null | undefined, height: number | null | undefined) {
+  const w = measured(width)
+  const h = measured(height)
+
+  return w && h ? `${Math.round(w)} × ${Math.round(h)}` : UNKNOWN
+}
+
+/** "30 fps" or "59.94 fps": at most two decimals, no trailing zeros. A dash when unknown. */
+function formatFrameRate(fps: number | null | undefined) {
+  const rate = measured(fps)
+
+  return rate ? `${Number(rate.toFixed(2))} fps` : UNKNOWN
+}
+
 /**
  * One video from one camera. Opened as /recordings/new it records from that camera;
  * opened as /recordings/:id it plays a stored video and lets you choose its performer.
@@ -26,25 +49,39 @@ function clock(seconds: number) {
 export function RecordingPage() {
   const { recordingId } = useParams()
   const { user } = useAuth()
-  const { recordings, recordingsLoading, recordingsError, refreshRecordings, motions } = useStudio()
+  const { recordings, recordingsLoading, recordingsError, refreshRecordings } = useStudio()
   const isNew = recordingId === 'new'
   const found = isNew ? undefined : recordings.find((r) => r.id === recordingId)
-  // Fetch directly if the studio list is pending, failed, or missing a recent upload.
+  // Always fetch the recording itself: the studio list may be pending, failed, missing a recent upload,
+  // or out of date (a performer set from a motion's dialog, or on this page before a trip away and back).
+  // The list's copy fills the page while the fetch runs.
   const [fetched, setFetched] = useState<Recording | null>(null)
-  const [fetchFailed, setFetchFailed] = useState(false)
+  // Why the fetch failed. Only a 404 means the recording is not there; other errors can be retried.
+  const [fetchError, setFetchError] = useState<{ notFound: boolean; message: string } | null>(null)
+  const [fetchAttempt, setFetchAttempt] = useState(0)
   useEffect(() => {
     setFetched(null)
-    setFetchFailed(false)
-    if (isNew || found || !recordingId) return
+    setFetchError(null)
+    if (isNew || !recordingId) return
     let cancelled = false
     getRecording(recordingId)
       .then((result) => { if (!cancelled) setFetched(result) })
-      .catch(() => { if (!cancelled) setFetchFailed(true) })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setFetchError({
+            notFound: isNotFound(err),
+            message: err instanceof Error ? err.message : "Couldn't load this recording.",
+          })
+        }
+      })
     return () => { cancelled = true }
-  }, [isNew, found, recordingId, user])
-  const recording = (fetched?.id === recordingId ? fetched : undefined) ?? found
-  const motion = motions.find((m) => m.id === recording?.motionId)
-  const camera = cameras[0]
+  }, [isNew, recordingId, user, fetchAttempt])
+  const fresh = fetched?.id === recordingId ? fetched : undefined
+  const recording = fresh ?? found
+  // The performer form reads its values once, so it waits for the fresh copy (the list's copy if the fetch failed)
+  const performerSource = fresh ?? (fetchError ? found : undefined)
+  // the motions this recording is a camera of, as the server listed them
+  const inMotions = recording?.motions ?? []
   const accountName = user ? displayName(user) : ''
 
   const [live, setLive] = useState(false)
@@ -71,10 +108,23 @@ export function RecordingPage() {
   )
 
   if (!isNew && !recording) {
-    if (!fetchFailed) return (
+    if (!fetchError) return (
       <div className="page">
         {recordingsStatus}
         <p className="page-sub">Loading recording…</p>
+      </div>
+    )
+
+    if (!fetchError.notFound) return (
+      <div className="page">
+        {recordingsStatus}
+        <h1 className="page-title">Couldn't load this recording</h1>
+        <p className="page-sub" role="alert">{fetchError.message}</p>
+        <p style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn--primary" onClick={() => setFetchAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       </div>
     )
 
@@ -100,7 +150,11 @@ export function RecordingPage() {
       <nav className="recording__crumbs" aria-label="Breadcrumb">
         <Link to="/recordings">Recordings</Link>
         <span style={{ color: 'var(--muted-2)' }}>/</span>
-        {motion ? <Link to={`/motions/${motion.id}`}>{motion.name}</Link> : <span>Not in a motion yet</span>}
+        {inMotions[0] ? (
+          <Link to={`/motions/${inMotions[0].id}`}>{inMotions[0].name}</Link>
+        ) : (
+          <span>Not in a motion yet</span>
+        )}
       </nav>
 
       <div className="page-head" style={{ marginTop: 16 }}>
@@ -130,37 +184,42 @@ export function RecordingPage() {
                 <span className="dot dot--rec" /> REC {clock(elapsed)}
               </span>
             )}
-            {!recording && (
-              <span className="recording__label">
-                {camera.label} · {camera.resolution} · {camera.fps} fps
-              </span>
-            )}
           </div>
         </section>
 
         <aside className="recording__side">
           <dl>
-            <dt>Camera</dt>
-            <dd>{camera.label}</dd>
+            {/* what the server measured; a dash where it has no value (e.g. no video loaded) */}
             <dt>Resolution</dt>
-            <dd>{camera.resolution}</dd>
+            <dd>{formatResolution(recording?.width, recording?.height)}</dd>
             <dt>Frame rate</dt>
-            <dd>{camera.fps} fps</dd>
+            <dd>{formatFrameRate(recording?.fps)}</dd>
             <dt>Duration</dt>
             <dd>{isNew ? '—' : recording?.duration}</dd>
-            <dt>Motion</dt>
-            <dd>{motion ? <Link to={`/motions/${motion.id}`}>{motion.name}</Link> : 'Not in a motion yet'}</dd>
+            <dt>{inMotions.length > 1 ? 'Motions' : 'Motion'}</dt>
+            <dd>
+              {inMotions.length === 0
+                ? 'Not in a motion yet'
+                : inMotions.map((m, i) => (
+                    <span key={m.id}>
+                      {i > 0 && ', '}
+                      <Link to={`/motions/${m.id}`}>{m.name}</Link>
+                    </span>
+                  ))}
+            </dd>
           </dl>
 
-          {recording && (
+          {performerSource ? (
             <PerformerPanel
-              key={recording.id}
-              recordingId={recording.id}
-              performerId={recording.performerId ?? null}
-              performerHeight={recording.performerHeight ?? null}
+              key={performerSource.id}
+              recordingId={performerSource.id}
+              performerId={performerSource.performerId ?? null}
+              performerHeight={performerSource.performerHeight ?? null}
               accountName={accountName}
               onSaved={setFetched}
             />
+          ) : (
+            recording && <p style={{ color: 'var(--muted)', fontSize: 14 }}>Loading performer…</p>
           )}
 
           {isNew && (

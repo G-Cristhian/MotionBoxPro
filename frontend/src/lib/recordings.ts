@@ -5,6 +5,8 @@ import type { Recording } from '@/types'
 export interface ApiRecording {
   uuid: string
   name: string
+  /** the motions it is a camera of, oldest first */
+  motions: { uuid: string; name: string }[]
   performer: number | null
   performer_height: number | null
   has_thumbnail: boolean
@@ -29,24 +31,29 @@ export function recordingVideoUrl(uuid: string): string {
 }
 
 function formatDuration(seconds: number) {
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
+  // rounded to whole seconds before splitting, so 59.7 s reads 1:00, not 0:60
+  const total = Math.round(seconds)
+  const m = Math.floor(total / 60)
+  const s = total % 60
 
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-/** Maps an API recording to the shape the screens use. Motions are not linked yet, so none is set. */
+/** Maps an API recording to the shape the screens use. An upload's answer has no motions: it is in none yet. */
 function toRecording(api: Pick<ApiRecording, 'uuid' | 'name'> & Partial<ApiRecording>): Recording {
   return {
     id: api.uuid,
     name: api.name || 'Untitled recording',
-    motionId: null,
+    motions: (api.motions ?? []).map((m) => ({ id: m.uuid, name: m.name })),
     duration: api.duration_s ? formatDuration(api.duration_s) : '—',
     camera: 'Upload',
     origin: 'upload',
     performerId: api.performer ?? null,
     performerHeight: api.performer_height ?? null,
     hasThumbnail: api.has_thumbnail ?? false,
+    width: api.width ?? null,
+    height: api.height ?? null,
+    fps: api.fps ?? null,
   }
 }
 

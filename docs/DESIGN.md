@@ -198,7 +198,7 @@ Three-panel layout at desktop. Stacked on phone (viewer → take list → export
 - **Export section:** two buttons, stacked:
   - "Download BVH" (primary)
   - "Download JSON" (secondary) — downloads `out3d.json` from the pipeline
-- **Remove:** Rig tab, Streaming tab, FBX export, per-joint confidence panel.
+- **Remove:** Rig tab, FBX export, per-joint confidence panel. (The Streaming tab is in scope since 2026-11-16, decision D-103.)
 
 ### Motion Library _[planned]_
 
@@ -227,6 +227,6 @@ Keep **Accessibility** tab only (it's already built and real):
 **Don't:**
 - Add Suit/AI/Review color-coded badges anywhere. The pipeline doesn't produce this data.
 - Use `--muted-2` for text the user needs to read.
-- Build the Rig tab, Streaming tab, or FBX export — they're out of scope.
+- Build the Rig tab or FBX export: they're out of scope. (The Streaming tab is in scope since 2026-11-16, decision D-103.)
 - Use arbitrary colors outside this palette. Propose an addition here before using it.
 - Break the 44px tap target rule on mobile.
