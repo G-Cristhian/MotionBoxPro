@@ -94,6 +94,11 @@ class RecordingUploadSerializer(serializers.ModelSerializer):
     def get_has_thumbnail(self, obj):
         return bool(obj.thumbnail)
 
+    def to_representation(self, instance):
+        # The answer has the same shape as a recording read later (RecordingSerializer), so the measured
+        # values (duration, size, frame rate) and the motions are there at once, not only after a reload
+        return RecordingSerializer(instance, context=self.context).data
+
     def validate_video(self, video):
         """Checks the file before it is written: type, size for the 250 MB cap and the plan, and room left in the plan's storage."""
         if Path(video.name).suffix.lower() not in VIDEO_EXTENSIONS:

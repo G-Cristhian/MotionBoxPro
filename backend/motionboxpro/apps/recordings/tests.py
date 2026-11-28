@@ -1,11 +1,13 @@
 import tempfile
+from unittest import mock
+
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIRequestFactory
 from motionboxpro.apps.recordings.models import Performer, Recording
 from motionboxpro.apps.recordings.serializers import RecordingSerializer
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 from motionboxpro.apps.motions.models import Motion, MotionRecording
 
@@ -86,3 +88,30 @@ class RecordingEditTests(TestCase):
 
         self.assertFalse(serializer.is_valid())
         self.assertIn("performer", serializer.errors)
+
+
+def _measure(recording):
+    """Stands in for read_video, which reads the real file: sets the measured values as it would."""
+    recording.width, recording.height, recording.fps, recording.duration_s = 1280, 720, 29.97, 59.7
+    recording.save(update_fields=["width", "height", "fps", "duration_s"])
+
+
+class UploadAnswerTests(TestCase):
+    """A fresh upload answers with the recording's full shape, so its duration and size show before a reload."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(email="uploader@example.com", password="unused")
+        self.client.force_login(self.user)
+
+    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+    def test_upload_answer_has_measured_values(self):
+        clip = SimpleUploadedFile("clip.mp4", b"not a real video", content_type="video/mp4")
+        with mock.patch("motionboxpro.apps.recordings.serializers.read_video", side_effect=_measure):
+            response = self.client.post("/api/v1/recordings/", {"video": clip})
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["duration_s"], 59.7)
+        self.assertEqual((body["width"], body["height"]), (1280, 720))
+        self.assertEqual(body["fps"], 29.97)
+        self.assertEqual(body["motions"], [])

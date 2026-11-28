@@ -83,3 +83,17 @@ h3 { font-size: 14px; margin: 0; }
 .runs th, .runs td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-weight: normal; }
 .runs th { color: var(--muted); font-family: var(--font); }
 .runs tr.current td { background: #181c21; }
+.compare { display: grid; gap: 6px; }
+.compare[hidden] { display: none; }
+.compare-status { margin: 0; white-space: pre-line; }
+.compare-status.error { color: var(--bad); }
+.compare-status:empty { display: none; }
+.table-scroll { overflow-x: auto; }
+.compare-table td.good { color: var(--ok); }
+.compare-table td.bad { color: var(--bad); }
+.compare-table td.muted { color: var(--muted); }
+.compare-table .hint { display: block; color: var(--muted); font-family: var(--font); font-size: 11.5px; }
+.compare-table td:first-child { font-family: var(--font); }
+.notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
+.notes:empty { display: none; }
+details > summary { cursor: pointer; }

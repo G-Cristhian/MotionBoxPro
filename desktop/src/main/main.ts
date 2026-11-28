@@ -7,13 +7,14 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { defaultOutDir, isResultFile, listVideos } from './files'
-import { BACKEND_DIR, runCheck, runPipeline } from './pipeline'
+import { BACKEND_DIR, runCheck, runCompare, runPipeline } from './pipeline'
 import { createQuitGuard } from './quit'
 import { createRunKeeper } from './runs'
-import type { RunOptions, VideoFile } from '../shared/types'
+import type { RunOptions, Smoother, VideoFile } from '../shared/types'
 
 const STOP_WAIT_MS = 5000 // how long the app waits for a run to stop before it exits anyway
-// the run going now and the stops still finishing (on Windows, taskkill can outlast its run): see runs.ts
+// the run or comparison going now and the stops still finishing (on Windows, taskkill can outlast its
+// run): see runs.ts
 const runs = createRunKeeper(STOP_WAIT_MS)
 // stops a run, waiting for it and every unfinished stop (see stopAndWait), before the app exits
 const quitGuard = createQuitGuard({
@@ -84,6 +85,19 @@ ipcMain.handle('run', async (event, options: RunOptions) => {
       ),
     () => fs.mkdir(options.outDir, { recursive: true }),
   )
+})
+
+ipcMain.handle('compare-triangulation', async (event, outDir: string, smoother: Smoother) => {
+  const send = (channel: string, payload: unknown) => {
+    if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
+  }
+  // kept like a run: refused beside a run or another comparison (a check going is not tracked yet), and Quit waits for its stop
+  return runs.track(() => runCompare(outDir, smoother, (line) => send('log', line)))
+})
+
+// the keeper holds one job at a time, and the window only offers this while its comparison goes
+ipcMain.handle('cancel-comparison', async () => {
+  runs.cancel()
 })
 
 ipcMain.handle('cancel', async () => {

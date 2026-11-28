@@ -143,8 +143,8 @@ FLOOR_LOWEST_FRACTION = 0.2
 # ---- Stage 2c: triangulation ----------------------------------------------
 # Per-camera observations below this confidence are ignored for that joint.
 TRIANGULATION_MIN_CONFIDENCE = 0.5
-# A joint needs at least this many cameras in a frame, otherwise it is a gap.
-MIN_CAMERAS_PER_JOINT = 2
+# A joint needs at least 2 cameras in a frame, otherwise it is a gap. That is
+# the floor for triangulation (D-002), so it is fixed in triangulate.py, not set here.
 # Gaps up to this many frames are interpolated; longer gaps stay missing.
 MAX_GAP_FILL_FRAMES = 10
 # (ours) a camera whose reprojection is further off than this (px) is dropped
@@ -166,6 +166,41 @@ SMOOTHER = "savgol"
 # higher. Must be below half the frame rate. Starting guess, not measured.
 BUTTER_CUTOFF_HZ = 8.0
 BUTTER_ORDER = 2
+
+# ---- Stage 3: rig rotations (ours) -----------------------------------------
+# How the twist (roll) of the upper arms, forearms, thighs and shins is chosen;
+# joint positions alone cannot measure it (stage3_rig/rotations.py).
+# "smooth": carry the previous frame's twist forward with the smallest turn
+# that follows the bone, then pull it ROLL_PULL of the way toward the natural
+# twist each frame. "per-frame": the natural twist alone, the smallest turn
+# from the T-pose direction, so every frame stands on its own (where MediaPipe
+# sees the hand, per-frame takes the palm's twist at once, noise included). Chosen by
+# Gianni on 2026-11-14 (smooth by default, per-frame as the setting) after
+# measuring both on a real three-iPhone take: the old rule flipped the arms by
+# up to 175 degrees between frames (#88); smooth with a 15% pull left the
+# worst shoulder step at 31 to 34 degrees and the worst elbow at 36 to 37.
+# --roll overrides it per run.
+ROLL = "smooth"
+ROLL_PULL = 0.15
+# With the smooth roll, how far the forearm turns toward the twist the palm
+# measures (index to pinky) each frame, instead of taking it at once:
+# MediaPipe's hand points are noisy enough that taking it at once flipped the
+# elbows by up to 158 degrees on the 14 November three-iPhone take. Chosen by
+# measuring 10, 15, 30 and 50% on that take (Gianni, 2026-11-26, "2 a").
+PALM_PULL = 0.15
+# Palm readings narrower than this fraction of the take's median palm width
+# (index to pinky) are treated as unseen: points a few millimetres apart give
+# no usable direction (on the 14 November MediaPipe take the narrowest were
+# 4.6 and 5.6 mm against a median of 3.9 cm), and so are readings under
+# PALM_MIN_WIDTH_M whatever the median (a take where most readings collapse).
+# Our choice, not from a source.
+PALM_MIN_WIDTH = 0.5
+PALM_MIN_WIDTH_M = 0.01
+# When the hand, foot or head points drop out, the joint fades into its
+# parent's rotation over this many frames (about a quarter of a second at the
+# 30 fps the pipeline resamples to) and back out when they return, instead of
+# snapping (Gianni, 2026-11-26, "1a").
+DETAIL_FADE_FRAMES = 8
 
 # ---- Placement tool (Rahimian & Kearney 2015) ------------------------------
 # Two cameras can triangulate a point only if their viewing rays meet at an

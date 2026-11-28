@@ -31,8 +31,10 @@ export function recordingVideoUrl(uuid: string): string {
 }
 
 function formatDuration(seconds: number) {
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
+  // rounded to whole seconds before splitting, so 59.7 s reads 1:00, not 0:60
+  const total = Math.round(seconds)
+  const m = Math.floor(total / 60)
+  const s = total % 60
 
   return `${m}:${s.toString().padStart(2, '0')}`
 }
