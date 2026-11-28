@@ -140,3 +140,79 @@
   color: var(--pink);
   font-weight: 700;
 }
+
+/* the video check (VideoCheck), in the Recordings section */
+.vcheck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.vcheck__status,
+.vcheck__problem {
+  margin: 0;
+  color: var(--ink-2);
+}
+.vcheck__problem {
+  color: var(--pink);
+  font-weight: 700;
+}
+.vcheck__result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.vcheck__result--ok {
+  border-left-color: #56b4e9;
+}
+.vcheck__result--warnings {
+  border-left-color: #e0a800;
+}
+.vcheck__result--problems {
+  border-left-color: #d55e00;
+}
+.vcheck__summary {
+  margin: 0;
+  font-weight: 800;
+}
+.vcheck__videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__name {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.vcheck__specs {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+.vcheck__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__note {
+  padding-left: 8px;
+  border-left: 3px solid var(--line);
+}
+.vcheck__note--problem {
+  border-left-color: #d55e00;
+}
+.vcheck__note--warning {
+  border-left-color: #e0a800;
+}

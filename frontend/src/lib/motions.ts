@@ -287,6 +287,40 @@ export async function cancelRender(motionUuid: string, number: number): Promise<
   return djangoJson<ApiMotion>(`${BASE}${motionUuid}/versions/${number}/cancel/`, { method: 'POST' })
 }
 
+/** One remark of the video check: a problem stops the render, a warning is worth fixing, info is only said. */
+export interface CheckNote {
+  level: 'problem' | 'warning' | 'info'
+  text: string
+}
+
+/** The video check's answer (POST /motions/<uuid>/check/, backend video_check.py). */
+export interface ApiVideoCheck {
+  verdict: 'ok' | 'warnings' | 'problems'
+  summary: string
+  videos: {
+    slot: number
+    name: string
+    file: string
+    readable: boolean
+    width: number | null
+    height: number | null
+    fps: number | null
+    duration_s: number | null
+    clap_s: number | null
+    /** "iPhone 16 Pro Max, 25 mm lens", when the file says */
+    lens: string | null
+    notes: CheckNote[]
+  }[]
+  across: CheckNote[]
+  /** how long the check took on the server */
+  seconds: number
+}
+
+/** Checks the motion's videos before a render: sizes, frame rates, lengths, lens and clap. Takes seconds. */
+export async function checkVideos(motionUuid: string): Promise<ApiVideoCheck> {
+  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, { method: 'POST' })
+}
+
 /** What one version's render printed so far, without server paths or tracebacks. */
 export async function getVersionLog(motionUuid: string, number: number, signal?: AbortSignal): Promise<ApiVersionLog> {
   return djangoJson<ApiVersionLog>(`${BASE}${motionUuid}/versions/${number}/log/`, { signal })

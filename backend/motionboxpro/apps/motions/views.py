@@ -160,6 +160,25 @@ class MotionVersionLogView(OneMotionMixin, APIView):
         })
 
 
+class MotionCheckVideosView(OneMotionMixin, APIView):
+    """
+    POST: the pre-flight check on the motion's recordings ("Check videos", desktop port SPEC done checks 1
+    and 2): per video its size, frame rate, length, lens and clap, the warnings across cameras and a verdict,
+    in plain words with what to do (video_check.py). 409 while the same motion is being checked.
+    """
+
+    def post(self, request, motion_uuid):
+        from .video_check import AlreadyChecking, check_motion
+
+        motion = self.get_motion()
+        if motion.motion_recordings.count() == 0:
+            return Response({"detail": "Add recordings to this motion first."}, status=400)
+        try:
+            return Response(check_motion(motion))
+        except AlreadyChecking:
+            return Response({"detail": "These videos are being checked already. Wait a moment."}, status=409)
+
+
 class MotionVersionCancelView(OneMotionMixin, APIView):
     """
     POST: stop a waiting or running render of the user's motion (desktop port SPEC done check 5). A waiting

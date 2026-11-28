@@ -23,6 +23,7 @@ import { LIMBS } from './limbs'
 import { LogPanel } from './LogPanel'
 import { PerformerDialog } from './PerformerDialog'
 import { RenderProgress } from './RenderProgress'
+import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults } from '@/features/results/VersionResults'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
@@ -498,6 +499,13 @@ export function MotionPage() {
               <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
                 Locked: this motion has versions, so its recordings can no longer change.
               </p>
+            )}
+            {motionId && (
+              <VideoCheck
+                motionId={motionId}
+                recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
+                count={detail.recordings.length}
+              />
             )}
           </section>
 
