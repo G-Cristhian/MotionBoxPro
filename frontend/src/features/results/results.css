@@ -572,3 +572,125 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/* the quality timeline (QualityTimeline): a spike graph of the worst joint, opening into the per-joint panel */
+.qtimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qtimeline__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.qtimeline__title {
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+  margin: 0;
+}
+.qtimeline__sub,
+.qtimeline__summary,
+.qtimeline__key {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  margin: 0;
+}
+.qtimeline__graph {
+  position: relative;
+  height: 96px;
+  background: #0e1116;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  overflow: hidden;
+}
+.qtimeline__svg {
+  display: block;
+}
+.qtimeline__rule {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+.qtimeline__rulelabel {
+  fill: #e6e8ec;
+  font-size: 11px;
+}
+.qtimeline__now {
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.qtimeline__unseen {
+  fill: #8a909c;
+}
+.qtimeline__hover {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.qtimeline__swatch {
+  display: inline-block;
+  width: 14px;
+  height: 6px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.qtimeline__swatch--unseen {
+  background: #8a909c;
+}
+
+/* the at-a-glance numbers (AtAGlance) */
+.glance__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: calc(14px * var(--font-scale));
+}
+.glance__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0 4px 8px;
+  border-left: 4px solid transparent;
+}
+.glance__row dt {
+  color: var(--ink-2);
+}
+.glance__row dd {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.glance__row--good {
+  border-left-color: #56b4e9;
+}
+.glance__row--bad {
+  border-left-color: #d55e00;
+}
+.glance__grade {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+
+/* the results inside the motion page's middle column (MotionPage, VersionResults): a canvas or a wide
+   table must not widen the grid column past the screen */
+.ws__center.results__inpage {
+  min-width: 0;
+  gap: 18px;
+}
+.ws__right.results__side {
+  gap: 14px;
+}

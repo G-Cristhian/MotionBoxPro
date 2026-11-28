@@ -1,0 +1,222 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+import { QUALITY_LOOK } from './appearance'
+import { labelOf } from './panel'
+import { frameAt } from './playback'
+import type { Playback } from './playback'
+import { Q, rigJointFor } from './quality'
+import type { QualityTable } from './quality'
+import { frameAtX, spikeBins, spikeHeight, worstSeries } from './timeline'
+import { clockText } from './Transport'
+
+const HEIGHT = 96
+/** px per column: narrow enough for detail, wide enough that each spike can be seen */
+const COLUMN_PX = 2
+/** the strip under the spikes where moments with a filled-in or untracked joint are marked */
+const UNSEEN_STRIP = 6
+
+function spikeColour(error: number, good: number, bad: number): string {
+  if (error > bad) return QUALITY_LOOK[Q.Bad].colour
+  if (error >= good) return QUALITY_LOOK[Q.SoSo].colour
+  return QUALITY_LOOK[Q.Good].colour
+}
+
+/**
+ * The quality timeline (desktop port SPEC done check 10; Gianni, 2026-11-26, "1a"): a spike graph of the
+ * worst joint's error at each moment, with the good and bad lines, that opens into a row per joint
+ * (`children`, the per-joint panel). Clicking the graph jumps playback there and picks that moment's worst
+ * joint. The graph is a pointer shortcut; keyboard users get the same from "Jump to the worst moment" and
+ * from the per-joint rows, and the summary under the title says the worst moment in words.
+ */
+export function QualityTimeline({
+  table,
+  jointNames,
+  playback,
+  missingReason,
+  open,
+  onToggle,
+  onJump,
+  children,
+}: {
+  table: QualityTable | null
+  /** the skeleton file's joint names, by index */
+  jointNames: string[]
+  playback: Playback
+  missingReason: string
+  open: boolean
+  onToggle: () => void
+  onJump: (frame: number, jointIndex: number) => void
+  children: ReactNode
+}) {
+  const graph = useRef<HTMLDivElement>(null)
+  const nowLine = useRef<SVGLineElement>(null)
+  const [width, setWidth] = useState(0)
+  const [hover, setHover] = useState<{ x: number; text: string } | null>(null)
+
+  useEffect(() => {
+    const el = graph.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth))
+    observer.observe(el)
+    setWidth(el.clientWidth)
+    return () => observer.disconnect()
+  }, [table])
+
+  const series = useMemo(() => (table ? worstSeries(table, jointNames.length) : null), [table, jointNames.length])
+  const bins = useMemo(
+    () => (series && width > 0 ? spikeBins(series, Math.floor(width / COLUMN_PX)) : []),
+    [series, width],
+  )
+  const good = table?.thresholds.good ?? 3
+  const bad = table?.thresholds.bad ?? 10
+  // three times the bad line fits most takes; anything above is drawn at the top
+  const top = bad * 3
+  const plot = HEIGHT - UNSEEN_STRIP - 2
+  const y = (px: number) => plot - spikeHeight(px, top) * plot
+
+  const name = (j: number) => (j >= 0 && jointNames[j] ? labelOf(rigJointFor(jointNames[j])) : 'no joint')
+  const worst = useMemo(() => {
+    if (!series) return null
+    let f = -1
+    for (let i = 0; i < series.frames; i++) if (Number.isFinite(series.error[i]) && (f < 0 || series.error[i] > series.error[f])) f = i
+    if (f < 0) return null
+    let over = 0
+    for (let i = 0; i < series.frames; i++) if (series.error[i] > bad) over++
+    return { frame: f, error: series.error[f], joint: series.joint[f], over }
+  }, [series, bad])
+
+  // the "now" line follows the playhead without re-rendering React
+  useEffect(() => {
+    if (!series || width <= 0) return
+    const move = () => {
+      const f = frameAt(playback.get().time, playback.fps, series.frames)
+      const x = series.frames > 1 ? ((f + 0.5) / series.frames) * width : 0
+      nowLine.current?.setAttribute('transform', `translate(${x} 0)`)
+    }
+    move()
+    return playback.subscribe(move)
+  }, [playback, series, width])
+
+  const frameUnder = (e: MouseEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    return { x: e.clientX - box.left, frame: frameAtX(e.clientX - box.left, box.width, series?.frames ?? 0) }
+  }
+  const onMove = (e: MouseEvent<HTMLDivElement>) => {
+    if (!series) return
+    const { x, frame } = frameUnder(e)
+    // the column under the pointer, so the read-out matches the spike drawn there
+    const column = bins[Math.min(bins.length - 1, Math.floor(x / COLUMN_PX))]
+    const f = column ? column.frame : frame
+    const err = series.error[f]
+    const text = Number.isFinite(err)
+      ? `${clockText(f / playback.fps)}: worst ${name(series.joint[f])}, ${err.toFixed(1)} px${series.unseen[f] ? ', some joint not seen' : ''}`
+      : `${clockText(f / playback.fps)}: no joint measured`
+    setHover({ x, text })
+  }
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (!series) return
+    const { x } = frameUnder(e)
+    const column = bins[Math.min(bins.length - 1, Math.floor(x / COLUMN_PX))]
+    if (column) onJump(column.frame, column.joint)
+  }
+
+  return (
+    <section className="qtimeline" aria-labelledby="qtimeline-title">
+      <div className="qtimeline__head">
+        <div>
+          <h2 id="qtimeline-title" className="qtimeline__title">
+            Capture quality over the take
+          </h2>
+          <p className="qtimeline__sub">Worst joint at each moment, in pixels off. Click a spike to jump there.</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          aria-expanded={open}
+          aria-controls="qtimeline-joints"
+          onClick={onToggle}
+        >
+          {open ? 'Hide joints' : 'Show joints'}
+        </button>
+      </div>
+
+      {table && series ? (
+        <>
+          <p className="qtimeline__summary" role="status">
+            {worst ? (
+              <>
+                Worst moment: {name(worst.joint)} at {clockText(worst.frame / playback.fps)}, {worst.error.toFixed(1)} px.{' '}
+                {worst.over === 0
+                  ? `No moment over ${bad} px.`
+                  : `${worst.over.toLocaleString()} of ${series.frames.toLocaleString()} frames over ${bad} px.`}{' '}
+                <button type="button" className="jsummary__jump" onClick={() => onJump(worst.frame, worst.joint)}>
+                  Jump to the worst moment
+                </button>
+              </>
+            ) : (
+              'No joint was measured in this take.'
+            )}
+          </p>
+          <div
+            className="qtimeline__graph"
+            ref={graph}
+            onMouseMove={onMove}
+            onMouseLeave={() => setHover(null)}
+            onClick={onClick}
+          >
+            {width > 0 && (
+              <svg width={width} height={HEIGHT} aria-hidden="true" className="qtimeline__svg">
+                {bins.map((b, i) =>
+                  Number.isFinite(b.error) ? (
+                    <rect
+                      key={i}
+                      x={i * COLUMN_PX}
+                      y={y(b.error)}
+                      width={COLUMN_PX}
+                      height={Math.max(1, plot - y(b.error))}
+                      fill={spikeColour(b.error, good, bad)}
+                    />
+                  ) : null,
+                )}
+                {bins.map((b, i) =>
+                  b.unseen ? (
+                    <rect key={`u${i}`} x={i * COLUMN_PX} y={HEIGHT - UNSEEN_STRIP} width={COLUMN_PX} height={UNSEEN_STRIP} className="qtimeline__unseen" />
+                  ) : null,
+                )}
+                {[
+                  { px: good, label: `${good} px good` },
+                  { px: bad, label: `${bad} px bad` },
+                ].map((line) => (
+                  <g key={line.label}>
+                    <line x1={0} x2={width} y1={y(line.px)} y2={y(line.px)} className="qtimeline__rule" />
+                    <text x={4} y={y(line.px) - 3} className="qtimeline__rulelabel">
+                      {line.label}
+                    </text>
+                  </g>
+                ))}
+                <line ref={nowLine} x1={0} x2={0} y1={0} y2={HEIGHT} className="qtimeline__now" />
+              </svg>
+            )}
+            {hover && (
+              <p className="qtimeline__hover" style={{ left: Math.min(Math.max(hover.x, 80), Math.max(80, width - 80)) }}>
+                {hover.text}
+              </p>
+            )}
+          </div>
+          <p className="qtimeline__key">
+            <span className="qtimeline__swatch qtimeline__swatch--unseen" aria-hidden="true" /> Grey strip: some joint was
+            filled in or not tracked.
+          </p>
+        </>
+      ) : (
+        <p className="results__muted" role="status">
+          {missingReason}
+        </p>
+      )}
+
+      <div id="qtimeline-joints" hidden={!open}>
+        {open && children}
+      </div>
+    </section>
+  )
+}

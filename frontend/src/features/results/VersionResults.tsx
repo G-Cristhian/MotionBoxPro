@@ -1,0 +1,377 @@
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
+import { useSettings } from '@/app/SettingsProvider'
+import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
+import type { Motion } from '@/features/viewer/motion'
+import { AtAGlance } from './AtAGlance'
+import { CameraList } from './CameraList'
+import { JointSummary } from './JointSummary'
+import { panelRows, sceneReadout } from './panel'
+import type { PanelRow, SceneTarget } from './panel'
+import { createPlayback, frameAt } from './playback'
+import type { Playback } from './playback'
+import { startPlaybackLoop } from './playbackLoop'
+import { playbackKey } from './playbackKeys'
+import type { KeyTarget } from './playbackKeys'
+import { buildQualityTable } from './quality'
+import { QualityLegend } from './QualityLegend'
+import { QualityPanel } from './QualityPanel'
+import { QualityTimeline } from './QualityTimeline'
+import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
+import type { ViewControls } from './sceneSupport'
+import { clockText, Transport } from './Transport'
+import { useVersionQuality } from './useVersionQuality'
+import { ViewButtons } from './ViewButtons'
+import './results.css'
+
+// the 3D scene and the skeleton parser pull in three.js, so they load only when a take is shown
+const ResultsScene = lazy(() => import('./ResultsScene').then((m) => ({ default: m.ResultsScene })))
+
+type SkeletonLoad =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; motion: Motion; playback: Playback }
+
+/** True when the user asked for less movement, in the browser or in this site's settings. */
+function wantsLessMotion(animation: string) {
+  const media = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  return animation !== 'full' || Boolean(media)
+}
+
+function keyTarget(target: EventTarget): KeyTarget {
+  if (target instanceof HTMLButtonElement) return 'button'
+  if (target instanceof HTMLInputElement && target.type === 'range') return 'range'
+  return 'other'
+}
+
+/**
+ * The results of one finished version: its skeleton playing in 3D with the cameras where they stood,
+ * the quality timeline (a spike graph of the worst joint that opens into a row per joint), the
+ * whole-take table, and beside them the at-a-glance numbers, the legend and the camera list.
+ *
+ * It renders two siblings, the main column and the side column, so the motion page can put them in
+ * its own grid (desktop port SPEC, "B, inside the motion page") and the version's own page in its.
+ */
+export function VersionResults({
+  motionId,
+  number,
+  results,
+  resultsProblem,
+  onRetryResults,
+  retryingResults,
+  mainClassName,
+  sideClassName,
+  sideTop,
+  sideBottom,
+}: {
+  motionId: string
+  number: number
+  /** the results endpoint's answer; null while loading or when it failed */
+  results: ApiVersionResults | null
+  /** why the results endpoint could not be read, when it could not */
+  resultsProblem: string | null
+  onRetryResults: () => void
+  retryingResults: boolean
+  mainClassName: string
+  sideClassName: string
+  /** what the side column starts with (the motion page's Export panel, the version page's facts) */
+  sideTop?: ReactNode
+  sideBottom?: ReactNode
+}) {
+  const { settings } = useSettings()
+  const [attempt, setAttempt] = useState(0)
+  const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
+  const controlsRef = useRef<ViewControls | null>(null)
+  // the 3D view crashed: its buttons would do nothing, so they go
+  const [sceneCrashed, setSceneCrashed] = useState(false)
+  const webgl = useMemo(hasWebGL, [])
+  const lessMotion = wantsLessMotion(settings.animation)
+
+  // the skeleton
+  useEffect(() => {
+    const controller = new AbortController()
+    setSkeleton({ kind: 'loading' })
+    Promise.all([loadVersionBvhText(motionId, number, controller.signal), import('@/features/viewer/motion')])
+      .then(([text, { motionFromBvh }]) => {
+        if (controller.signal.aborted) return
+        const motion = motionFromBvh(text, `v${number}`)
+        const playback = createPlayback({ frames: motion.times.length, fps: motion.fps })
+        // a one-frame take has nothing to play, so it does not start "playing" (round 3, 3.B)
+        if (!lessMotion && playback.duration > 0) playback.play()
+        setSkeleton({ kind: 'ready', motion, playback })
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        const message = err instanceof Error ? err.message : String(err)
+        setSkeleton({ kind: 'error', message: `The skeleton could not be shown. ${message}` })
+      })
+    return () => controller.abort()
+    // lessMotion only decides whether a newly loaded take starts playing, so it is left out
+  }, [motionId, number, attempt])
+
+  // the page moves the clock, so playback works with or without the 3D view
+  const loadedPlayback = skeleton.kind === 'ready' ? skeleton.playback : null
+  useEffect(() => {
+    if (!loadedPlayback) return
+    setSceneCrashed(false)
+    return startPlaybackLoop(loadedPlayback)
+  }, [loadedPlayback])
+
+  // per-frame quality: the version's stored file, the development sample, or a reason (useVersionQuality.ts)
+  const { quality, retry: retryQuality } = useVersionQuality({
+    motionId,
+    number,
+    frames: skeleton.kind === 'ready' ? skeleton.playback.frames : null,
+    results,
+    resultsProblem,
+  })
+
+  // every joint's and bone's class on every frame, built once per take
+  const table = useMemo(() => {
+    // the file carries its own joint table, so colours never wait on the cameras call (round 2, 2.6)
+    if (quality.kind !== 'ready' || skeleton.kind !== 'ready') return null
+    return buildQualityTable(quality.file, skeleton.motion.joints, skeleton.motion.bones)
+  }, [quality, skeleton])
+  const thresholds =
+    quality.kind === 'ready' ? quality.file.thresholds_px : (results?.thresholds_px ?? { good: 3, bad: 10 })
+
+  // the panel's rows, and the joint picked in it (drawn larger in the 3D view)
+  const rows = useMemo(() => (skeleton.kind === 'ready' ? panelRows(skeleton.motion.joints) : []), [skeleton])
+  const [selectedJoint, setSelectedJoint] = useState<number | null>(null)
+  // the joint or bone under the pointer in the 3D view, and its words, kept current during playback
+  const [pointed, setPointed] = useState<SceneTarget | null>(null)
+  const pointedText = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (!pointed || skeleton.kind !== 'ready') return
+    const { motion, playback } = skeleton
+    const show = () => {
+      if (pointedText.current) {
+        const f = frameAt(playback.get().time, playback.fps, playback.frames)
+        pointedText.current.textContent = sceneReadout(table, motion.joints, motion.bones, pointed, f)
+      }
+    }
+    show()
+    return playback.subscribe(show)
+  }, [pointed, skeleton, table])
+
+  // the per-joint rows under the spike graph: closed until opened (mock-up A-closed)
+  const [jointsOpen, setJointsOpen] = useState(false)
+  // a pick in the whole-take table or the spike graph also moves the panel's cursor and read-out there;
+  // it is stamped with its take, so another version opened in place never starts on it (check round 1, flag A)
+  const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number; take: Motion } | null>(null)
+  const viewerRef = useRef<HTMLDivElement>(null)
+  const showPlayer = () => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    viewer.scrollIntoView({ block: 'start', behavior: lessMotion ? 'auto' : 'smooth' })
+    viewer.querySelector<HTMLElement>('.results__canvaswrap, button')?.focus({ preventScroll: true })
+  }
+  const jumpTo = (row: PanelRow, frame: number) => {
+    if (skeleton.kind !== 'ready') return
+    skeleton.playback.scrub(frame / skeleton.playback.fps)
+    setSelectedJoint(row.jointIndex)
+  }
+  const pointPanelAt = (row: PanelRow, frame: number) => {
+    if (skeleton.kind !== 'ready') return
+    const take = skeleton.motion
+    setPanelGoTo((g) => ({ row: rows.indexOf(row), frame, seq: (g?.seq ?? 0) + 1, take }))
+  }
+  const jumpFromTable = (row: PanelRow, frame: number) => {
+    jumpTo(row, frame)
+    pointPanelAt(row, frame)
+    setJointsOpen(true)
+  }
+  // a click on the spike graph: playback goes there, and the worst joint at that moment is picked
+  const jumpFromTimeline = (frame: number, jointIndex: number) => {
+    if (skeleton.kind !== 'ready') return
+    const row = rows.find((r) => r.jointIndex === jointIndex)
+    if (row) {
+      jumpTo(row, frame)
+      pointPanelAt(row, frame)
+    } else {
+      skeleton.playback.scrub(frame / skeleton.playback.fps)
+    }
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (skeleton.kind !== 'ready') return
+    const action = playbackKey(e, keyTarget(e.target))
+    if (!action) return
+    e.preventDefault()
+    const { playback } = skeleton
+    if (action.kind === 'swallow') return
+    if (action.kind === 'toggle') playback.toggle()
+    else if (action.kind === 'jump') playback.jump(action.seconds)
+    else playback.step(action.frames)
+  }
+
+  // why no cameras are drawn, if none are
+  const cameraProblem = results ? results.cameras_problem : resultsProblem
+  const jointNames = skeleton.kind === 'ready' ? skeleton.motion.joints : []
+  const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
+
+  return (
+    <>
+      <div className={mainClassName}>
+        <div
+          className="results__viewer"
+          ref={viewerRef}
+          onKeyDown={onKeyDown}
+          role="group"
+          aria-label="Take player"
+          aria-describedby="results-keys"
+        >
+          <div className="results__scene">
+            {/* Only the drawing itself is the image; every message sits outside it, so screen
+                readers hear them (role="img" hides its contents) */}
+            {!webgl ? (
+              <div className="results__scene-message" role="alert">
+                This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge or
+                Firefox with hardware acceleration on.
+              </div>
+            ) : skeleton.kind === 'ready' ? (
+              <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
+                <Suspense
+                  fallback={
+                    <div className="results__scene-message" role="status">
+                      Loading the 3D view…
+                    </div>
+                  }
+                >
+                  <div
+                    className="results__canvaswrap"
+                    tabIndex={0}
+                    role="img"
+                    aria-label="3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
+                  >
+                    <ResultsScene
+                      motion={skeleton.motion}
+                      playback={skeleton.playback}
+                      controlsRef={controlsRef}
+                      cameras={results?.cameras ?? null}
+                      calibrationGoodPx={results?.calibration_good_px ?? 3}
+                      table={table}
+                      selectedJoint={selectedJoint}
+                      onPoint={setPointed}
+                    />
+                  </div>
+                </Suspense>
+              </SceneErrorBoundary>
+            ) : skeleton.kind === 'error' ? null : (
+              <div className="results__scene-message" role="status">
+                Loading the skeleton…
+              </div>
+            )}
+            {skeleton.kind === 'error' && (
+              <div className="results__scene-message" role="alert">
+                <p>{skeleton.message}</p>
+                <button type="button" className="btn btn--white btn--sm" onClick={() => setAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </div>
+            )}
+            {webgl && !sceneCrashed && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+            {/* the number behind what the pointer is over; keyboard and screen-reader users get the same from the panel */}
+            {pointed && <p ref={pointedText} className="results__pointed" aria-hidden="true" />}
+            {skeleton.kind === 'ready' && cameraProblem && (
+              <div className="results__scene-notice" role="status">
+                <span>{cameraProblem}</span>
+                {/* a failed call can be asked again; a take without camera data cannot */}
+                {!results && resultsProblem && (
+                  <button
+                    type="button"
+                    className="btn btn--white btn--sm"
+                    onClick={onRetryResults}
+                    disabled={retryingResults}
+                  >
+                    {retryingResults ? 'Trying…' : 'Try again'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}
+          <p className="results__keys" id="results-keys">
+            Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period step
+            one frame, arrows on the time bar jump 5 seconds.
+          </p>
+        </div>
+        {skeleton.kind === 'ready' && (
+          <QualityTimeline
+            table={table}
+            jointNames={jointNames}
+            playback={skeleton.playback}
+            missingReason={missingReason}
+            open={jointsOpen}
+            onToggle={() => setJointsOpen((o) => !o)}
+            onJump={jumpFromTimeline}
+          >
+            <QualityPanel
+              rows={rows}
+              table={table}
+              file={quality.kind === 'ready' ? quality.file : null}
+              playback={skeleton.playback}
+              missingReason={missingReason}
+              onJump={jumpTo}
+              onPlaybackKey={onKeyDown}
+              cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}
+              goTo={panelGoTo && panelGoTo.take === skeleton.motion ? panelGoTo : null}
+            />
+          </QualityTimeline>
+        )}
+        {skeleton.kind === 'ready' && (
+          <JointSummary
+            table={table}
+            rows={rows}
+            // the stored summary stands in only once the per-frame file is known to be missing
+            summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
+            fps={skeleton.playback.fps}
+            onJump={jumpFromTable}
+            onShowPlayer={showPlayer}
+          />
+        )}
+      </div>
+
+      <aside className={sideClassName} aria-label="About this version">
+        {sideTop}
+        <AtAGlance glance={results?.glance ?? null} loading={!results && !resultsProblem} />
+        {skeleton.kind === 'ready' && (
+          <dl className="results__facts">
+            <dt>Length</dt>
+            <dd className="mono">{clockText(skeleton.playback.duration)}</dd>
+            <dt>Frames</dt>
+            <dd className="mono">
+              {skeleton.playback.frames.toLocaleString()} at {Math.round(skeleton.motion.fps)} fps
+            </dd>
+          </dl>
+        )}
+        <h2 className="eyebrow">Joint quality</h2>
+        {quality.kind === 'ready' ? (
+          <p className="results__muted" role="status">
+            Recorded for {quality.file.frames.toLocaleString()} frames from {quality.file.cameras.length} cameras.
+            {quality.file.rebuilt && <> Approximate: rebuilt from an older run, so a few joints may differ from a fresh one.</>}
+            {quality.source === 'sample' && <span className="results__sample"> From a sample file (development only).</span>}
+          </p>
+        ) : quality.kind === 'missing' ? (
+          <div className="results__muted" role="status">
+            <p>{quality.reason}</p>
+            {quality.canRetry && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={retryQuality}>
+                Try again
+              </button>
+            )}
+          </div>
+        ) : quality.kind === 'loading' ? (
+          <p className="results__muted" role="status">
+            Loading the joint quality…
+          </p>
+        ) : null}
+        <QualityLegend thresholds={thresholds} hasQuality={table !== null} calibrationGoodPx={results?.calibration_good_px ?? 3} />
+        <h2 className="eyebrow">Cameras and calibration error</h2>
+        <CameraList cameras={results?.cameras ?? null} problem={cameraProblem} goodPx={results?.calibration_good_px ?? 3} />
+        {sideBottom}
+      </aside>
+    </>
+  )
+}

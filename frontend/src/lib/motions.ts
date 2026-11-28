@@ -1,4 +1,5 @@
 import { ApiError, DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
+import type { ApiGlance } from '@/features/results/glance'
 import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
 import type { ViewCamera } from '@/features/results/cameras'
@@ -214,6 +215,8 @@ export interface ApiVersionResults {
   quality_summary: QualitySummary | null
   /** skeleton joint -> the measured (MediaPipe) joints it is made from */
   rig_sources: Record<string, string[]>
+  /** the desktop tester's at-a-glance numbers (backend views.glance); null unless the version is done with metrics */
+  glance: ApiGlance | null
 }
 
 /**

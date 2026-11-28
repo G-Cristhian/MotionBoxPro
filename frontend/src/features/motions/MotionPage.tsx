@@ -6,12 +6,14 @@ import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   getMotion,
+  getVersionResults,
   loadVersionBvh,
   MOTION_STATUS_LABEL,
   POSE_LABEL,
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
+  type ApiVersionResults,
   type ExportFormat,
 } from '@/lib/motions'
 import { AddRecordingDialog } from './AddRecordingDialog'
@@ -19,6 +21,7 @@ import { ExportPanel } from './ExportPanel'
 import { LIMBS } from './limbs'
 import { PerformerDialog } from './PerformerDialog'
 import { VersionPicker } from './VersionPicker'
+import { VersionResults } from '@/features/results/VersionResults'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
 import type { ViewerState } from '@/features/viewer/viewerState'
 import '@/features/projects/projects.css'
@@ -113,6 +116,11 @@ export function MotionPage() {
   const [frozen, setFrozen] = useState(settings.freezeViewport)
   const [position, setPosition] = useState(0)
   const [motion, setMotion] = useState<MotionInfo | null>(null)
+  // a finished version's results (cameras, quality, at a glance), shown in place of the plain viewer
+  const [results, setResults] = useState<ApiVersionResults | null>(null)
+  const [resultsProblem, setResultsProblem] = useState<string | null>(null)
+  const [resultsAttempt, setResultsAttempt] = useState(0)
+  const [retryingResults, setRetryingResults] = useState(false)
 
   // the motion itself, with its project and the recordings it uses
   useEffect(() => {
@@ -237,6 +245,32 @@ export function MotionPage() {
       if (url) URL.revokeObjectURL(url)
     }
   }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, motionName, lostWhilePending])
+
+  // a finished version's results: asked once per version, and again on "Try again"
+  const showResults = currentStatus === 'done' && currentNumber !== undefined
+  useEffect(() => {
+    setResults(null)
+    setResultsProblem(null)
+    if (!motionId || !showResults || currentNumber === undefined) return
+    let cancelled = false
+    getVersionResults(motionId, currentNumber)
+      .then((reply) => {
+        if (!cancelled) setResults(reply)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setResultsProblem(
+            `Camera positions and quality numbers could not be loaded (${err instanceof Error ? err.message : String(err)}).`,
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRetryingResults(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [motionId, showResults, currentNumber, resultsAttempt])
 
   // while a render runs, the motion is asked for again until it has finished. The lost-connection
   // window is counted in time, not failures: a poll that times out after POLL_TIMEOUT_MS is just
@@ -388,12 +422,6 @@ export function MotionPage() {
           <b>{detail.name}</b>
         </nav>
         <span className="spacer" />
-        {/* the chosen version's results view: skeleton, cameras and per-joint quality */}
-        {current?.status === 'done' && (
-          <Link className="btn btn--ghost btn--sm" to={`/motions/${motionId}/versions/${current.number}/results`}>
-            Open results
-          </Link>
-        )}
         <VersionPicker
           versions={versions}
           current={current}
@@ -425,9 +453,9 @@ export function MotionPage() {
                 </div>
               ))}
             </div>
-            {motion && detail.recordings.length > 0 && (
+            {current?.status === 'done' && current.fps && current.frame_count && detail.recordings.length > 0 && (
               <p className="takelist__specs">
-                Processed at {Math.round(motion.fps)} fps · {motion.frames.toLocaleString()} frames
+                Processed at {Math.round(current.fps)} fps · {current.frame_count.toLocaleString()} frames
               </p>
             )}
             {detail.recordings.length === 0 && (
@@ -546,91 +574,129 @@ export function MotionPage() {
           </section>
         </aside>
 
-        {/* ---------------- viewport ---------------- */}
-        <section className="ws__center">
-          <div className="viewport">
-            <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
-              <MotionViewport
-                parts={LIMBS}
-                selectedId={selectedPart}
-                onSelect={setSelectedPart}
-                playing={playing && !frozen}
-                time={position}
-                onTimeChange={setPosition}
-                onMotionLoaded={(info) => {
-                  setMotion(info)
-                  setPosition(0)
-                  // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
-                  // skeleton doesn't start on its own
-                  if (!info) setPlaying(false)
-                }}
-                src={viewer.src}
-                message={viewer.message}
-                details={viewer.details}
-              />
-            </Suspense>
-
-            {/* only once a skeleton has loaded: before that there is nothing to play */}
-            {frozen && motion && (
-              <div className="viewport__frozen">
-                <span>The viewport is frozen until you press play.</span>
-                <button
-                  className="btn btn--primary btn--sm"
-                  onClick={() => {
-                    setFrozen(false)
-                    setPlaying(true)
+        {showResults && motionId && currentNumber !== undefined ? (
+          // a finished version: its results in place of the plain viewer (desktop port SPEC, "B, inside the
+          // motion page"), with the Export panel at the top of the side column
+          <VersionResults
+            key={`${motionId}-${currentNumber}`}
+            motionId={motionId}
+            number={currentNumber}
+            results={results}
+            resultsProblem={resultsProblem}
+            onRetryResults={() => {
+              setRetryingResults(true)
+              setResultsAttempt((n) => n + 1)
+            }}
+            retryingResults={retryingResults}
+            mainClassName="ws__center results__inpage"
+            sideClassName="ws__right results__side"
+            sideTop={
+              <>
+                {motionId && (
+                  // keyed on the version, so a download still running for another version can't leave its
+                  // message or its busy button on this one
+                  <ExportPanel
+                    key={current?.uuid ?? 'none'}
+                    motionUuid={motionId}
+                    motionName={motionName}
+                    version={current}
+                    latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+                    format={exportFormat}
+                    onFormatChange={setExportFormat}
+                  />
+                )}
+              </>
+            }
+          />
+        ) : (
+          <>
+          {/* ---------------- viewport ---------------- */}
+          <section className="ws__center">
+            <div className="viewport">
+              <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
+                <MotionViewport
+                  parts={LIMBS}
+                  selectedId={selectedPart}
+                  onSelect={setSelectedPart}
+                  playing={playing && !frozen}
+                  time={position}
+                  onTimeChange={setPosition}
+                  onMotionLoaded={(info) => {
+                    setMotion(info)
+                    setPosition(0)
+                    // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
+                    // skeleton doesn't start on its own
+                    if (!info) setPlaying(false)
                   }}
-                >
-                  Play the take
-                </button>
-              </div>
+                  src={viewer.src}
+                  message={viewer.message}
+                  details={viewer.details}
+                />
+              </Suspense>
+
+              {/* only once a skeleton has loaded: before that there is nothing to play */}
+              {frozen && motion && (
+                <div className="viewport__frozen">
+                  <span>The viewport is frozen until you press play.</span>
+                  <button
+                    className="btn btn--primary btn--sm"
+                    onClick={() => {
+                      setFrozen(false)
+                      setPlaying(true)
+                    }}
+                  >
+                    Play the take
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="transport">
+              <button
+                className="transport__play"
+                disabled={!motion}
+                aria-label={playing ? 'Pause' : 'Play'}
+                onClick={() => {
+                  setFrozen(false)
+                  setPlaying((p) => !p)
+                }}
+              >
+                {playing ? <PauseIcon /> : <PlayIcon />}
+              </button>
+              <span className="transport__name">{motionName}</span>
+              <input
+                type="range"
+                min={0}
+                max={length}
+                step={0.01}
+                disabled={!motion}
+                value={position}
+                aria-label="Playhead"
+                onChange={(e) => setPosition(Number(e.target.value))}
+                style={{ flex: 1 }}
+              />
+              <span className="transport__time">{motion ? `${clock(position)} / ${clock(length)}` : '--:-- / --:--'}</span>
+            </div>
+          </section>
+
+          {/* ---------------- inspector ---------------- */}
+          <aside className="ws__right">
+            {motionId && (
+              // keyed on the version, so a download still running for another version can't leave its
+              // message or its busy button on this one
+              <ExportPanel
+                key={current?.uuid ?? 'none'}
+                motionUuid={motionId}
+                motionName={motionName}
+                version={current}
+                latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+                format={exportFormat}
+                onFormatChange={setExportFormat}
+              />
             )}
-          </div>
-
-          <div className="transport">
-            <button
-              className="transport__play"
-              disabled={!motion}
-              aria-label={playing ? 'Pause' : 'Play'}
-              onClick={() => {
-                setFrozen(false)
-                setPlaying((p) => !p)
-              }}
-            >
-              {playing ? <PauseIcon /> : <PlayIcon />}
-            </button>
-            <span className="transport__name">{motionName}</span>
-            <input
-              type="range"
-              min={0}
-              max={length}
-              step={0.01}
-              disabled={!motion}
-              value={position}
-              aria-label="Playhead"
-              onChange={(e) => setPosition(Number(e.target.value))}
-              style={{ flex: 1 }}
-            />
-            <span className="transport__time">{motion ? `${clock(position)} / ${clock(length)}` : '--:-- / --:--'}</span>
-          </div>
-        </section>
-
-        {/* ---------------- inspector ---------------- */}
-        <aside className="ws__right">
-          {motionId && (
-            // keyed on the version, so a download still running for another version can't leave its
-            // message or its busy button on this one
-            <ExportPanel
-              key={current?.uuid ?? 'none'}
-              motionUuid={motionId}
-              motionName={motionName}
-              version={current}
-              latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
-              format={exportFormat}
-              onFormatChange={setExportFormat}
-            />
-          )}
-        </aside>
+          </aside>
+          </>
+        )}
       </div>
 
       {performerFor && (

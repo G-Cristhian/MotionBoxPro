@@ -1,0 +1,38 @@
+import { GRADE_WORD, glanceRows } from './glance'
+import type { ApiGlance } from './glance'
+
+/**
+ * The desktop tester's "at a glance" numbers for a version (desktop port SPEC done check 12), each with
+ * its grade in words and its rule on hover or focus, so colour is never the only signal.
+ */
+export function AtAGlance({ glance, loading }: { glance: ApiGlance | null; loading: boolean }) {
+  return (
+    <section className="glance" aria-labelledby="glance-title">
+      <h2 id="glance-title" className="eyebrow">
+        At a glance
+      </h2>
+      {glance ? (
+        <dl className="glance__list">
+          {glanceRows(glance).map((row) => (
+            <div key={row.label} className={`glance__row${row.grade ? ` glance__row--${row.grade}` : ''}`}>
+              <dt>{row.label}</dt>
+              <dd>
+                <span className="mono">{row.value}</span>
+                {row.grade && (
+                  <span className="glance__grade" title={row.rule}>
+                    {GRADE_WORD[row.grade]}
+                    <span className="sr-only"> ({row.rule})</span>
+                  </span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="results__muted" role="status">
+          {loading ? 'Loading the numbers…' : 'This version has no measurements to show.'}
+        </p>
+      )}
+    </section>
+  )
+}
