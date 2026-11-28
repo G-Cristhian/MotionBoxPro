@@ -13,6 +13,7 @@ import {
   getVersionResults,
   loadVersionBvh,
   MOTION_STATUS_LABEL,
+  setCameraOrder,
   POSE_LABEL,
   startRendering,
   type ApiMotion,
@@ -404,6 +405,36 @@ export function MotionPage() {
       if (motionId === openMotion.current) setRendering(false)
     }
   }
+  // camera order while the motion has no versions (SPEC-wave2.md item 5): moves one camera up or down, the first
+  // being the reference camera. Focus stays on the same button of the camera that moved
+  const [ordering, setOrdering] = useState(false)
+  async function moveCamera(index: number, by: -1 | 1) {
+    if (!motionId || !detail) return
+    const order = detail.recordings.map((r) => r.recording)
+    const to = index + by
+    if (to < 0 || to >= order.length) return
+    const moved = order[index]
+    ;[order[index], order[to]] = [order[to], order[index]]
+    setOrdering(true)
+    setRecordingError(null)
+    try {
+      const fresh = await setCameraOrder(motionId, order)
+      if (motionId !== openMotion.current) return
+      reloadSeq.current += 1
+      setDetail(fresh)
+      setCheckResult(null)
+      requestAnimationFrame(() => {
+        const button = document.getElementById(`cam-${moved}-${by < 0 ? 'up' : 'down'}`) as HTMLButtonElement | null
+        const other = document.getElementById(`cam-${moved}-${by < 0 ? 'down' : 'up'}`) as HTMLButtonElement | null
+        ;(button && !button.disabled ? button : other)?.focus()
+      })
+    } catch (err) {
+      if (motionId === openMotion.current) setRecordingError(err instanceof Error ? err.message : 'Could not change the order.')
+    } finally {
+      setOrdering(false)
+    }
+  }
+
   // "Rerun with <the other smoother>" on a finished render (SPEC-wave2.md item 4): a new render with the same pose
   // model and settings but the other smoother
   async function onRerunOtherSmoother() {
@@ -535,14 +566,42 @@ export function MotionPage() {
               {detail.recording_count === 1 ? 'recording' : 'recordings'}
             </p>
             <div className="takelist">
-              {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row">
-                  <p className="takelist__specs">
-                    Cam {r.camera_slot + 1} · {cameraSpec(r)}
-                  </p>
-                  <p className="takelist__name">
-                    <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
-                  </p>
+              {detail.recordings.map((r, i) => (
+                <div key={r.uuid} className="takelist__row takelist__row--order">
+                  <div className="takelist__text">
+                    <p className="takelist__specs">
+                      Cam {r.camera_slot + 1}
+                      {i === 0 && detail.recordings.length > 1 ? ' · reference camera' : ''} · {cameraSpec(r)}
+                    </p>
+                    <p className="takelist__name">
+                      <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                    </p>
+                  </div>
+                  {/* the order is locked with the recordings once a version exists */}
+                  {!locked && detail.recordings.length > 1 && (
+                    <div className="takelist__move">
+                      <button
+                        type="button"
+                        id={`cam-${r.recording}-up`}
+                        className="takelist__action"
+                        disabled={i === 0 || ordering}
+                        aria-label={`Move Cam ${r.camera_slot + 1} up${i === 1 ? ', making it the reference camera' : ''}`}
+                        onClick={() => void moveCamera(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        id={`cam-${r.recording}-down`}
+                        className="takelist__action"
+                        disabled={i === detail.recordings.length - 1 || ordering}
+                        aria-label={`Move Cam ${r.camera_slot + 1} down`}
+                        onClick={() => void moveCamera(i, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -570,10 +629,17 @@ export function MotionPage() {
             >
               Choose recordings
             </button>
-            {locked && (
+            {locked ? (
               <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                Locked: this motion has versions, so its recordings can no longer change.
+                Locked: this motion has versions, so its recordings and their order can no longer change.
               </p>
+            ) : (
+              detail.recordings.length > 1 && (
+                <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
+                  The first camera is the reference: the others are placed relative to it. Use the arrows to change the
+                  order.
+                </p>
+              )
             )}
             {motionId && (
               <VideoCheck

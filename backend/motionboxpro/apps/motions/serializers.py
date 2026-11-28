@@ -243,6 +243,37 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
         return motion
 
 
+class CameraOrderSerializer(serializers.Serializer):
+    """
+    The order of a motion's cameras (SPEC-wave2.md item 5): the recordings it uses, each once, first the reference
+    camera. Only while the motion has no renders, like its recordings. Slots become 0, 1, 2… in that order, so gaps
+    left by a camera that was taken out close up. The motion is the instance.
+    """
+
+    recordings = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=MAX_CAMERAS)
+
+    def validate_recordings(self, uuids):
+        motion = self.context["motion"]
+        if motion.versions.exists():
+            raise serializers.ValidationError("This motion already has versions, so its camera order is locked.")
+        links = {link.recording.uuid: link for link in motion.motion_recordings.select_related("recording")}
+        if len(set(uuids)) != len(uuids) or set(uuids) != set(links):
+            raise serializers.ValidationError("Give each of this motion's recordings once, in the new order.")
+        return [links[u] for u in uuids]
+
+    def update(self, motion, validated_data):
+        links = validated_data["recordings"]
+        with transaction.atomic():
+            # two steps, so no two cameras share a slot on the way (unique per motion)
+            for i, link in enumerate(links):
+                link.camera_slot = 100 + i
+                link.save(update_fields=["camera_slot"])
+            for i, link in enumerate(links):
+                link.camera_slot = i
+                link.save(update_fields=["camera_slot"])
+        return motion
+
+
 class MotionProjectAddSerializer(serializers.Serializer):
     """Puts a motion into one of the logged-in user's projects. The motion comes from the view."""
 

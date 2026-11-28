@@ -185,6 +185,17 @@ export async function createMotion(input: { name: string; projectId: string | nu
   return toMotion(body)
 }
 
+/**
+ * Puts the motion's cameras in this order (recording uuids), the first being the reference camera. Only while the
+ * motion has no versions. Returns the motion.
+ */
+export async function setCameraOrder(motionUuid: string, recordings: string[]): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${motionUuid}/camera-order/`, {
+    method: 'PUT',
+    body: JSON.stringify({ recordings }),
+  })
+}
+
 /** Deletes one of the user's motions with its renders; its recordings stay. Refused while a render waits or runs. */
 export async function deleteMotion(uuid: string): Promise<void> {
   await djangoJson(`${BASE}${uuid}/`, { method: 'DELETE' })

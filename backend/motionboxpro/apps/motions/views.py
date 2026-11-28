@@ -23,6 +23,7 @@ from .rendering import start_next_renders
 from .render_settings import normalised
 from .website_words import website_words
 from .serializers import (
+    CameraOrderSerializer,
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
     MotionSerializer,
@@ -132,6 +133,23 @@ class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
         serializer = self.get_serializer(motion, data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+
+        return Response(MotionSerializer(motion, context={"request": request}).data)
+
+
+class MotionCameraOrderView(OneMotionMixin, generics.GenericAPIView):
+    """PUT: put the motion's cameras in order, the first being the reference camera (SPEC-wave2.md item 5). Returns the motion."""
+
+    serializer_class = CameraOrderSerializer
+
+    def put(self, request, *args, **kwargs):
+        with transaction.atomic():
+            # the same lock as starting a render, so the order can't change while a render is being started
+            lock_user(request.user)
+            motion = self.get_motion()
+            serializer = self.get_serializer(motion, data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
 
         return Response(MotionSerializer(motion, context={"request": request}).data)
 
