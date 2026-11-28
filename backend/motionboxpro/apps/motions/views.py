@@ -154,6 +154,33 @@ class MotionCameraOrderView(OneMotionMixin, generics.GenericAPIView):
         return Response(MotionSerializer(motion, context={"request": request}).data)
 
 
+class MotionCalibrationsView(OneMotionMixin, APIView):
+    """
+    GET: the calibrations a render of this motion can reuse (SPEC-wave2.md item 7): the user's finished renders with
+    the same number of cameras and the same video sizes camera by camera, newest first (render_settings.py).
+    """
+
+    def get(self, request, motion_uuid):
+        from .render_settings import calibration_label, matching_calibrations
+
+        motion = self.get_motion()
+        result = []
+        for v in matching_calibrations(motion, request.user):
+            errors = v.calibration.get("reprojection_error_px") if isinstance(v.calibration, dict) else None
+            numbers = [e for e in errors if isinstance(e, (int, float))] if isinstance(errors, list) else []
+            result.append({
+                "uuid": str(v.uuid),
+                "label": calibration_label(v),
+                "same_motion": v.motion_id == motion.pk,
+                "number": v.number,
+                "pose_model": v.pose_model,
+                "created_at": v.created_at.isoformat(),
+                # the worst camera's calibration error, px; None when the calibration does not say
+                "worst_error_px": round(max(numbers), 2) if numbers else None,
+            })
+        return Response(result)
+
+
 class MotionProjectCreateView(OneMotionMixin, generics.CreateAPIView):
     """POST: put the motion into one of the logged-in user's projects. A motion can be in several."""
 
@@ -253,7 +280,7 @@ class MotionCheckVideosView(OneMotionMixin, APIView):
             return Response({"detail": "Add recordings to this motion first."}, status=400)
         # the clap loudness, sync signal and typed clap times from "More settings", so the check hears what the
         # render will (SPEC-wave2.md item 3); an empty body checks with the defaults
-        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras})
+        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras, "motion": motion})
         settings.is_valid(raise_exception=True)
         try:
             return Response(check_motion(motion, dict(settings.validated_data)))

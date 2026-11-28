@@ -185,6 +185,24 @@ export async function createMotion(input: { name: string; projectId: string | nu
   return toMotion(body)
 }
 
+/** A calibration a render of a motion can reuse (GET .../calibrations/, SPEC-wave2.md item 7). */
+export interface ApiReusableCalibration {
+  uuid: string
+  /** '"Arm raise" version 5' */
+  label: string
+  same_motion: boolean
+  number: number
+  pose_model: string
+  created_at: string
+  /** the worst camera's calibration error, px; null when unknown */
+  worst_error_px: number | null
+}
+
+/** The user's finished renders whose calibration fits this motion's cameras (same count and video sizes), newest first. */
+export async function listReusableCalibrations(motionUuid: string): Promise<ApiReusableCalibration[]> {
+  return djangoJson<ApiReusableCalibration[]>(`${BASE}${motionUuid}/calibrations/`)
+}
+
 /**
  * The sync sound (the chirp a render listens for when its sync signal is "chirp"), as a local object URL to play
  * or download. Free it when done.

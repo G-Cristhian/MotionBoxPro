@@ -9,14 +9,12 @@ import './renderPanels.css'
  */
 export function RenderSettingsSummary({
   version,
-  versions,
   cameraNames,
   onRerun,
   rerunDisabled = false,
   rerunning = false,
 }: {
   version: ApiMotionVersion
-  versions: ApiMotionVersion[]
   cameraNames: string[]
   /** starts the rerun; left out where a rerun can't start */
   onRerun?: () => void
@@ -26,8 +24,7 @@ export function RenderSettingsSummary({
 }) {
   if (version.source !== 'pipeline') return null
   const settings = normalise(version.settings)
-  const source = settings.calibration_from ? versions.find((v) => v.uuid === settings.calibration_from) : null
-  const lines = describe(settings, cameraNames, source ? `version ${source.number}` : null)
+  const lines = describe(settings, cameraNames)
   const other = SMOOTHER_LABEL[otherSmoother(settings.smoother)]
 
   return (

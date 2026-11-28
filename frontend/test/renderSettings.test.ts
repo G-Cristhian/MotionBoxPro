@@ -91,3 +91,14 @@ test('a render with settings lists them for its results', () => {
   assert.match(lines.join('\n'), /Clap times typed: Cam 1 1\.25 s, Cam 2 0\.80 s/)
   assert.match(lines.join('\n'), /Field of view: Cam 2 70°/)
 })
+
+test('a render that reused a calibration names the render it came from', () => {
+  const lines = describe({ ...DEFAULT_SETTINGS, calibration_from: 'abc', calibration_from_label: '"Arm raise" version 5' }, names)
+  assert.ok(lines.includes('Calibration: reused from "Arm raise" version 5'))
+})
+
+test('the form keeps a chosen calibration and sends it', () => {
+  const check = toRequest({ ...formFrom(null, 2), calibrationFrom: 'abc' }, names)
+  assert.equal(check.ok, true)
+  if (check.ok) assert.equal(check.settings.calibration_from, 'abc')
+})

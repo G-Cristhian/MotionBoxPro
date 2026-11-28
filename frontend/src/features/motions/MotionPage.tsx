@@ -13,12 +13,14 @@ import {
   getVersionResults,
   loadVersionBvh,
   MOTION_STATUS_LABEL,
+  listReusableCalibrations,
   setCameraOrder,
   POSE_LABEL,
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
   type ApiVersionResults,
+  type ApiReusableCalibration,
   type ApiVideoCheck,
   type ExportFormat,
 } from '@/lib/motions'
@@ -189,6 +191,31 @@ export function MotionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.uuid, cameraCount])
   const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
+  // the calibrations a render of this motion can reuse (SPEC-wave2.md item 7); asked again when the cameras or the
+  // number of finished renders change. A choice no longer offered (its render deleted) goes back to a new one
+  const [calibrations, setCalibrations] = useState<ApiReusableCalibration[] | null>(null)
+  const cameraKey = (detail?.recordings ?? []).map((r) => `${r.recording}:${r.camera_slot}`).join(',')
+  const doneCount = (detail?.versions ?? []).filter((v) => v.status === 'done').length
+  useEffect(() => {
+    if (!motionId || !detail) return
+    let cancelled = false
+    setCalibrations(null)
+    listReusableCalibrations(motionId)
+      .then((list) => {
+        if (cancelled) return
+        setCalibrations(list)
+        setSettingsForm((f) =>
+          f.calibrationFrom && !list.some((c) => c.uuid === f.calibrationFrom) ? { ...f, calibrationFrom: null } : f,
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setCalibrations([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [motionId, detail?.uuid, cameraKey, doneCount])
   const settingsCheck = toRequest(settingsForm, cameraNames)
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
@@ -726,6 +753,7 @@ export function MotionPage() {
                     }}
                     cameraNames={cameraNames}
                     check={checkResult}
+                    calibrations={calibrations}
                   />
                   {!settingsCheck.ok && (
                     <ul role="alert" style={{ color: 'var(--pink)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
@@ -825,7 +853,6 @@ export function MotionPage() {
                 {current && (
                   <RenderSettingsSummary
                     version={current}
-                    versions={versions}
                     cameraNames={cameraNames}
                     onRerun={() => void onRerunOtherSmoother()}
                     rerunDisabled={busy}

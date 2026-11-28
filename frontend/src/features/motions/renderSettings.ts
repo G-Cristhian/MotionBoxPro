@@ -16,6 +16,8 @@ export interface RenderSettings {
   sync_signal: SyncSignal
   /** null: a new calibration; otherwise the uuid of the earlier render whose calibration is reused */
   calibration_from: string | null
+  /** set by the server with calibration_from: '"Arm raise" version 5' */
+  calibration_from_label?: string | null
 }
 
 export const DEFAULT_SETTINGS: RenderSettings = {
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: RenderSettings = {
   fov: null,
   sync_signal: 'clap',
   calibration_from: null,
+  calibration_from_label: null,
 }
 
 export const SMOOTHER_LABEL: Record<Smoother, string> = { savgol: 'Savitzky-Golay', butterworth: 'Butterworth' }
@@ -125,6 +128,7 @@ export function toRequest(form: SettingsForm, cameraNames: string[]): SettingsCh
       fov: fovs.some((v) => v !== null) ? fovs : null,
       sync_signal: form.syncSignal,
       calibration_from: form.calibrationFrom,
+      calibration_from_label: null,
     },
   }
 }
@@ -145,7 +149,7 @@ export function isDefault(settings: RenderSettings): boolean {
 const seconds = (t: number) => `${t.toFixed(2)} s`
 
 /** A render's settings as lines for its results: "Smoother: Butterworth", "Clap times: typed (Cam 1 1.25 s, …)". */
-export function describe(settings: RenderSettings, cameraNames: string[], calibrationName?: string | null): string[] {
+export function describe(settings: RenderSettings, cameraNames: string[]): string[] {
   const s = normalise(settings)
   const loud = CLAP_LOUDNESS.find((c) => c.value === s.clap_loudness)?.label ?? String(s.clap_loudness)
   const sound = s.sync_signal === 'chirp' ? 'chirp' : 'clap'
@@ -166,7 +170,7 @@ export function describe(settings: RenderSettings, cameraNames: string[], calibr
   }
   lines.push(
     s.calibration_from
-      ? `Calibration: reused from ${calibrationName ?? 'an earlier render'}`
+      ? `Calibration: reused from ${s.calibration_from_label ?? 'an earlier render'}`
       : 'Calibration: made for this render',
   )
   return lines

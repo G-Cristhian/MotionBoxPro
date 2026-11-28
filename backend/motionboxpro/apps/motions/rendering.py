@@ -633,19 +633,48 @@ def _run_pipeline(version, folder: Path, log) -> None:
     from .render_settings import run_kwargs
 
     videos = _video_paths(version)
+    # a reused calibration (More settings, SPEC-wave2.md item 7): the earlier render's stored calibration is written
+    # where the pipeline looks for one, and the pipeline uses it instead of making its own
+    reuse = _reused_calibration(version, folder)
 
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        if reuse:
+            print(f"Reusing the calibration of {reuse}. The cameras must not have moved since that take.")
         run(
             video_paths=videos,
             out_path=str(folder / "out3d.json"),
             performer_height_m=version.height_m,
             calibration_path=str(folder / "calibration.json"),
-            recalibrate=True,
+            recalibrate=not reuse,
             detector=version.pose_model,
             bvh=True,
             # what "More settings" changed; nothing for a render with the defaults (render_settings.py)
             **run_kwargs(version.settings),
         )
+
+
+def _reused_calibration(version, folder: Path) -> str | None:
+    """
+    Writes the calibration chosen under "More settings" into the render's folder and returns its render's name, or
+    None when the render makes its own. The choice was checked when the render was started; a source deleted since
+    fails the render with what to do.
+    """
+    from .render_settings import normalised
+
+    settings = normalised(version.settings)
+    chosen = settings["calibration_from"]
+    if not chosen:
+        return None
+    source = (
+        type(version).objects.filter(uuid=chosen, motion__owner=version.motion.owner).values_list("calibration", flat=True).first()
+    )
+    if not source:
+        raise SystemExit(
+            "The render whose calibration was chosen has been deleted. Choose another calibration under "
+            '"More settings", or make a new one, and render again.'
+        )
+    (folder / "calibration.json").write_text(json.dumps(source))
+    return settings["calibration_from_label"] or "an earlier render"
 
 
 def _keep_outputs(version, folder: Path) -> None:

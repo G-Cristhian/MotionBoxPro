@@ -13,7 +13,9 @@ settings stores DEFAULTS and calls run() with exactly the arguments it was calle
                     keeps the pipeline's default. Used only for cameras without iPhone lens data
     sync_signal     "clap" (default) or "chirp" (the played sweep, stage2_reconstruct/chirp.py)
     calibration_from  None: a new calibration (default); or the uuid of an earlier finished render whose stored
-                    calibration is reused (slice 7)
+                    calibration is reused: one of the user's, with the same number of cameras and the same video size
+                    camera by camera (matching_calibrations; Gianni, 2026-11-28: "4a")
+    calibration_from_label  set by the server with calibration_from, for the results: '"Arm raise" version 5'
 """
 from __future__ import annotations
 
@@ -33,7 +35,50 @@ DEFAULTS: dict = {
     "fov": None,
     "sync_signal": "clap",
     "calibration_from": None,
+    "calibration_from_label": None,
 }
+
+
+def camera_sizes(motion) -> list[tuple]:
+    """The motion's video sizes (width, height) in camera order; None for a size the server does not know."""
+    return [
+        (link.recording.width, link.recording.height) if link.recording.width and link.recording.height else None
+        for link in motion.motion_recordings.select_related("recording").order_by("camera_slot")
+    ]
+
+
+def matching_calibrations(motion, user):
+    """
+    The user's finished renders whose calibration can be reused for `motion`: same number of cameras and the same
+    known video size camera by camera (a calibration holds each camera's place and lens for one picture size). The
+    newest first. Whether the cameras stood in the same places can't be known; the page says so.
+    """
+    from .models import MotionVersion
+
+    want = camera_sizes(motion)
+    if not want or None in want:
+        return []
+    found = []
+    candidates = (
+        MotionVersion.objects.filter(motion__owner=user, status=MotionVersion.Status.DONE,
+                                     source=MotionVersion.Source.PIPELINE, calibration__isnull=False)
+        .select_related("motion")
+        .defer("out3d", "bvh", "log")
+        .order_by("-created_at")
+    )
+    sizes: dict[int, list] = {}
+    for version in candidates:
+        if version.motion_id not in sizes:
+            sizes[version.motion_id] = camera_sizes(version.motion)
+        if sizes[version.motion_id] == want:
+            found.append(version)
+    return found
+
+
+def calibration_label(version) -> str:
+    """How a reused calibration's render is named on the results: '"Arm raise" version 5'."""
+    name = version.motion.name or "Untitled motion"
+    return f'"{name}" version {version.number}'
 
 
 def normalised(stored) -> dict:
@@ -81,11 +126,20 @@ class RenderSettingsSerializer(serializers.Serializer):
         # all empty is the same as none given
         return None if values is not None and all(v is None for v in values) else values
 
-    def validate_calibration_from(self, value):
-        if value is not None:
-            # reusing a calibration comes with slice 7 (SPEC-wave2.md item 7); until then it is refused, not ignored
-            raise serializers.ValidationError("Reusing a calibration is not available yet.")
-        return value
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        attrs["calibration_from_label"] = None
+        chosen = attrs.get("calibration_from")
+        if chosen is not None:
+            motion = self.context.get("motion")
+            match = next((v for v in matching_calibrations(motion, motion.owner) if str(v.uuid) == str(chosen)), None) if motion else None
+            if match is None:
+                raise serializers.ValidationError({"calibration_from": (
+                    "That calibration can't be reused here: choose one of the offered ones (a finished render of yours "
+                    "with the same number of cameras and the same video sizes), or make a new calibration."
+                )})
+            attrs["calibration_from_label"] = calibration_label(match)
+        return attrs
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)

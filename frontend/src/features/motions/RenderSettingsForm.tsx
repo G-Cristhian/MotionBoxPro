@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import type { ApiVideoCheck } from '@/lib/motions'
+import { POSE_LABEL, type ApiReusableCalibration, type ApiVideoCheck } from '@/lib/motions'
 import {
   CLAP_LOUDNESS,
   DEFAULT_FOV_DEG,
@@ -26,6 +26,7 @@ export function RenderSettingsForm({
   onChange,
   cameraNames,
   check,
+  calibrations,
   disabled = false,
 }: {
   form: SettingsForm
@@ -33,6 +34,8 @@ export function RenderSettingsForm({
   /** "Cam 1", "Cam 2", in camera order */
   cameraNames: string[]
   check: ApiVideoCheck | null
+  /** the calibrations this motion can reuse (SPEC-wave2.md item 7); null while they load or could not be loaded */
+  calibrations: ApiReusableCalibration[] | null
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -159,6 +162,38 @@ export function RenderSettingsForm({
               )}
             </div>
           </fieldset>
+
+          <label className="field">
+            <span className="field__label">Calibration</span>
+            <select
+              className="select"
+              value={form.calibrationFrom ?? ''}
+              disabled={disabled}
+              onChange={(e) => set({ calibrationFrom: e.target.value || null })}
+            >
+              <option value="">Make a new calibration (default)</option>
+              {(calibrations ?? []).map((c) => (
+                <option key={c.uuid} value={c.uuid}>
+                  Reuse {c.label} · {POSE_LABEL[c.pose_model] ?? c.pose_model}
+                  {c.worst_error_px !== null ? ` · worst camera ${c.worst_error_px} px` : ''}
+                </option>
+              ))}
+            </select>
+            {form.calibrationFrom ? (
+              <span className="rsettings__hint rsettings__warn" role="note">
+                The cameras must not have moved, turned or zoomed since that take was filmed, or the 3D will be wrong.
+                Compare the calibration numbers in the results with that render's.
+              </span>
+            ) : (
+              <span className="rsettings__hint">
+                {calibrations === null
+                  ? 'Looking for calibrations to reuse…'
+                  : calibrations.length === 0
+                    ? 'No finished render of yours has cameras like these (same number and video sizes) to reuse.'
+                    : 'Reuse one when the cameras stayed where they were for an earlier take, for example if this take calibrates badly.'}
+              </span>
+            )}
+          </label>
 
           <fieldset className="rsettings__group">
             <legend className="field__label">Field of view (degrees)</legend>

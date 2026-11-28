@@ -301,3 +301,7 @@
   font-size: calc(13px * var(--font-scale));
   line-height: 1.5;
 }
+.rsettings__warn {
+  color: var(--ink);
+  font-weight: 600;
+}
