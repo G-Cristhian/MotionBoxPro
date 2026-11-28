@@ -41,8 +41,9 @@ MAIN_LENS_35MM = (20.0, 35.0)
 def video_info(path: str) -> dict:
     """
     Size, frame rate and frame count from the file, and whether its picture can be decoded: the first frame is
-    read (detection fails on a file with no readable frame, detect.py), and the last, which a file cut short or
-    damaged towards its end does not give ("cut_short").
+    read (detection fails on a file with no readable frame, detect.py). The end is not checked: a healthy iPhone
+    video (2026-11-28) claims a few dozen more frames in its header than can be read near its end, which the
+    pipeline handles, so a test there would call good files damaged.
     """
     cap = cv2.VideoCapture(path)
     try:
@@ -55,13 +56,9 @@ def video_info(path: str) -> dict:
             "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
             "fps": float(cap.get(cv2.CAP_PROP_FPS)),
             "frames": frames,
-            "cut_short": False,
         }
         if not cap.read()[0]:
             return {"ok": False, "no_picture": True}
-        if frames > 1:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, frames - 1)
-            info["cut_short"] = not cap.read()[0]
         return info
     finally:
         cap.release()
@@ -160,7 +157,6 @@ def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "cl
         t, reason = clap_time(path, threshold, signal)
         entry.update(
             readable=True, width=info["width"], height=info["height"], fps=info["fps"], frames=info["frames"],
-            cut_short=info["cut_short"],
             duration_s=duration, low_fps=bool(info["fps"] and info["fps"] < MIN_RECOMMENDED_FPS),
             lens=lens_check(path), clap_s=t, clap_reason=reason,
             clap_late=t is not None and t > config.CLAP_SEARCH_WINDOW_S - 1.0,
@@ -200,8 +196,6 @@ def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") 
                   else "  FAIL    cannot be opened as a video")
             continue
         print(f"  video   {v['width']}x{v['height']}, {v['fps']:.2f} fps, {v['frames']} frames, {v['duration_s']:.1f} s")
-        if v["cut_short"]:
-            print("  WARNING the last frame cannot be read; the file may be cut short or damaged")
         if v["low_fps"]:
             print(f"  WARNING frame rate under {MIN_RECOMMENDED_FPS:.0f}; the protocol asks for 60 (or 120 for set C)")
         for line in lens_report(v["path"], v["lens"]):

@@ -90,9 +90,6 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
                                if v.get("no_picture") else
                                "This file can't be opened as a video. Upload the original file from the phone again."))
             continue
-        if v.get("cut_short"):
-            notes.append(_note(WARNING, "The end of this video can't be read: the file may be cut short or damaged. "
-                                        "The render may stop early. Upload the original file from the phone again."))
         lens = v["lens"]
         if lens["focal_35mm"]:
             entry["lens"] = f"{lens['model'] or 'iPhone'}, {lens['focal_35mm']:g} mm lens"

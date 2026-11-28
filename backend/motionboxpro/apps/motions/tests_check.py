@@ -155,7 +155,7 @@ def data_for(videos, **across):
     for i, v in enumerate(videos):
         full.append({"path": f"/srv/media/recording/{i}/IMG_{i}.MOV", "name": f"IMG_{i}.MOV", "readable": True,
                      "no_picture": False, "width": 1080, "height": 1920, "fps": 120.0, "frames": 3000,
-                     "duration_s": 25.0, "low_fps": False, "cut_short": False, "clap_s": 2.0, "clap_reason": None,
+                     "duration_s": 25.0, "low_fps": False, "clap_s": 2.0, "clap_reason": None,
                      "clap_late": False,
                      "lens": {"model": "iPhone 16 Pro Max", "lens": "x", "software": "18", "focal_35mm": 25.0,
                               "issue": None, "cinematic": False}, **v})
@@ -187,12 +187,10 @@ class CheckWordsAfterScanTests(TestCase):
         self.assertEqual(body["verdict"], "problems")
         self.assertIn("sound can't be read", body["videos"][1]["notes"][0]["text"])
 
-    def test_a_picture_that_cannot_be_decoded_and_a_file_cut_short_are_named(self):
-        body = video_check.words(data_for([{"cut_short": True}, {"readable": False, "no_picture": True}]),
-                                 ["Front", "Side"], 10.0)
+    def test_a_picture_that_cannot_be_decoded_is_named(self):
+        body = video_check.words(data_for([{}, {"readable": False, "no_picture": True}]), ["Front", "Side"], 10.0)
         self.assertEqual(body["verdict"], "problems")
         self.assertIn("picture can't be read", body["videos"][1]["notes"][0]["text"])
-        self.assertTrue(any("cut short" in n["text"] for n in body["videos"][0]["notes"]))
 
     def test_a_lens_without_a_model_name_never_shows_none(self):
         lens = {"model": None, "lens": None, "software": None, "focal_35mm": 13.0, "issue": "ultra_wide", "cinematic": False}

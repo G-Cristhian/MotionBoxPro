@@ -17,6 +17,7 @@ export function RenderProgress({
   waitingText,
   onCancel,
   lost,
+  onReconnect,
 }: {
   version: ApiMotionVersion
   recordings: ApiMotionRecording[]
@@ -26,11 +27,15 @@ export function RenderProgress({
   onCancel: () => Promise<void>
   /** the page has lost the connection: what is shown is from before, and Cancel waits until it is back */
   lost: boolean
+  /** asks the server again, ending the lost state if it answers */
+  onReconnect: () => void
 }) {
   // Cancel asks once more inline, since the work done so far is lost
   const [confirming, setConfirming] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  // the server took the cancel: "Stopping" stays even if an older poll answers without it (fix check, 2)
+  const [requested, setRequested] = useState(false)
   const stopButton = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const stoppingText = useRef<HTMLParagraphElement>(null)
@@ -38,7 +43,7 @@ export function RenderProgress({
   const [focusNext, setFocusNext] = useState<'cancel' | 'stopping' | null>(null)
   const active = version.status === 'queued' || version.status === 'running'
   // a cancel that was asked for shows until the render has stopped
-  const asked = cancelling || (active && version.cancel_requested)
+  const asked = cancelling || (active && (version.cancel_requested || requested))
   useEffect(() => {
     if (confirming) stopButton.current?.focus()
   }, [confirming])
@@ -53,6 +58,7 @@ export function RenderProgress({
     setFocusNext('stopping')
     try {
       await onCancel()
+      setRequested(true)
       setConfirming(false)
     } catch (err) {
       setCancelError(err instanceof Error ? err.message : 'The render could not be cancelled.')
@@ -78,10 +84,14 @@ export function RenderProgress({
       </h2>
       {waitingText && <p className="rprogress__note">{waitingText}</p>}
       {lost && active && (
-        <p className="rprogress__error" role="status">
-          Lost connection with the server: what is shown here is from before it was lost. Cancel works again once
-          the page reconnects.
-        </p>
+        <div className="rprogress__cancel">
+          <p className="rprogress__error" role="status">
+            Lost connection with the server: what is shown here is from before it was lost.
+          </p>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={onReconnect}>
+            Reconnect
+          </button>
+        </div>
       )}
       {active && !lost && (
         <div className="rprogress__cancel">

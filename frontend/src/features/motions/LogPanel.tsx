@@ -78,6 +78,8 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
       const el = e.target as HTMLElement | null
       const box = panel.current
       if (!el || !box || box.contains(el)) return
+      // keyboard focus only (a click is on something the user can see), and never inside a dialog or menu
+      if (!el.matches(':focus-visible') || el.closest('[role="dialog"], [role="menu"], #modal-root')) return
       const overlap = el.getBoundingClientRect().bottom - box.getBoundingClientRect().top
       if (overlap > 0) window.scrollBy({ top: overlap + 16 })
     }

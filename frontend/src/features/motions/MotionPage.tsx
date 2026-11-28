@@ -622,6 +622,11 @@ export function MotionPage() {
             }}
             retryingResults={retryingResults}
             mainClassName="ws__center results__inpage"
+            notice={
+              current?.cancel_requested
+                ? 'Cancel arrived after this render had finished, so its result is kept.'
+                : null
+            }
             sideClassName="ws__right results__side"
             sideTop={
               <>
@@ -650,6 +655,7 @@ export function MotionPage() {
               <RenderProgress
                 key={current.uuid}
                 lost={lost}
+                onReconnect={() => void reloadDetail('user', setRenderError)}
                 version={current}
                 recordings={detail.recordings}
                 waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
