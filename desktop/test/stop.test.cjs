@@ -83,6 +83,17 @@ test('when taskkill cannot start at all, the parent is stopped and the log says 
   assert.match(lines[0], /python\.exe shows in Task Manager/)
 })
 
+test("a comparison's stop that cannot start taskkill talks about the comparison, not detection workers", async () => {
+  const { COMPARISON_WORDS } = require('../dist/main/main/pipeline.js')
+  const { spawn } = fakeSpawn(['fail', 'fail'])
+  const lines = []
+  await taskkillTree(7, () => {}, (l) => lines.push(l), spawn, ENV, COMPARISON_WORDS)
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /^Could not start taskkill to stop the comparison: spawn taskkill ENOENT\./)
+  assert.match(lines[0], /the comparison itself may still be running: if python\.exe shows in Task Manager/)
+  assert.doesNotMatch(lines[0], /workers|pipeline/)
+})
+
 test('taskkill is found without SystemRoot too', () => {
   assert.equal(taskkillPath({ windir: 'D:\\Win' }), 'D:\\Win\\System32\\taskkill.exe')
   assert.equal(taskkillPath({}), 'C:\\Windows\\System32\\taskkill.exe')

@@ -212,3 +212,65 @@ test('Cancel, then a folder that cannot be made: the run reads as cancelled, not
   assert.notEqual(r, CANCELLED_BEFORE_START, 'the shared object was handed out')
   assert.equal(runs.busy(), false)
 })
+
+// ---- D-004: a triangulation comparison is kept like a run ----------------------------------------------
+
+/** A stand-in comparison: as fakeRun, with a comparison's result. */
+function fakeComparison() {
+  const c = fakeRun('comparison')
+  c.done = new Promise((resolve) => (c.end = (result = { ok: false, error: 'Cancelled' }) => resolve(result)))
+  return c
+}
+
+test('during a comparison a run or a check is refused, and a comparison during a run', async () => {
+  const runs = createRunKeeper(5000)
+  const c = fakeComparison()
+  const compared = runs.track(() => c)
+  assert.throws(() => runs.refuseNewWork(), { message: ALREADY_RUNNING })
+  await assert.rejects(runs.track(() => assert.fail('a run started beside the comparison')), { message: ALREADY_RUNNING })
+  c.end({ ok: true, report: {} })
+  assert.deepEqual(await compared, { ok: true, report: {} }, "the comparison's own result is given back")
+
+  const a = fakeRun('a')
+  void runs.track(() => a)
+  await assert.rejects(runs.track(() => assert.fail('a comparison started beside the run')), { message: ALREADY_RUNNING })
+})
+
+test("closing the window during a comparison waits for its stop, and shows the stop's warning", async () => {
+  const runs = createRunKeeper(5000)
+  const c = fakeComparison()
+  void runs.track(() => c)
+  let quitted = false
+  const warned = []
+  const guard = createQuitGuard({
+    isRunning: () => runs.busy(),
+    stop: () => runs.stopForQuit(),
+    warn: async (text) => void warned.push(text),
+    quit: () => (quitted = true),
+  })
+  guard.stopThenQuit()
+  assert.equal(c.cancels, 1, 'the comparison was not stopped')
+  c.end()
+  await tick()
+  assert.equal(quitted, false, "the app exited before the comparison's taskkill had finished")
+  c.stopped('the comparison may still be running')
+  await tick()
+  await tick()
+  assert.deepEqual(warned, ['the comparison may still be running'])
+  assert.equal(quitted, true)
+})
+
+test('Cancel comparison reaches the comparison and keeps its stop until it has finished', async () => {
+  const runs = createRunKeeper(5000)
+  const c = fakeComparison()
+  const compared = runs.track(() => c)
+  runs.cancel()
+  runs.cancel() // a second press: the same stop
+  assert.equal(c.cancels, 2)
+  c.end()
+  assert.deepEqual(await compared, { ok: false, error: 'Cancelled' })
+  assert.equal(runs.busy(), true, 'the app could exit while the stop was still finishing')
+  c.stopped(undefined)
+  await tick()
+  assert.equal(runs.busy(), false)
+})

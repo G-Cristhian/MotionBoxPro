@@ -1,16 +1,18 @@
 /**
  * Runs backend/mocap_pipeline/run_pipeline.py as a child process and turns its
  * output into log lines and progress events. Also runs the pre-flight check,
- * backend/mocap_pipeline/check_videos.py, the same way.
+ * backend/mocap_pipeline/check_videos.py, and the triangulation comparison,
+ * backend/mocap_pipeline/compare_triangulation.py, the same way.
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync, promises as fs } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 
 import { parseCheckOutput } from '../shared/check'
+import { COMPARISON_FILE, parseComparison } from '../shared/comparison'
 import { ProgressTracker } from '../shared/progress'
-import type { CheckResult, Progress, RunOptions, RunResult } from '../shared/types'
+import type { CheckResult, CompareResult, Progress, RunOptions, RunResult, Smoother } from '../shared/types'
 
 /** The repository root: this file is desktop/dist/main/main/pipeline.js. */
 export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..')
@@ -63,6 +65,21 @@ export function checkArgs(videos: string[], clapThreshold: number): string[] {
   return args
 }
 
+/** The comparison of today's triangulation with C on the run in outDir; the same file names pipelineArgs uses. */
+export function compareArgs(outDir: string, smoother: Smoother): string[] {
+  return [
+    '-u',
+    '-m',
+    'mocap_pipeline.compare_triangulation',
+    '--out',
+    path.join(outDir, 'out3d.json'),
+    '--calibration',
+    path.join(outDir, 'calibration.json'),
+    '--smoother',
+    smoother,
+  ]
+}
+
 function commandLine(python: string, args: string[]): string {
   return `$ ${python} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`
 }
@@ -96,15 +113,22 @@ export function taskkillFailed(code: number | null, said: string): string {
 /** How long a cancelled run's result waits for its stop command (taskkill) to report, after the run has ended. */
 export const STOP_RESULT_WAIT_MS = 5000
 
-export interface RunHandle {
-  done: Promise<RunResult>
+/**
+ * Something the app starts and may have to stop before it exits: a run (RunHandle) or a triangulation
+ * comparison (CompareHandle). The run keeper (runs.ts) and stopAndWait take either.
+ */
+export interface Stoppable<R = unknown> {
+  done: Promise<R>
   /**
-   * Stops the run. Resolves once the stop command itself has finished (on Windows, `taskkill`), with a
-   * warning for the person when it may not have reached the detection workers (WORKERS_MAY_BE_LEFT,
-   * taskkillFailed), otherwise undefined. A second call returns the first call's stop: one run, one stop.
+   * Stops it. Resolves once the stop command itself has finished (on Windows, `taskkill`), with a
+   * warning for the person when it may not have reached every process, otherwise undefined. A second
+   * call returns the first call's stop: one job, one stop.
    */
   cancel(): Promise<string | undefined>
 }
+
+/** A run; its stop's warning is WORKERS_MAY_BE_LEFT or taskkillFailed. */
+export type RunHandle = Stoppable<RunResult>
 
 export function runPipeline(
   options: RunOptions,
@@ -197,7 +221,7 @@ export function runPipeline(
  * workers are not, so exiting at once would cut `taskkill` short and leave the workers detecting.
  */
 export async function stopAndWait(
-  run: RunHandle | null,
+  run: Stoppable | null,
   timeoutMs: number,
   inFlight: Iterable<Promise<string | undefined>> = [],
 ): Promise<string | undefined> {
@@ -220,6 +244,16 @@ export async function stopAndWait(
   return warning
 }
 
+/** A file's modification time and size, or null when it is not there: enough to see it was rewritten. */
+function fileStamp(file: string): string | null {
+  try {
+    const st = statSync(file)
+    return `${st.mtimeMs}:${st.size}`
+  } catch {
+    return null
+  }
+}
+
 function isRunning(child: ChildProcess): boolean {
   return child.pid !== undefined && child.exitCode === null && child.signalCode === null
 }
@@ -230,15 +264,36 @@ function isRunning(child: ChildProcess): boolean {
  * output pipes open, so the run would never report back, and they would still
  * write their joints files.
  */
-async function killTree(child: ChildProcess, onLine: (line: string) => void): Promise<string | undefined> {
+async function killTree(
+  child: ChildProcess,
+  onLine: (line: string) => void,
+  words: StopWords = PIPELINE_WORDS,
+): Promise<string | undefined> {
   if (!isRunning(child)) return undefined
-  if (process.platform === 'win32') return taskkillTree(child.pid!, () => child.kill(), onLine)
+  if (process.platform === 'win32') return taskkillTree(child.pid!, () => child.kill(), onLine, nodeSpawn, process.env, words)
   try {
     process.kill(-child.pid!, 'SIGTERM') // the whole group: the child was spawned detached
   } catch {
     child.kill()
   }
   return undefined
+}
+
+/** What the log says when taskkill cannot start: what it was meant to stop, and what may be left running. */
+export interface StopWords {
+  target: string
+  left: string
+}
+
+const PIPELINE_WORDS: StopWords = {
+  target: 'the detection workers',
+  left: 'The pipeline itself was stopped, but its workers may still be running',
+}
+
+/** A comparison starts no workers: what may be left is the comparison's own Python behind a launcher. */
+export const COMPARISON_WORDS: StopWords = {
+  target: 'the comparison',
+  left: "Only the Python launcher was stopped, so the comparison itself may still be running",
 }
 
 /** Windows' own taskkill, by its full path, so a PATH without System32 still finds it. */
@@ -312,6 +367,7 @@ export function taskkillTree(
   onLine: (line: string) => void,
   spawn: typeof nodeSpawn = nodeSpawn,
   env: NodeJS.ProcessEnv = process.env,
+  words: StopWords = PIPELINE_WORDS,
 ): Promise<string | undefined> {
   const commands = [taskkillPath(env), 'taskkill']
   return new Promise((resolve) => {
@@ -332,9 +388,8 @@ export function taskkillTree(
         if (i + 1 < commands.length) return attempt(i + 1)
         const why = e instanceof Error ? e.message : String(e)
         onLine(
-          `Could not start taskkill to stop the detection workers: ${why}. ` +
-            'The pipeline itself was stopped, but its workers may still be running: ' +
-            'if python.exe shows in Task Manager, end it there.',
+          `Could not start taskkill to stop ${words.target}: ${why}. ` +
+            `${words.left}: if python.exe shows in Task Manager, end it there.`,
         )
         endParent()
         resolve(WORKERS_MAY_BE_LEFT)
@@ -412,4 +467,143 @@ export function runCheck(videos: string[], clapThreshold: number, onLine: (line:
       resolve(result)
     })
   })
+}
+
+/**
+ * Shown to the person (the cancelled comparison's panel, the box before the app exits) when a comparison's
+ * stop may not have reached it: taskkill would not start, or ran and failed. The log has taskkill's own
+ * words. A comparison left running only finishes its sums and rewrites its own report; it touches none of
+ * the run's files.
+ */
+export const COMPARISON_MAY_BE_LEFT =
+  'The comparison may still be running in the background: Windows could not stop it (the log above has ' +
+  'what taskkill said). If python.exe shows in Task Manager, end it there; otherwise it finishes by itself ' +
+  'and only rewrites the comparison report.'
+
+/** A running comparison: its result, and its stop (one per comparison, as a run's). */
+export type CompareHandle = Stoppable<CompareResult>
+
+/**
+ * D-004: redoes only the 3D step of the finished run in outDir with today's
+ * method and C, then reads the report it saved next to out3d.json. About 20 s
+ * per minute of video. Everything it prints also goes to onLine. On failure
+ * the error is the comparison's own last message (a missing file, a damaged
+ * one), why Python could not start, or "Cancelled" after cancel(). It
+ * starts no worker processes, but the Python it runs may itself be a launcher
+ * (a Windows venv's python.exe), so cancel stops the whole tree the way the
+ * run's cancel does (killTree), and its result waits for that stop (at most
+ * STOP_RESULT_WAIT_MS) so a warning (COMPARISON_MAY_BE_LEFT) is in it. A cancel
+ * that arrives after the comparison already finished and saved its report
+ * gives the normal result, with no warning: also when it lands while Python is
+ * still printing the table it has saved (the report file changed since the
+ * start, compared by its time and size, so the PC's and a NAS's clocks need
+ * not agree), and when taskkill then fails on a Python that was exiting.
+ */
+export function runCompare(
+  outDir: string,
+  smoother: Smoother,
+  onLine: (line: string) => void,
+  spawn: typeof nodeSpawn = nodeSpawn,
+  kill: typeof killTree = killTree,
+): CompareHandle {
+  const python = resolvePython()
+  const args = compareArgs(outDir, smoother)
+  onLine(commandLine(python, args))
+  const errLines: string[] = []
+  const file = path.join(outDir, COMPARISON_FILE)
+  const before = fileStamp(file)
+  // the comparison saved a new report since it started (Python writes it in one step: tmp file, then replace)
+  const saved = () => {
+    const now = fileStamp(file)
+    return now !== null && now !== before
+  }
+  let child: ChildProcess | null = null
+  let cancelled = false
+  let stopWarning: string | undefined
+  let stopping: Promise<string | undefined> | undefined // the comparison's one stop, once cancelled
+  const done = new Promise<CompareResult>((resolve) => {
+    let settled = false
+    const finish = (r: CompareResult) => {
+      if (!settled) {
+        settled = true
+        resolve(r)
+      }
+    }
+    // a cancelled comparison's result waits for its taskkill to report (at most STOP_RESULT_WAIT_MS)
+    const cancelledResult = () => {
+      const give = () => finish(stopWarning ? { ok: false, error: 'Cancelled', stopWarning } : { ok: false, error: 'Cancelled' })
+      if (!stopping) return give()
+      let timer: NodeJS.Timeout | undefined
+      void Promise.race([
+        stopping.catch(() => undefined),
+        new Promise<void>((done) => (timer = setTimeout(done, STOP_RESULT_WAIT_MS))),
+      ]).then(() => {
+        clearTimeout(timer)
+        give()
+      })
+    }
+    let proc: ChildProcess
+    try {
+      proc = spawn(python, args, {
+        cwd: BACKEND_DIR,
+        env: { ...process.env, ...PYTHON_ENV },
+        windowsHide: true,
+        // its own process group, so killTree can reach anything it starts (as runPipeline)
+        detached: process.platform !== 'win32',
+      })
+    } catch (e) {
+      // Node throws at once for some system errors instead of an 'error' event
+      const why = e instanceof Error ? e.message : String(e)
+      onLine(`Could not start ${python}: ${why}`)
+      finish({ ok: false, error: `Could not start ${python}: ${why}` })
+      return
+    }
+    child = proc
+    proc.on('error', (e) => {
+      onLine(`Could not start ${python}: ${e.message}`)
+      finish({ ok: false, error: `Could not start ${python}: ${e.message}` })
+    })
+    if (proc.stdout) createInterface({ input: proc.stdout }).on('line', onLine)
+    if (proc.stderr)
+      createInterface({ input: proc.stderr }).on('line', (line) => {
+        onLine(line)
+        if (line.trim()) errLines.push(line)
+      })
+    proc.on('close', async (code) => {
+      // exit code 0, or a cancel that ended it after it saved its report: it finished before the cancel could stop it
+      const finished = code === 0 || (cancelled && saved())
+      if (!finished && cancelled) {
+        cancelledResult()
+        return
+      }
+      if (!finished) {
+        finish({ ok: false, error: errLines.slice(-1)[0] ?? `The comparison stopped with exit code ${code}` })
+        return
+      }
+      try {
+        finish({ ok: true, report: parseComparison(await fs.readFile(file, 'utf8')) })
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e)
+        finish({ ok: false, error: `Could not read ${file}: ${why}` })
+      }
+    })
+  })
+  async function stop(): Promise<string | undefined> {
+    const c = child as ChildProcess | null
+    // one that has already ended (finished, failed or never started) keeps its own result
+    if (!c || !isRunning(c)) return undefined
+    cancelled = true
+    // the leftover is the comparison's own Python, not detection workers: its own words for the person
+    const failed = await kill(c, onLine, COMPARISON_WORDS)
+    // taskkill also "fails" on a Python that was exiting after it finished: nothing is left to warn about
+    const finishedAnyway = c.exitCode === 0 || saved()
+    stopWarning = failed && !finishedAnyway ? COMPARISON_MAY_BE_LEFT : undefined
+    return stopWarning
+  }
+
+  return {
+    done,
+    // a Quit after a Cancel waits on the Cancel's taskkill instead of starting a second one
+    cancel: () => (stopping ??= stop()),
+  }
 }

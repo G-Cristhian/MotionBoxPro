@@ -787,6 +787,81 @@ once.
   6. The number of contributing cameras per point goes into `num_views`, with
      failed points set to 0.
 
+### `mocap_pipeline/stage2_reconstruct/weighted_triangulation.py`
+
+Not used by the pipeline. It exists for the decision D-004 experiment
+(`tests/evaluate_triangulation_weighting.py`): should a camera's view count
+more when the detector is more confident? `triangulate.py` keeps the method
+above until that is decided. numpy only, no aniposelib.
+
+- **`Options`**. Switches: weights from confidence (none, the score, or the
+  score squared), the drop-the-worst-view loop from step 3 above, robust
+  reweighting (Huber or Cauchy, a few rounds, with a separate weight for
+  each camera's x and y equation; threshold 1.345 times each camera's noise
+  estimate or a fixed number of pixels), and the depth correction that
+  compares cameras in pixels (Hartley and Sturm). The noise estimate uses
+  only joints seen by 3 or more cameras, and divides each residual of a
+  first fit in pixels by sqrt(1 - its leverage), which corrects for what the
+  fit absorbed of it, phone by phone; with no such joints (two phones)
+  robust reweighting is skipped, the `Result` says so and the report marks
+  C and D "not reweighted". Joints whose sight lines are under 5 degrees
+  apart (phones almost in one place) are left out of the estimate. When a
+  joint's views have uneven noise, the estimate reads high (it follows the
+  average noise across the joint's views), so the report prints it next to
+  each phone's true noise and reruns C and D with the true noise
+  (`noise_px`, a given noise per camera). Every option keeps the 0.5 confidence gate (a view with no score
+  is kept, as in step 3), the two-camera rule and the final 15-pixel
+  check.
+- **`ARMS`**: the four versions compared. A is today's method, B weights by
+  confidence, C reweights robustly instead of dropping views, D does both.
+  **`SIDE_CHECKS`**: settings checks for the report.
+- **`dlt(points, cameras, weights)`**. The direct linear transform in
+  normalised image coordinates, as aniposelib does it, with each camera's
+  two equations multiplied by its weight.
+- **`triangulate_points(points, confidence, cameras, options)`**. One whole
+  take at once. Returns a `Result`: the 3D points, views used, the gate,
+  each view's weights (per axis too) and pixel error, the noise estimate and
+  threshold per camera, whether robust reweighting was skipped, and the
+  views dropped.
+- **`triangulate_sequence_weighted(keypoints, rig, options)`**. The same call
+  shape as `triangulate_sequence`, returning the `Pose3D` and the `Result`.
+  With option A it gives `triangulate_sequence`'s points to well under a
+  micrometre (checked in `tests/test_weighted_triangulation.py`).
+
+### `mocap_pipeline/compare_triangulation.py`: today's method against C on a real take
+
+Not used by the pipeline either. The desktop tester's "Compare triangulation
+methods" button runs it on a finished take (D-004), as
+`python -m mocap_pipeline.compare_triangulation --out <run>/out3d.json
+--calibration <run>/calibration.json --smoother <the run's>`. It reads the
+run's saved joints, clap times and calibration, lines the joints up as step
+2a does, triangulates with A and C from `weighted_triangulation.py`, and
+writes `out3d.triangulation_comparison.json` next to the output; nothing the
+run wrote changes.
+
+- **`compare(out_path, calibration_path, smoother)`**. A real take has no
+  true 3D, so it scores consistency, lower being better: the pixel error
+  when one phone at a time is hidden and the 3D from the others is drawn
+  into it (only where both methods have a point; needs 3 or more phones;
+  with 3 it tests only C's depth correction, since two phones leave C
+  nothing to vote with); jitter before smoothing, on the joint-frames both
+  methods have; and bone length spread after the run's smoothing and rig
+  steps, on the frames where every joint the rig uses was measured by both
+  (frames drawn across a long gap are left out, because the fill itself
+  changes bone lengths). Joints missing is reported for information, with
+  how many joint-frames C adds and drops. Each scored row gets C minus A
+  with the middle 95% of a block bootstrap (1-second blocks, 1000 draws,
+  at least 10 blocks) and a verdict: better or worse only when the range is
+  on one side of zero and the difference is at least 3% (the experiment's
+  bar), "slightly" when it is one-sided but smaller, otherwise unclear.
+  `run_numbers` keeps A's numbers exactly as the run computes them.
+- **`load_run(out_path, calibration_path)`** and **`check_run_matches`**.
+  The saved files, checked: a missing, damaged or mismatched file, a last
+  run that did not finish, or a calibration whose cameras are not the
+  run's videos in the run's order stops it with a plain message (the last
+  two say to recalibrate). A record written on Windows reads the same on
+  Linux and macOS; a record that is not the pipeline's is skipped.
+
 ---
 
 ## 8. Step 2c, clean-up: filling gaps and smoothing
@@ -1332,7 +1407,24 @@ synthetic videos in which it finds nobody).
 - `conftest.py`: helpers that build small `Keypoints2D`, `SyncResult`,
   `CameraRig` and `Pose3D` objects, and two fake video files.
 - `synthetic_scene.py`: a synthetic performer, cameras and routine with known
-  truth, used to measure the whole of step 2 against the right answer.
+  truth, used to measure the whole of step 2 against the right answer. Its
+  `Noise` can also make the pixel error uneven, give fake detector scores
+  that behave like MediaPipe's or RTMPose's, and swap left and right joints
+  (all off by default), for the D-004 experiment.
+- `test_weighted_triangulation.py`, `evaluate_triangulation_weighting.py`:
+  the D-004 experiment's tests and its script, which compares the four
+  versions in `weighted_triangulation.py` on the synthetic scene, first on
+  the true cameras, then after calibration, and writes a JSON file and a
+  table to `backend/output/d004/`. The table splits the error into clean
+  joints and joints with an outlier or swapped view, and shows how many
+  calibrated scenes each row really used.
+- `test_compare_triangulation.py`: the desktop tester's comparison on a
+  real pipeline run of the synthetic scene (the kept run numbers must equal
+  the run's own), hide-one-phone cases with a known answer, a phone with
+  moderate errors where C must come out ahead, the verdict rule and its 3%
+  bar (including how rarely data with no real difference gets a verdict),
+  frames left out of the bone score, RTMPose's joint set, and the messages
+  for missing, unfinished or mismatched runs.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that
