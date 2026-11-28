@@ -25,6 +25,7 @@ export function SyncSound() {
     try {
       const made = await loadSyncSound()
       setUrl(made)
+      setState('idle')
       return made
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
