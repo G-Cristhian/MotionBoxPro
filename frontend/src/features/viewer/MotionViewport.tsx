@@ -158,6 +158,8 @@ export function MotionViewport(props: Props) {
           <Canvas
             className="motionview__canvas"
             camera={{ position: [0, 1.4, 4.5], fov: 45, near: 0.05, far: 200 }}
+            // a label needs a role on the div it lands on (axe: aria-prohibited-attr, seen by Lighthouse 2026-11-28)
+            role="group"
             aria-label="3D skeleton preview: drag to orbit, scroll to zoom, pick a joint to select its limb"
           >
             <ambientLight intensity={0.7} />
