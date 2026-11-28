@@ -125,6 +125,13 @@ def scene_take(tmp_path, monkeypatch):
         return recorded[str(video_path)]
 
     monkeypatch.setattr(detect, "detect_video", fake_detect)
+    # the stand-ins are not videos, so --resume's check that saved joints hold the whole video gets each one's
+    # length from its recorded joints, as tests/test_resume.py does for its stand-ins
+    def stand_in_length(path):
+        k = recorded[str(path)]
+        return float(k.timestamps[-1]) + 1.0 / k.fps
+
+    monkeypatch.setattr(detect, "video_duration", stand_in_length)
     videos = list(recorded)
     out = tmp_path / "output" / "out3d.json"
 
