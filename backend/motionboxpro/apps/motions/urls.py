@@ -14,6 +14,11 @@ urlpatterns = [
         name="motion_version_bvh",
     ),
     path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/log/",
+        views.MotionVersionLogView.as_view(),
+        name="motion_version_log",
+    ),
+    path(
         "motions/<uuid:motion_uuid>/versions/<int:number>/results/",
         views.MotionVersionResultsView.as_view(),
         name="motion_version_results",

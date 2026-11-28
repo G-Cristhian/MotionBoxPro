@@ -139,6 +139,27 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
 
 
+class MotionVersionLogView(OneMotionMixin, APIView):
+    """
+    GET: what one version's render printed, for the log panel at the bottom of the motion page (desktop port
+    SPEC done check 6): the lines so far while it runs, all of them once it has ended. Without the server's
+    folder names or Python tracebacks, as the failure details are (rendering.log_lines). `running` says
+    whether more is coming.
+    """
+
+    def get(self, request, motion_uuid, number):
+        from .rendering import log_lines, path_replacements
+
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        running = version.status in (MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING)
+        return Response({
+            "number": version.number,
+            "status": version.status,
+            "running": running,
+            "lines": log_lines(version.log or "", path_replacements(version)),
+        })
+
+
 def camera_labels(motion, count: int) -> list[str]:
     """
     "Camera 1 · Front phone": calibration lists cameras in camera-slot order (rendering.py), so
