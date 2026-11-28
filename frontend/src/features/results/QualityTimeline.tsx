@@ -6,7 +6,7 @@ import { frameAt } from './playback'
 import type { Playback } from './playback'
 import { Q, rigJointFor } from './quality'
 import type { QualityTable } from './quality'
-import { frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
+import { columnAt, columnBox, frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
 import { clockText } from './Transport'
 
 const HEIGHT = 96
@@ -105,7 +105,7 @@ export function QualityTimeline({
     if (!series) return
     const { x, frame } = frameUnder(e)
     // the column under the pointer, so the read-out matches the spike drawn there
-    const column = bins[Math.min(bins.length - 1, Math.floor(x / COLUMN_PX))]
+    const column = bins[columnAt(x, width, bins.length)]
     const f = column ? column.frame : frame
     const err = series.error[f]
     const text = Number.isFinite(err)
@@ -116,7 +116,7 @@ export function QualityTimeline({
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     if (!series) return
     const { x } = frameUnder(e)
-    const column = bins[Math.min(bins.length - 1, Math.floor(x / COLUMN_PX))]
+    const column = bins[columnAt(x, width, bins.length)]
     if (column) onJump(column.frame, column.joint)
   }
 
@@ -170,9 +170,9 @@ export function QualityTimeline({
                   Number.isFinite(b.error) ? (
                     <rect
                       key={i}
-                      x={i * COLUMN_PX}
+                      x={columnBox(i, bins.length, width).x}
                       y={y(b.error)}
-                      width={COLUMN_PX}
+                      width={columnBox(i, bins.length, width).w}
                       height={Math.max(1, plot - y(b.error))}
                       fill={spikeColour(b.error, good, bad)}
                     />
@@ -180,7 +180,7 @@ export function QualityTimeline({
                 )}
                 {bins.map((b, i) =>
                   b.unseen ? (
-                    <rect key={`u${i}`} x={i * COLUMN_PX} y={HEIGHT - UNSEEN_STRIP} width={COLUMN_PX} height={UNSEEN_STRIP} className="qtimeline__unseen" />
+                    <rect key={`u${i}`} x={columnBox(i, bins.length, width).x} y={HEIGHT - UNSEEN_STRIP} width={columnBox(i, bins.length, width).w} height={UNSEEN_STRIP} className="qtimeline__unseen" />
                   ) : null,
                 )}
                 {[

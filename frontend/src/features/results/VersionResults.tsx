@@ -335,7 +335,7 @@ export function VersionResults({
 
       <aside className={sideClassName} aria-label="About this version">
         {sideTop}
-        <AtAGlance glance={results?.glance ?? null} loading={!results && !resultsProblem} />
+        <AtAGlance glance={results?.glance ?? null} loading={!results && !resultsProblem} failed={!results && !!resultsProblem} />
         {skeleton.kind === 'ready' && (
           <dl className="results__facts">
             <dt>Length</dt>

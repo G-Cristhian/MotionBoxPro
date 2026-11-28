@@ -1,7 +1,7 @@
 // The motion page's words for a render's progress (desktop port SPEC done checks 3 and 4).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cameraShare, cameraText, stageSteps } from '../src/features/motions/renderProgress.ts'
+import { cameraName, cameraShare, cameraText, stageSteps } from '../src/features/motions/renderProgress.ts'
 import type { CameraProgress } from '../src/lib/motions.ts'
 
 const cam = (patch: Partial<CameraProgress>): CameraProgress => ({
@@ -39,4 +39,11 @@ test('a bar shows only where there is a count', () => {
   assert.equal(cameraShare(cam({ state: 'detecting', frame: 45, total: null })), null)
   assert.equal(cameraShare(cam({ state: 'done' })), 1)
   assert.equal(cameraShare(cam({ state: 'failed' })), null)
+})
+
+test('cameras keep the numbers the page shows when a slot is empty (scan C-F2)', () => {
+  // slot 1's recording was taken out: the two left are Cam 1 and Cam 3, at positions 0 and 1
+  const recordings = [{ camera_slot: 2, name: 'Back' }, { camera_slot: 0, name: 'Front' }]
+  assert.equal(cameraName(cam({ slot: 0, name: 'a.mov' }), recordings), 'Cam 1 · Front')
+  assert.equal(cameraName(cam({ slot: 1, name: 'b.mov' }), recordings), 'Cam 3 · Back')
 })

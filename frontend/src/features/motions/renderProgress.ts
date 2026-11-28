@@ -1,7 +1,19 @@
 // What the motion page says about a render that is waiting, running, failed or cancelled (desktop port SPEC
 // done checks 3 and 4): the pipeline's stages in order, and each camera's detection. No React; tested in
 // test/renderProgress.test.ts.
-import type { CameraProgress } from '@/lib/motions'
+import type { ApiMotionRecording, CameraProgress } from '@/lib/motions'
+
+/**
+ * A camera's name in the progress panel. The render's `slot` is the camera's position in the motion's videos in
+ * camera order (backend progress.py), not its camera slot, which can have gaps after a recording was taken out;
+ * the recordings come in camera-slot order, so the position finds the recording, whose slot gives the number the
+ * rest of the page shows (scan of 2026-11-28, C-F2).
+ */
+export function cameraName(c: CameraProgress, recordings: Pick<ApiMotionRecording, 'camera_slot' | 'name'>[]): string {
+  const ordered = [...recordings].sort((a, b) => a.camera_slot - b.camera_slot)
+  const rec = ordered[c.slot]
+  return rec ? `Cam ${rec.camera_slot + 1} · ${rec.name || c.name}` : c.name
+}
 
 export const STAGES = [
   { key: 'detecting', label: 'Detecting joints' },

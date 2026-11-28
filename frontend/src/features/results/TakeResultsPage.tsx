@@ -226,6 +226,13 @@ export function TakeResultsPage() {
             {pollProblem}
           </p>
         )}
+        {state.kind === 'cancelled' && (
+          <div className="results__notice" role="status">
+            <p>
+              <b>This render was cancelled.</b> <Link to={motionLink}>Back to the motion</Link> to render it again.
+            </p>
+          </div>
+        )}
         {state.kind === 'failed' && (
           <div className="results__notice results__notice--problem" role="alert">
             <AlertIcon />

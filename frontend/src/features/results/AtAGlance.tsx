@@ -5,7 +5,7 @@ import type { ApiGlance } from './glance'
  * The desktop tester's "at a glance" numbers for a version (desktop port SPEC done check 12), each with
  * its grade in words and its rule on hover or focus, so colour is never the only signal.
  */
-export function AtAGlance({ glance, loading }: { glance: ApiGlance | null; loading: boolean }) {
+export function AtAGlance({ glance, loading, failed = false }: { glance: ApiGlance | null; loading: boolean; failed?: boolean }) {
   return (
     <section className="glance" aria-labelledby="glance-title">
       <h2 id="glance-title" className="eyebrow">
@@ -30,7 +30,11 @@ export function AtAGlance({ glance, loading }: { glance: ApiGlance | null; loadi
         </dl>
       ) : (
         <p className="results__muted" role="status">
-          {loading ? 'Loading the numbers…' : 'This version has no measurements to show.'}
+          {loading
+            ? 'Loading the numbers…'
+            : failed
+              ? 'The numbers could not be loaded. Use Try again on the 3D view.'
+              : 'This version has no measurements to show.'}
         </p>
       )}
     </section>

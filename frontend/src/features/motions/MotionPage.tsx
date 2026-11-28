@@ -233,6 +233,9 @@ export function MotionPage() {
       return
     }
 
+    // a finished version shows its results (VersionResults), which load the skeleton themselves (scan C-F9)
+    if (currentStatus === 'done') return
+
     let url: string | null = null
     let cancelled = false
     setViewer({ message: 'Loading the skeleton…' })
@@ -314,10 +317,15 @@ export function MotionPage() {
   // Cancel on a waiting or running render: the answer is the motion as it is now. Errors go back to the button
   async function onCancelRender() {
     if (!motionId || !current) return
+    // the newest answer, as a reload is: an older poll still on its way is dropped (scan C-F3)
+    const seq = ++reloadSeq.current
     const fresh = await cancelRender(motionId, current.number)
-    if (motionId !== openMotion.current) return
+    if (motionId !== openMotion.current || seq !== reloadSeq.current) return
     setDetail(fresh)
     lastSuccess.current = Date.now()
+    // the server answered, so the connection is back and polling resumes while the render stops
+    setLost(false)
+    setLostNotice(false)
   }
 
   // "New version" renders nothing by itself: the pose model and the start button are in the processing panel
@@ -640,6 +648,8 @@ export function MotionPage() {
             {/* where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4) */}
             {current && (current.status === 'queued' || current.status === 'running' || current.progress) && (
               <RenderProgress
+                key={current.uuid}
+                lost={lost}
                 version={current}
                 recordings={detail.recordings}
                 waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
