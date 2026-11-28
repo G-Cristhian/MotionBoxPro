@@ -658,6 +658,20 @@ def _keep_outputs(version, folder: Path) -> None:
         version.fps = (len(frames) - 1) / duration if duration > 0 else None
 
     _keep_quality_file(version, folder, len(frames))
+    _keep_points_file(version, folder, len(frames))
+
+
+def _keep_points_file(version, folder: Path, frames: int) -> None:
+    """
+    Stores the per-camera 2D points beside the version (points_files.py) and notes in metrics whether they were
+    stored and why not. Optional: a problem here never fails the render.
+    """
+    from .points_files import save
+
+    reason = save(version, folder, frames)
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    metrics["points2d"] = {"stored": reason is None, "stored_reason": reason}
+    version.metrics = metrics
 
 
 def _keep_quality_file(version, folder: Path, frames: int) -> None:

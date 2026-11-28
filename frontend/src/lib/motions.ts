@@ -252,6 +252,12 @@ export interface ApiVersionResults {
   rig_sources: Record<string, string[]>
   /** the desktop tester's at-a-glance numbers (backend views.glance); null unless the version is done with metrics */
   glance: ApiGlance | null
+  /** true when the version has its per-camera 2D points stored (GET .../points2d/) */
+  has_points2d: boolean
+  /** why it has none, in words for the page; null when it has them or is not finished */
+  points2d_reason: string | null
+  /** camera id (its video's file name) -> the recording whose video it is; a name two recordings share is left out */
+  video_cameras: Record<string, { recording: string; slot: number; label: string }>
 }
 
 /**
@@ -324,6 +330,30 @@ export async function checkVideos(motionUuid: string): Promise<ApiVideoCheck> {
 /** What one version's render printed so far, without server paths or tracebacks. */
 export async function getVersionLog(motionUuid: string, number: number, signal?: AbortSignal): Promise<ApiVersionLog> {
   return djangoJson<ApiVersionLog>(`${BASE}${motionUuid}/versions/${number}/log/`, { signal })
+}
+
+/**
+ * The per-camera 2D points of one finished version, parsed but not yet checked (points2d.ts checkPoints2dFile).
+ * Sent gzip-encoded; the browser unpacks it.
+ */
+export async function getVersionPoints2d(motionUuid: string, number: number, signal?: AbortSignal): Promise<unknown> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/points2d/`, { credentials: 'include', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError(SOMETHING_WENT_WRONG)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`HTTP ${response.status}`, response.status)
+  }
+  try {
+    return await response.json()
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError('the file the server sent is not valid JSON', response.status)
+  }
 }
 
 /** The results view's data for one version, whatever its status. Fails (404) for an unknown version or someone else's motion. */
