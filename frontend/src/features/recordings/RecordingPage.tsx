@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
+import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { StickFigure } from '@/components/ui/StickFigure'
 import { displayName } from '@/lib/auth'
-import { getRecording, recordingVideoUrl } from '@/lib/recordings'
+import { deleteRecording, getRecording, recordingVideoUrl } from '@/lib/recordings'
 import { isNotFound } from '@/lib/django'
 import type { Recording } from '@/types'
 import { PerformerPanel } from './PerformerPanel'
@@ -49,7 +50,9 @@ function formatFrameRate(fps: number | null | undefined) {
 export function RecordingPage() {
   const { recordingId } = useParams()
   const { user } = useAuth()
-  const { recordings, recordingsLoading, recordingsError, refreshRecordings } = useStudio()
+  const { recordings, recordingsLoading, recordingsError, refreshRecordings, refreshMotions } = useStudio()
+  const navigate = useNavigate()
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const isNew = recordingId === 'new'
   const found = isNew ? undefined : recordings.find((r) => r.id === recordingId)
   // Always fetch the recording itself: the studio list may be pending, failed, missing a recent upload,
@@ -237,8 +240,42 @@ export function RecordingPage() {
               {live ? `Stop · ${clock(elapsed)}` : 'Start recording'}
             </button>
           )}
+
+          {/* SPEC-wave2.md item 1; the server refuses while a motion with renders uses it, and says which */}
+          {recording && !isNew && (
+            <button
+              type="button"
+              className="btn btn--danger btn--sm"
+              style={{ marginTop: 16, alignSelf: 'flex-start' }}
+              onClick={() => setConfirmingDelete(true)}
+            >
+              Delete recording
+            </button>
+          )}
         </aside>
       </div>
+
+      {confirmingDelete && recording && (
+        <ConfirmDeleteDialog
+          title={`Delete "${recording.name || 'Untitled recording'}"?`}
+          confirmLabel="Delete recording"
+          onClose={() => setConfirmingDelete(false)}
+          onConfirm={async () => {
+            await deleteRecording(recording.id)
+            void refreshRecordings()
+            void refreshMotions()
+            navigate('/recordings', { replace: true })
+          }}
+        >
+          <p>The recording and its video go, which frees the space it takes on your plan. This can't be undone.</p>
+          {inMotions.length > 0 && (
+            <p style={{ marginTop: 8 }}>
+              It is also taken out of {inMotions.map((m) => `"${m.name}"`).join(', ')}. A motion that already has
+              versions keeps its recordings, so the delete is refused until those versions are deleted.
+            </p>
+          )}
+        </ConfirmDeleteDialog>
+      )}
     </div>
   )
 }

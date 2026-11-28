@@ -10,7 +10,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from rest_framework import generics
-from rest_framework.exceptions import NotFound, ParseError
+from rest_framework.exceptions import APIException, NotFound, ParseError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,12 +20,32 @@ from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 from . import points_files, quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
+from .website_words import website_words
 from .serializers import (
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
     MotionSerializer,
     StartRenderingSerializer,
 )
+
+
+class Conflict(APIException):
+    """409: the request clashes with the thing's current state (a render still going)."""
+
+    status_code = 409
+    default_detail = "This can't be done right now."
+
+
+ACTIVE = (MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING)
+
+
+def lock_user(user) -> None:
+    """
+    Holds the user's row until the transaction ends. Starting a render takes the same lock (StartRenderingView),
+    so a delete and a start for one user never pass their checks at the same time: a render can't start on a
+    motion or recording that is being deleted.
+    """
+    get_user_model().objects.select_for_update().get(pk=user.pk)
 
 
 class OwnMotionsMixin:
@@ -57,8 +77,12 @@ class MotionListCreateView(OwnMotionsMixin, generics.ListCreateAPIView):
         return context
 
 
-class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
-    """GET one of the logged-in user's motions, with its projects, cameras, performers and versions."""
+class MotionDetailView(OwnMotionsMixin, generics.RetrieveDestroyAPIView):
+    """
+    GET one of the logged-in user's motions, with its projects, cameras, performers and versions. DELETE it with
+    its renders (their stored files go too, signals.py); its recordings stay. Refused (409) while one of its
+    renders waits or runs: cancel it first.
+    """
 
     lookup_field = "uuid"
 
@@ -66,9 +90,20 @@ class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
         motion = super().get_object()
         # a render whose process died shows as failed, so the motion can render again, and a free slot
         # goes to the next render in line. The page polls this while a render waits or runs
-        start_next_renders()
+        if self.request.method == "GET":
+            start_next_renders()
 
         return motion
+
+    def destroy(self, request, *args, **kwargs):
+        with transaction.atomic():
+            lock_user(request.user)
+            motion = self.get_object()
+            if motion.versions.filter(status__in=ACTIVE).exists():
+                raise Conflict("A render of this motion is waiting or running. Cancel it first, then delete the motion.")
+            motion.delete()
+
+        return Response(status=204)
 
 
 class OneMotionMixin:
@@ -140,6 +175,24 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
             raise NotFound("This version has no skeleton yet.")
 
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
+
+
+class MotionVersionDetailView(OneMotionMixin, APIView):
+    """
+    DELETE one render (version) of the user's motion, whatever its result, with its stored files (signals.py).
+    Refused (409) while it waits or runs: cancel it first. Once a motion has no renders left, its recordings
+    can change again (MotionRecordingsSetSerializer). SPEC-wave2.md item 1.
+    """
+
+    def delete(self, request, motion_uuid, number):
+        with transaction.atomic():
+            lock_user(request.user)
+            version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+            if version.status in ACTIVE:
+                raise Conflict("This render is waiting or running. Cancel it first, then delete it.")
+            version.delete()
+
+        return Response(status=204)
 
 
 class MotionVersionLogView(OneMotionMixin, APIView):
@@ -360,7 +413,7 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "status": version.status,
             "stage": version.stage,
             "stage_label": version.get_stage_display() if version.stage else None,
-            "error": version.error,
+            "error": website_words(version.error),
             "fps": version.fps,
             "frame_count": version.frame_count,
             "duration_s": version.duration_s,

@@ -6,9 +6,10 @@ detector, so it takes seconds.
 """
 from __future__ import annotations
 
-import re
 import threading
 import time
+
+from .website_words import website_words
 
 # a check is about one motion's files; the same motion is checked once at a time (per server process)
 _running: set[int] = set()
@@ -28,11 +29,10 @@ def _note(level: str, text: str) -> dict:
 
 
 def _plain_reason(reason: str | None) -> str:
-    """The clap detector's reason without its command-line advice (sentences that name a --flag)."""
+    """The clap detector's reason with its command-line advice in website words (website_words.py)."""
     if not reason:
         return ""
-    sentences = re.split(r"(?<=[.;])\s+", reason.strip())
-    return " ".join(s for s in sentences if "--" not in s).strip()
+    return website_words(reason.strip())
 
 
 def _without_paths(text: str | None, data: dict) -> str | None:

@@ -7,6 +7,7 @@ from motionboxpro.apps.projects.models import Project, ProjectMotion
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
+from .website_words import website_words
 from .rendering import ERROR_LIMIT, LOG_TAIL_WINDOW, cap, fail_stale_renders, log_tail, path_replacements, remove_paths
 
 # Camera slots run 0 to 3, so a motion has at most four cameras (see MotionRecording.camera_slot)
@@ -154,7 +155,8 @@ class MotionSerializer(serializers.ModelSerializer):
                 if replacements is None:
                     replacements = path_replacements(v)
                 # renders saved before paths were removed (rendering.py) are cleaned here too
-                error = cap(remove_paths(v.error, replacements), ERROR_LIMIT)
+                # and the pipeline's command-line advice in website words (website_words.py)
+                error = cap(website_words(remove_paths(v.error, replacements)), ERROR_LIMIT)
                 if with_tail:
                     tail = log_tail(v.log_end or "", replacements)
             result.append(

@@ -71,6 +71,14 @@ export async function getRecording(uuid: string): Promise<Recording> {
   return toRecording(body)
 }
 
+/**
+ * Deletes one of the user's recordings with its video, which frees storage. It leaves the motions that use it;
+ * refused while a motion with renders uses it.
+ */
+export async function deleteRecording(uuid: string): Promise<void> {
+  await djangoJson(`${BASE}${uuid}/`, { method: 'DELETE' })
+}
+
 /** Uploads one video. Django creates the Recording for the logged-in user and returns it. */
 export async function uploadRecording(file: File): Promise<Recording> {
   const form = new FormData()

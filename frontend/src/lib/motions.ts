@@ -182,6 +182,16 @@ export async function createMotion(input: { name: string; projectId: string | nu
   return toMotion(body)
 }
 
+/** Deletes one of the user's motions with its renders; its recordings stay. Refused while a render waits or runs. */
+export async function deleteMotion(uuid: string): Promise<void> {
+  await djangoJson(`${BASE}${uuid}/`, { method: 'DELETE' })
+}
+
+/** Deletes one render (version) of a motion, whatever its result. Refused while it waits or runs. */
+export async function deleteVersion(motionUuid: string, number: number): Promise<void> {
+  await djangoJson(`${BASE}${motionUuid}/versions/${number}/`, { method: 'DELETE' })
+}
+
 /**
  * Renders the motion as a new version with the given pose model. Answers at once; the version's
  * status (queued, running, done or failed) says how the render is going.

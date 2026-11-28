@@ -38,6 +38,11 @@ export async function listProjects(): Promise<Project[]> {
   return body.map(toProject)
 }
 
+/** Deletes one of the user's projects. Its motions stay; they are only taken out of it. */
+export async function deleteProject(uuid: string): Promise<void> {
+  await djangoJson(`${BASE}${uuid}/`, { method: 'DELETE' })
+}
+
 /** Creates a project in the logged-in user's list. */
 export async function createProject(input: { name: string; category: string }): Promise<Project> {
   const body = await djangoJson<ApiProject>(BASE, { method: 'POST', body: JSON.stringify(input) })

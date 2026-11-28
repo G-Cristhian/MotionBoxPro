@@ -981,7 +981,8 @@ def _traceback_starts(line: str) -> bool:
 def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = LOG_TAIL_LINES,
              window: int | None = None) -> list[str]:
     """
-    The last lines the pipeline printed, for a failed version's details on the web. Python tracebacks are
+    The last lines the pipeline printed, for a failed version's details on the web, with its command-line advice
+    in website words (website_words.py). Python tracebacks are
     left out (they show the server's code and folders, and stay in the full log on the server); the error
     line that ends each one is kept, since it names the failure. A line rewritten with "\\r" (a progress
     counter) counts once, as a terminal shows it. Paths are removed as in remove_paths, and each line is cut
@@ -1019,7 +1020,10 @@ def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = 
             kept.append(line.rstrip())
 
     kept = kept[-limit:] if limit > 0 else []
-    return [cap(remove_paths(line, replacements), LINE_LIMIT, " … (line cut short)") for line in kept]
+    # the pipeline's command-line advice in website words (website_words.py)
+    from .website_words import website_words
+
+    return [cap(website_words(remove_paths(line, replacements)), LINE_LIMIT, " … (line cut short)") for line in kept]
 
 
 # the log panel (desktop port SPEC done check 6) reads this much of a log at most, from the end, and shows at

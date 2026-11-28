@@ -10,6 +10,11 @@ urlpatterns = [
     path("motions/<uuid:motion_uuid>/versions/", views.StartRenderingView.as_view(), name="motion_version_start"),
     path("motions/<uuid:motion_uuid>/check/", views.MotionCheckVideosView.as_view(), name="motion_check_videos"),
     path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/",
+        views.MotionVersionDetailView.as_view(),
+        name="motion_version_detail",
+    ),
+    path(
         "motions/<uuid:motion_uuid>/versions/<int:number>/bvh/",
         views.MotionVersionBvhView.as_view(),
         name="motion_version_bvh",

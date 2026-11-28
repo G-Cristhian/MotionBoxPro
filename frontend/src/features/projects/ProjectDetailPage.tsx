@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
+import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { MotionCard } from '@/components/ui/MotionCard'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
 import { PlusIcon } from '@/components/ui/Icons'
 import { motionsInProject } from '@/lib/motions'
+import { deleteProject } from '@/lib/projects'
 import './projects.css'
 
 export function ProjectDetailPage() {
   const { projectId } = useParams()
-  const { projects, motions, refreshMotions } = useStudio()
+  const { projects, motions, refreshMotions, reloadStudio } = useStudio()
+  const navigate = useNavigate()
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   // the cards show each motion's status, which may have changed since the list was loaded
   useEffect(() => {
     void refreshMotions()
@@ -48,10 +52,15 @@ export function ProjectDetailPage() {
             {project.category} · {projectMotions.length} {projectMotions.length === 1 ? 'motion' : 'motions'}
           </p>
         </div>
-        <button className="btn btn-project" onClick={() => setDialog(true)}>
-          <PlusIcon />
-          New motion
-        </button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button className="btn btn-project" onClick={() => setDialog(true)}>
+            <PlusIcon />
+            New motion
+          </button>
+          <button type="button" className="btn btn--danger btn--sm" onClick={() => setConfirmingDelete(true)}>
+            Delete project
+          </button>
+        </div>
       </div>
 
       {projectMotions.length === 0 ? (
@@ -65,6 +74,24 @@ export function ProjectDetailPage() {
       )}
 
       {dialog && <NewMotionDialog projectId={project.id} onClose={() => setDialog(false)} />}
+
+      {confirmingDelete && (
+        <ConfirmDeleteDialog
+          title={`Delete the project "${project.name}"?`}
+          confirmLabel="Delete project"
+          onClose={() => setConfirmingDelete(false)}
+          onConfirm={async () => {
+            await deleteProject(project.id)
+            navigate('/projects', { replace: true })
+            reloadStudio()
+          }}
+        >
+          <p>
+            The project goes. Its {projectMotions.length} {projectMotions.length === 1 ? 'motion stays' : 'motions stay'} in
+            Motions, with their recordings and versions. This can't be undone.
+          </p>
+        </ConfirmDeleteDialog>
+      )}
     </div>
   )
 }

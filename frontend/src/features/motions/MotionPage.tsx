@@ -1,11 +1,14 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import { useStudio } from '@/app/StudioProvider'
+import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   cancelRender,
+  deleteMotion,
+  deleteVersion,
   getMotion,
   getVersionResults,
   loadVersionBvh,
@@ -61,7 +64,10 @@ function waitingMessage(position: number) {
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
-  const { refreshRecordings } = useStudio()
+  const { refreshRecordings, refreshMotions } = useStudio()
+  const navigate = useNavigate()
+  // which delete is waiting for its confirmation (SPEC-wave2.md item 1)
+  const [confirming, setConfirming] = useState<'version' | 'motion' | null>(null)
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
   // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
@@ -455,6 +461,17 @@ export function MotionPage() {
           onSelect={setSelectedVersion}
           onNewVersion={showProcessing}
         />
+        {/* any render that is not waiting or running can go (SPEC-wave2.md item 1) */}
+        {current && current.status !== 'queued' && current.status !== 'running' && (
+          <button
+            type="button"
+            className="btn btn--danger btn--sm"
+            style={{ marginLeft: 8 }}
+            onClick={() => setConfirming('version')}
+          >
+            Delete v{current.number}
+          </button>
+        )}
       </div>
 
       <div className="ws">
@@ -605,6 +622,22 @@ export function MotionPage() {
               </>
             </div>
           </section>
+
+          <section>
+            <button
+              type="button"
+              className="btn btn--danger btn--sm"
+              disabled={busy}
+              onClick={() => setConfirming('motion')}
+            >
+              Delete motion
+            </button>
+            {busy && (
+              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 8 }}>
+                A render is waiting or running. Cancel it first to delete the motion.
+              </p>
+            )}
+          </section>
         </aside>
 
         {showResults && motionId && currentNumber !== undefined ? (
@@ -751,6 +784,48 @@ export function MotionPage() {
 
       {/* the run's log, closed until opened (desktop port SPEC done check 6) */}
       {motionId && <LogPanel motionId={motionId} version={current} />}
+
+      {confirming === 'version' && current && motionId && (
+        <ConfirmDeleteDialog
+          title={`Delete version ${current.number}?`}
+          confirmLabel={`Delete v${current.number}`}
+          onClose={() => setConfirming(null)}
+          onConfirm={async () => {
+            await deleteVersion(motionId, current.number)
+            setConfirming(null)
+            setSelectedVersion(null)
+            await reloadDetail('user')
+            // the motion cards show the motion's status
+            void refreshMotions()
+          }}
+        >
+          <p>
+            Version {current.number} ({current.status === 'done' ? 'finished' : current.status}) and all its results
+            go: the 3D motion, its quality data and its log. This can't be undone.
+          </p>
+          {versions.length === 1 && (
+            <p style={{ marginTop: 8 }}>It is this motion's only version, so its recordings can be changed again afterwards.</p>
+          )}
+        </ConfirmDeleteDialog>
+      )}
+
+      {confirming === 'motion' && motionId && (
+        <ConfirmDeleteDialog
+          title={`Delete the motion "${detail.name}"?`}
+          confirmLabel="Delete motion"
+          onClose={() => setConfirming(null)}
+          onConfirm={async () => {
+            await deleteMotion(motionId)
+            void refreshMotions()
+            navigate(detail.projects[0] ? `/projects/${detail.projects[0].uuid}` : '/motions', { replace: true })
+          }}
+        >
+          <p>
+            The motion and its {versions.length} {versions.length === 1 ? 'version' : 'versions'} go. Its recordings stay
+            in Recordings. This can't be undone.
+          </p>
+        </ConfirmDeleteDialog>
+      )}
 
       {performerFor && (
         <PerformerDialog
