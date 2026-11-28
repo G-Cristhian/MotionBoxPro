@@ -92,7 +92,9 @@ class ProgressReader:
     def _read(self, line: str) -> None:
         m = _PROGRESS.match(line)
         if m:
-            i = self._camera_of(m.group(1))
+            # the full path first: two recordings can share a file name in different folders (scan A-F1)
+            hit = self._camera_at(line[len("progress: detect "):], " ")
+            i = hit[0] if hit else self._camera_of(m.group(1))
             if i is not None:
                 c = self.cameras[i]
                 # a video that has finished or failed keeps its state; progress lines can lag behind

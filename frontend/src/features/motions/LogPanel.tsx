@@ -60,10 +60,41 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
     if (el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [lines])
 
+  // while open, the page keeps room above the panel, so a control reached with Tab is never hidden behind it
+  // (WCAG 2.2, 2.4.11 Focus Not Obscured; scan C-F10)
+  const panel = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (!open || !panel.current) return
+    const set = () => {
+      root.style.scrollPaddingBottom = `${(panel.current?.offsetHeight ?? 0) + 16}px`
+    }
+    set()
+    const observer = new ResizeObserver(set)
+    observer.observe(panel.current)
+    // a control that gets focus while already on screen is not scrolled by the browser, so one that would sit
+    // behind the panel is moved clear of it here
+    const onFocus = (e: FocusEvent) => {
+      const el = e.target as HTMLElement | null
+      const box = panel.current
+      if (!el || !box || box.contains(el)) return
+      // keyboard focus only (a click is on something the user can see), and never inside a dialog or menu
+      if (!el.matches(':focus-visible') || el.closest('[role="dialog"], [role="menu"], #modal-root')) return
+      const overlap = el.getBoundingClientRect().bottom - box.getBoundingClientRect().top
+      if (overlap > 0) window.scrollBy({ top: overlap + 16 })
+    }
+    document.addEventListener('focusin', onFocus)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('focusin', onFocus)
+      root.style.scrollPaddingBottom = ''
+    }
+  }, [open, lines])
+
   if (!version) return null
 
   return (
-    <section className={`logpanel${open ? ' logpanel--open' : ''}`} aria-label="Run log">
+    <section ref={panel} className={`logpanel${open ? ' logpanel--open' : ''}`} aria-label="Run log">
       <div className="logpanel__bar">
         <button
           type="button"

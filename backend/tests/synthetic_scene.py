@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from mocap_pipeline import config
-from mocap_pipeline.joints import JOINT_INDEX, NUM_JOINTS
+from mocap_pipeline.joints import JOINT_INDEX, MEDIAPIPE_JOINTS, NUM_JOINTS
 from mocap_pipeline.schemas import Camera, CameraRig, Keypoints2D, Pose3D
 from mocap_pipeline.stage2_reconstruct.calibrate import initial_intrinsics
 
@@ -203,27 +203,171 @@ def project(points, cam: Camera, width: int, height: int):
 
 @dataclass(frozen=True)
 class Noise:
-    """What stage 1 adds to perfect pixels."""
+    """
+    What stage 1 adds to perfect pixels.
+
+    The fields after outlier_px are the D-004 experiment's detector models
+    (tests/evaluate_triangulation_weighting.py). All are off by default, and
+    with them off observe() draws exactly what it always has. They draw from
+    their own random stream, so switching one on never moves today's noise,
+    outliers or dropouts.
+      spread_lognormal_sigma, occlusion_gain  uneven 2D error: each view's
+          pixel spread is pixel_sigma * lognormal(0, sigma) * (1 + gain * occlusion)
+      score_model  "uniform" (today: 0.85 to 1.0, unrelated to error),
+          "occlusion" (MediaPipe-like: follows the occlusion amount only) or
+          "spread" (RTMPose-like: follows the pixel spread to score_link,
+          0 = no relation, 1 = a perfect ranking; raw values above 1 clipped)
+      outlier_low_score  share of outliers whose score drops as if the
+          detector noticed (spread model only); the rest score like clean views
+      swap  fraction of visible left/right joints reported at the other
+          side's joint (left wrist where the right wrist is), confidently
+    """
     pixel_sigma: float = 0.0     # Gaussian noise, pixels
     dropout: float = 0.0         # fraction of visible joints lost (NaN, confidence 0)
     outlier: float = 0.0         # fraction of visible joints displaced by outlier_px, confidence kept
     outlier_px: float = 40.0
+    spread_lognormal_sigma: float = 0.0
+    occlusion_gain: float = 0.0
+    score_model: str = "uniform"
+    score_link: float = 0.7
+    outlier_low_score: float = 0.0
+    swap: float = 0.0
+
+    @property
+    def detector_model(self) -> bool:
+        """True when any of the D-004 options is on."""
+        return (self.spread_lognormal_sigma > 0 or self.occlusion_gain > 0 or self.score_model != "uniform"
+                or self.swap > 0)
 
 
-def observe(points3d, cam: Camera, width: int, height: int, noise: Noise, rng: np.random.Generator):
-    """Pixels and confidence (F, J, 2) / (F, J) for one camera."""
-    px, visible = project(points3d, cam, width, height)
-    confidence = np.where(visible, rng.uniform(0.85, 1.0, visible.shape), 0.0)
+# the other side's joint for every LEFT/RIGHT joint; midline joints (the nose) map to themselves
+def _mirror_name(name: str) -> str:
+    return name.replace("LEFT", "#").replace("RIGHT", "LEFT").replace("#", "RIGHT")
+
+
+MIRROR_JOINT = np.array([JOINT_INDEX[_mirror_name(n)] for n in MEDIAPIPE_JOINTS])
+_SIDE = np.array([1.0 if "LEFT" in n else -1.0 if "RIGHT" in n else 0.0 for n in MEDIAPIPE_JOINTS])
+
+# score model constants (assumptions bracketing the plausible range, not measurements; see the
+# D-004 plan, section 3): MediaPipe-like visibility for an unhidden view and how far full
+# occlusion lowers it; RTMPose-like mean and spread of the raw score
+_OCCLUSION_SCORE_TOP, _OCCLUSION_SCORE_DROP, _OCCLUSION_SCORE_NOISE = 0.95, 0.6, 0.05
+_SPREAD_SCORE_MEAN, _SPREAD_SCORE_SD = 0.85, 0.15
+_LOW_SCORE_Z = -3.0          # a low-scored outlier scores like a view 3 standard deviations worse
+
+
+def occlusion_amount(points3d, cam: Camera) -> np.ndarray:
+    """
+    (F, J) from 0 to 1: how far each joint is turned away from the camera.
+    A left-side joint counts as hidden by the amount the camera sees the
+    performer's right side, and the reverse; the nose is never hidden. The
+    performer's left is taken from the hips, so it turns with the body.
+    """
+    pts = np.asarray(points3d)
+    left = pts[:, JOINT_INDEX["LEFT_HIP"]] - pts[:, JOINT_INDEX["RIGHT_HIP"]]
+    pelvis = (pts[:, JOINT_INDEX["LEFT_HIP"]] + pts[:, JOINT_INDEX["RIGHT_HIP"]]) / 2
+    to_cam = camera_centre(cam) - pelvis
+    left[:, 1] = 0.0
+    to_cam[:, 1] = 0.0
+    seen_side = np.sum(left * to_cam, axis=1) / (np.linalg.norm(left, axis=1) * np.linalg.norm(to_cam, axis=1))
+    # seen_side > 0: the camera sees the performer's left, so right-side joints are hidden
+    return np.clip(-seen_side[:, None] * _SIDE[None, :], 0.0, 1.0)
+
+
+def observe(points3d, cam: Camera, width: int, height: int, noise: Noise, rng: np.random.Generator,
+            extra_rng: np.random.Generator | None = None, labels: dict | None = None):
+    """
+    Pixels and confidence (F, J, 2) / (F, J) for one camera.
+
+    extra_rng feeds the D-004 options (required when any is on). labels, if
+    given, is filled with (F, J) arrays describing what happened to each view:
+    visible, outlier, swap, dropout, occlusion, spread (pixels per axis),
+    spread_random (the lognormal factor alone) and outlier_low_score.
+    """
+    if not noise.detector_model:
+        px, visible = project(points3d, cam, width, height)
+        confidence = np.where(visible, rng.uniform(0.85, 1.0, visible.shape), 0.0)
+        hit = lost = np.zeros(visible.shape, dtype=bool)
+        if noise.pixel_sigma > 0:
+            px = px + rng.normal(0.0, noise.pixel_sigma, px.shape)
+        if noise.outlier > 0:
+            hit = visible & (rng.random(visible.shape) < noise.outlier)
+            angle = rng.uniform(0, 2 * np.pi, hit.sum())
+            px[hit] += noise.outlier_px * np.stack([np.cos(angle), np.sin(angle)], axis=-1)
+        if noise.dropout > 0:
+            lost = visible & (rng.random(visible.shape) < noise.dropout)
+            px[lost] = np.nan
+            confidence[lost] = 0.0
+        if labels is not None:
+            none = np.zeros(visible.shape)
+            labels.update(visible=visible, outlier=hit, swap=np.zeros_like(visible), dropout=lost,
+                          occlusion=none, spread=np.where(visible, noise.pixel_sigma, np.nan),
+                          spread_random=np.where(visible, 1.0, np.nan), outlier_low_score=np.zeros_like(visible))
+        return px, confidence
+
+    if extra_rng is None:
+        raise ValueError("the D-004 options need extra_rng (Scene passes one)")
+    exact, visible = project(points3d, cam, width, height)
+    shape = visible.shape
+
+    # every extra draw is made whichever options are on, in a fixed order, so the same seed gives the
+    # same spreads, swaps and score noise under every score model
+    lognormal = np.exp(extra_rng.normal(0.0, 1.0, shape) * noise.spread_lognormal_sigma)
+    swap_draw = extra_rng.random(shape)
+    score_noise = extra_rng.normal(0.0, 1.0, shape)
+    low_draw = extra_rng.random(shape)
+
+    occlusion = occlusion_amount(points3d, cam) if noise.occlusion_gain > 0 or noise.score_model == "occlusion" \
+        else np.zeros(shape)
+    spread = noise.pixel_sigma * lognormal * (1.0 + noise.occlusion_gain * occlusion)
+
+    # left/right swaps: the view reports the other side's joint, where that joint is visible
+    swap = visible & (swap_draw < noise.swap) & (MIRROR_JOINT[None, :] != np.arange(shape[1])[None, :])
+    swap &= visible[:, MIRROR_JOINT]
+    px = exact.copy()
+    f, j = np.nonzero(swap)
+    px[f, j] = exact[f, MIRROR_JOINT[j]]
+
+    # today's draws, in today's order, from today's stream
+    confidence = np.where(visible, rng.uniform(0.85, 1.0, shape), 0.0)
+    hit = lost = np.zeros(shape, dtype=bool)
     if noise.pixel_sigma > 0:
-        px = px + rng.normal(0.0, noise.pixel_sigma, px.shape)
+        px = px + rng.normal(0.0, 1.0, px.shape) * spread[..., None]
     if noise.outlier > 0:
-        hit = visible & (rng.random(visible.shape) < noise.outlier)
+        hit = visible & (rng.random(shape) < noise.outlier)
         angle = rng.uniform(0, 2 * np.pi, hit.sum())
         px[hit] += noise.outlier_px * np.stack([np.cos(angle), np.sin(angle)], axis=-1)
     if noise.dropout > 0:
-        lost = visible & (rng.random(visible.shape) < noise.dropout)
-        px[lost] = np.nan
-        confidence[lost] = 0.0
+        lost = visible & (rng.random(shape) < noise.dropout)
+
+    # the score; outliers and swaps are mistakes the detector does not see, so they score like a
+    # clean view with no occlusion
+    looks_clean = hit | swap
+    low = hit & (low_draw < noise.outlier_low_score) if noise.score_model == "spread" else np.zeros(shape, dtype=bool)
+    if noise.score_model == "occlusion":
+        occ_seen = np.where(looks_clean, 0.0, occlusion)
+        raw = _OCCLUSION_SCORE_TOP - _OCCLUSION_SCORE_DROP * occ_seen + _OCCLUSION_SCORE_NOISE * score_noise
+        confidence = np.where(visible, np.clip(raw, 0.0, 1.0), 0.0)
+    elif noise.score_model == "spread":
+        # quality: how many lognormal standard deviations the view's spread sits below the base
+        # spread, on one fixed scale for every phone, so a phone that sees mostly hidden joints
+        # scores lower than one that sees them clearly (higher is better)
+        log_spread = np.log(np.where(looks_clean, noise.pixel_sigma * lognormal, spread))
+        scale = noise.spread_lognormal_sigma if noise.spread_lognormal_sigma > 0 else 1.0
+        quality = -(log_spread - np.log(noise.pixel_sigma)) / scale if noise.pixel_sigma > 0 else np.zeros(shape)
+        quality = np.where(low, _LOW_SCORE_Z, quality)
+        link = noise.score_link
+        latent = link * quality + np.sqrt(max(0.0, 1.0 - link ** 2)) * score_noise
+        confidence = np.where(visible, np.clip(_SPREAD_SCORE_MEAN + _SPREAD_SCORE_SD * latent, 0.0, 1.0), 0.0)
+    elif noise.score_model != "uniform":
+        raise ValueError(f"unknown score_model {noise.score_model!r}")
+
+    px[lost] = np.nan
+    confidence[lost] = 0.0
+    if labels is not None:
+        labels.update(visible=visible, outlier=hit, swap=swap, dropout=lost, occlusion=occlusion,
+                      spread=np.where(visible, spread, np.nan), spread_random=np.where(visible, lognormal, np.nan),
+                      outlier_low_score=low)
     return px, confidence
 
 
@@ -237,7 +381,7 @@ def _per_camera(value, n):
 class Scene:
     """Performer + phones. Camera 0 is the first angle, as in the pipeline."""
     angles_deg: tuple = (0.0, -60.0, 60.0)      # around the performer, 0 = straight ahead
-    distance_m: float = 4.0
+    distance_m: float | tuple = 4.0              # one value or one per camera
     camera_height_m: float = 1.3
     aim: tuple = (0.0, 0.9, 0.0)
     hfov_deg: float | tuple = 65.0               # one value or one per camera
@@ -256,9 +400,10 @@ class Scene:
     def rig(self) -> CameraRig:
         """The true cameras, in the pipeline's world frame (metric)."""
         cams = []
-        for i, (a, hfov) in enumerate(zip(self.angles_deg, _per_camera(self.hfov_deg, self.n_cameras))):
+        for i, (a, hfov, d) in enumerate(zip(self.angles_deg, _per_camera(self.hfov_deg, self.n_cameras),
+                                             _per_camera(self.distance_m, self.n_cameras))):
             a = np.radians(a)
-            position = (self.distance_m * np.sin(a), self.camera_height_m, self.distance_m * np.cos(a))
+            position = (d * np.sin(a), self.camera_height_m, d * np.cos(a))
             cams.append(look_at_camera(f"cam{i}", position, self.aim, initial_intrinsics(self.width, self.height, hfov)))
         return CameraRig(cameras=cams, reprojection_error_px={c.camera_id: 0.0 for c in cams}, is_metric=True)
 
@@ -276,13 +421,18 @@ class Scene:
     def _rng(self, camera_index: int) -> np.random.Generator:
         return np.random.default_rng(self.seed * 1000 + camera_index)
 
+    def _extra_rng(self, camera_index: int) -> np.random.Generator:
+        """The D-004 options' own stream, separate from _rng so today's draws never move."""
+        return np.random.default_rng([self.seed * 1000 + camera_index, 4])
+
     def synced_keypoints(self, video_dir: str = "") -> list[Keypoints2D]:
         """Keypoints already on the shared timeline, as if sync had run (bypasses stage 2a)."""
         times = self.common_times()
         pts3 = self.truth(times)
         out = []
         for i, cam in enumerate(self.rig().cameras):
-            px, conf = observe(pts3, cam, self.width, self.height, self.noise, self._rng(i))
+            px, conf = observe(pts3, cam, self.width, self.height, self.noise, self._rng(i),
+                                 extra_rng=self._extra_rng(i))
             out.append(Keypoints2D(camera_id=cam.camera_id, video_path=str(Path(video_dir) / f"{cam.camera_id}.mp4"),
                                    width=self.width, height=self.height, fps=config.TARGET_FPS,
                                    timestamps=times.copy(), points=px, confidence=conf))
@@ -300,7 +450,8 @@ class Scene:
         for i, cam in enumerate(self.rig().cameras):
             fps, clap = fps_list[i], clap_list[i]
             world_times = np.arange(-clap, self.routine.duration - 1e-9, 1.0 / fps)
-            px, conf = observe(self.truth(world_times), cam, self.width, self.height, self.noise, self._rng(i))
+            px, conf = observe(self.truth(world_times), cam, self.width, self.height, self.noise, self._rng(i),
+                                 extra_rng=self._extra_rng(i))
             out.append(Keypoints2D(camera_id=cam.camera_id, video_path=str(Path(video_dir) / f"{cam.camera_id}.mp4"),
                                    width=self.width, height=self.height, fps=fps,
                                    timestamps=world_times + clap, points=px, confidence=conf))

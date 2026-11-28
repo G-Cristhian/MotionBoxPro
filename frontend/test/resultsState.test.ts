@@ -72,3 +72,7 @@ test('a poll that fails because the take is gone or the login ended stops pollin
   assert.equal(pollFailureIsFinal(502), false)
   assert.equal(pollFailureIsFinal(0), false)
 })
+
+test('a cancelled version says so, not "unknown status" (scan of 2026-11-28, A-F3 and C-F5)', () => {
+  assert.deepEqual(viewState({ kind: 'loaded', versions: [version(4, 'cancelled')] }, '4'), { kind: 'cancelled' })
+})

@@ -134,6 +134,8 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
 
     def get(self, request, motion_uuid, number):
         version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        if version.status == MotionVersion.Status.CANCELLED:
+            raise NotFound("This render was cancelled, so it has no skeleton.")
         if version.status != MotionVersion.Status.DONE:
             raise NotFound("This version has no skeleton yet.")
 
@@ -489,6 +491,8 @@ class MotionVersionExportView(OneMotionMixin, APIView):
         version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
         if version.status == MotionVersion.Status.FAILED:
             raise NotFound("This version failed, so it has nothing to export.")
+        if version.status == MotionVersion.Status.CANCELLED:
+            raise NotFound("This render was cancelled, so it has nothing to export.")
         if version.status != MotionVersion.Status.DONE:
             raise NotFound("This version is still processing; it can be exported once it is done.")
 

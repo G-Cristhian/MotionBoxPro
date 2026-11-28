@@ -67,6 +67,22 @@ export function spikeBins(series: WorstSeries, columns: number): SpikeBin[] {
   return bins
 }
 
+/**
+ * Where column `i` of `columns` sits across a graph `width` pixels wide, and how wide it is: the columns always
+ * fill the whole width, so a short take's spikes line up with the playhead (scan of 2026-11-28, C-F1).
+ */
+export function columnBox(i: number, columns: number, width: number): { x: number; w: number } {
+  if (columns <= 0) return { x: 0, w: 0 }
+  const w = width / columns
+  return { x: i * w, w }
+}
+
+/** The column under a point `x` pixels across, inside 0 to columns - 1. */
+export function columnAt(x: number, width: number, columns: number): number {
+  if (columns <= 0 || width <= 0) return 0
+  return Math.min(columns - 1, Math.max(0, Math.floor((x / width) * columns)))
+}
+
 /** The frame under a point `x` pixels across a graph `width` pixels wide, inside 0 to frames - 1. */
 export function frameAtX(x: number, width: number, frames: number): number {
   if (frames <= 0 || width <= 0) return 0

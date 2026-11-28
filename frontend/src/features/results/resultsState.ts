@@ -23,6 +23,7 @@ export type ViewState =
   | { kind: 'processing'; status: 'queued' | 'running' }
   | { kind: 'failed'; error: string }
   | { kind: 'ready'; number: number }
+  | { kind: 'cancelled' }
 
 /**
  * The state of the version named in the address (`numberParam`, as the route gives it). Someone
@@ -46,6 +47,7 @@ export function viewState(load: MotionLoad, numberParam: string | undefined): Vi
   if (version.status === 'queued' || version.status === 'running') return { kind: 'processing', status: version.status }
   if (version.status === 'failed') return { kind: 'failed', error: version.error || 'No reason was recorded.' }
   if (version.status === 'done') return { kind: 'ready', number }
+  if (version.status === 'cancelled') return { kind: 'cancelled' }
   return { kind: 'error', message: `This version has an unknown status: ${version.status}` }
 }
 

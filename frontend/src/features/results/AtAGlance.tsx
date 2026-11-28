@@ -5,7 +5,19 @@ import type { ApiGlance } from './glance'
  * The desktop tester's "at a glance" numbers for a version (desktop port SPEC done check 12), each with
  * its grade in words and its rule on hover or focus, so colour is never the only signal.
  */
-export function AtAGlance({ glance, loading }: { glance: ApiGlance | null; loading: boolean }) {
+export function AtAGlance({
+  glance,
+  loading,
+  failed = false,
+  onRetry,
+  retrying = false,
+}: {
+  glance: ApiGlance | null
+  loading: boolean
+  failed?: boolean
+  onRetry?: () => void
+  retrying?: boolean
+}) {
   return (
     <section className="glance" aria-labelledby="glance-title">
       <h2 id="glance-title" className="eyebrow">
@@ -29,9 +41,20 @@ export function AtAGlance({ glance, loading }: { glance: ApiGlance | null; loadi
           ))}
         </dl>
       ) : (
-        <p className="results__muted" role="status">
-          {loading ? 'Loading the numbers…' : 'This version has no measurements to show.'}
-        </p>
+        <div className="results__muted" role="status">
+          <p>
+            {loading
+              ? 'Loading the numbers…'
+              : failed
+                ? 'The numbers could not be loaded.'
+                : 'This version has no measurements to show.'}
+          </p>
+          {failed && onRetry && (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={onRetry} disabled={retrying}>
+              {retrying ? 'Trying…' : 'Try again'}
+            </button>
+          )}
+        </div>
       )}
     </section>
   )

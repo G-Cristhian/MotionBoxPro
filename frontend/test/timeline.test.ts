@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Q } from '../src/features/results/quality.ts'
 import type { QualityClass, QualityTable } from '../src/features/results/quality.ts'
-import { frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from '../src/features/results/timeline.ts'
+import { columnAt, columnBox, frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from '../src/features/results/timeline.ts'
 
 /** A table from rows of [class, error] per joint per frame. */
 function fakeTable(frames: [QualityClass, number | null][][]): QualityTable {
@@ -81,4 +81,17 @@ test('the top follows most of the take, not its wildest frame, and snaps to a ro
   assert.equal(scaleTop(series(take), 10), 50)
   // a clean take still shows the bad line well below the top
   assert.equal(scaleTop(series([1, 2, 2, 3]), 10), 30)
+})
+
+test('a short take fills the whole graph, so its spikes, the playhead and clicks agree (scan C-F1)', () => {
+  // 150 frames on a 700 px graph: the spikes used to end at x = 300 while the playhead spanned 700 px
+  const frames = 150
+  const width = 700
+  const bins = spikeBins(worstSeries(fakeTable(Array.from({ length: frames }, () => [[G, 1]])), 1), Math.floor(width / 2))
+  assert.equal(bins.length, frames)
+  const last = columnBox(bins.length - 1, bins.length, width)
+  assert.ok(Math.abs(last.x + last.w - width) < 1e-9)
+  // the playhead for frame 75 is drawn at (75 + 0.5) / 150 of the width; the column under it is frame 75's
+  const playheadX = ((75 + 0.5) / frames) * width
+  assert.equal(bins[columnAt(playheadX, width, bins.length)].frame, 75)
 })

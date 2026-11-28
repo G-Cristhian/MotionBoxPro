@@ -49,6 +49,10 @@ _live: dict = {}
 # meets the stopped workers' errors, saves no result over "cancelled"; and set by the main thread when it is done
 _cancelling = threading.Event()
 _main_done = threading.Event()
+# set by the main thread once it is saving its result: from then on a cancel is too late. _decision decides
+# between the two, so exactly one of "cancelled" (heartbeat) and the render's own result is ever saved
+_finishing = threading.Event()
+_decision = threading.Lock()
 # how long a cancelled render's main thread gets to unwind (removing its temporary folder) before its process is
 # ended from the heartbeat thread; long enough for an error from the stopped workers to travel back
 CANCEL_GRACE_SECONDS = 3
@@ -317,6 +321,7 @@ def render_version(version_pk: int, report=None) -> None:
     log = LiveLog()
     _cancelling.clear()
     _main_done.clear()
+    _finishing.clear()
     # each server path a message may hold, and what the person sees instead; filled once the version is read
     replacements: dict[str, str] = {}
     version = None
@@ -358,7 +363,7 @@ def render_version(version_pk: int, report=None) -> None:
                 # before the outputs: keeping the quality file adds its notes to them (_keep_quality_file)
                 _keep_metrics(version, folder, log)
             _keep_outputs(version, folder)
-        if _cancelling.is_set():
+        if not _claim_result():
             return  # cancelled while it finished: the heartbeat has saved "cancelled"
         version.log = log.getvalue()
         _keep_progress(version, reader, replacements)
@@ -366,7 +371,7 @@ def render_version(version_pk: int, report=None) -> None:
     except SystemExit as error:
         # the pipeline stops this way when it knows what is wrong; its message is the reason, and goes in the
         # log too, so the web's "Details" ends with it
-        if _cancelling.is_set():
+        if not _claim_result():
             return  # the stopped workers' error, not a failure: the heartbeat has saved "cancelled"
         log.write(f"\n{describe_error(error)}\n")
         _keep_progress(version, reader, replacements)
@@ -374,7 +379,7 @@ def render_version(version_pk: int, report=None) -> None:
     except BaseException as error:
         # anything else, a bug or an interrupt included: keep the traceback in the log, which stays on the
         # server; on its own line, so the web's "Details" can leave it out
-        if _cancelling.is_set() and isinstance(error, Exception):
+        if isinstance(error, Exception) and not _claim_result():
             return  # the stopped workers' error, not a failure: the heartbeat has saved "cancelled"
         log.write("\n" + traceback.format_exc())
         _keep_progress(version, reader, replacements)
@@ -388,6 +393,18 @@ def render_version(version_pk: int, report=None) -> None:
         if heartbeat is not None:
             heartbeat.join()
         _live.pop(version_pk, None)
+
+
+def _claim_result() -> bool:
+    """
+    The main thread, about to save its result (done or failed): True if it may, after which a cancel is too late
+    and the heartbeat leaves the version alone; False if the render is being cancelled (scan A-F2).
+    """
+    with _decision:
+        if _cancelling.is_set():
+            return False
+        _finishing.set()
+        return True
 
 
 def _keep_progress(version, reader, replacements: dict[str, str]) -> None:
@@ -507,8 +524,12 @@ def _stop_for_cancel(version_pk: int) -> None:
 
     from motionboxpro.apps.motions.models import MotionVersion
 
-    # from now on the main thread saves no result (render_version)
-    _cancelling.set()
+    # from now on the main thread saves no result (render_version); unless it is already saving one, in which case
+    # the cancel came too late and the render's own result stands (the page then shows it)
+    with _decision:
+        if _finishing.is_set():
+            return
+        _cancelling.set()
     now = timezone.now()
     fields = {"status": MotionVersion.Status.CANCELLED, "error": "", "finished_at": now, "updated_at": now}
     live = _live.get(version_pk)

@@ -1,9 +1,10 @@
 /** The page: pick videos, check them, run, watch the bar, then play the result and read the numbers. */
+import { comparisonRows, comparisonSummary } from '../shared/comparison'
 import { parseClapTimes } from '../shared/clapTimes'
 import { metricSections, summarise, type RunSummary } from '../shared/metrics'
 import { errorText } from '../shared/errors'
 import { videosAfterStop } from '../shared/progress'
-import type { Backend, CheckResult, Progress, RunOptions, Smoother, VideoFile } from '../shared/types'
+import type { Backend, CheckResult, ComparisonReport, Progress, RunOptions, Smoother, VideoFile } from '../shared/types'
 import { BvhViewer } from './viewer'
 
 const backend: Backend = (window as unknown as { backend?: Backend }).backend ?? (await import('./mock')).mock
@@ -39,6 +40,14 @@ const metricsBox = $('metrics')
 const runsBox = $('runs-box')
 const runsTable = $<HTMLTableElement>('runs')
 const rerunButton = $<HTMLButtonElement>('rerun-smoother')
+const compareButton = $<HTMLButtonElement>('compare')
+const compareBox = $('compare-box')
+const compareStatus = $('compare-status')
+const compareTable = $<HTMLTableElement>('compare-table')
+const comparePhones = $<HTMLDetailsElement>('compare-phones')
+const comparePerPhone = $<HTMLTableElement>('compare-per-phone')
+const compareNotes = $<HTMLUListElement>('compare-notes')
+const againButton = $<HTMLButtonElement>('again')
 const RERUN_LABEL = rerunButton.textContent ?? ''
 const READ_FAILED = "Could not read the take's folder (see the message at the top)."
 const THRESHOLD_RANGE = 'The clap threshold must be above 0 and at most 10.'
@@ -600,6 +609,8 @@ async function startRun(options: RunOptions): Promise<void> {
     showProgress(latestProgress)
     $<HTMLButtonElement>('cancel').disabled = false
     lastOptions = options
+    clearComparison()
+    compareButton.disabled = true
     offLog = backend.onLog(appendLog)
     offProgress = backend.onProgress(showProgress)
     result = await backend.run(options)
@@ -637,6 +648,7 @@ async function startRun(options: RunOptions): Promise<void> {
     $<HTMLDetailsElement>('log-box').open = true
     metricsBox.replaceChildren()
     rerunButton.disabled = true
+    compareButton.disabled = true
     return
   }
   showProgress({ ...currentProgress(), stage: 'done', fraction: 1, detail: 'Finished' })
@@ -694,6 +706,8 @@ function showTakeResult(visible: boolean): void {
 async function showResult(bvhPath?: string, metricsPath?: string, note?: string): Promise<void> {
   preview.hidden = false
   rerunButton.disabled = false
+  // the run's out3d.json and calibration.json are there: the comparison can redo its 3D step
+  compareButton.disabled = false
   // a note (a Cancel after the skeleton was saved) is not a failure: plain text, not red
   resultError.classList.toggle('note', Boolean(note))
   resultError.textContent = note ?? ''
@@ -828,6 +842,8 @@ rerunButton.addEventListener('click', async () => {
   const dir = lastRunDir
   const files = lastRunFiles
   rerunButton.disabled = true
+  // a comparison started during the read would make the rerun that follows fail beside it
+  compareButton.disabled = true
   rerunButton.textContent = 'Reading the folder…'
   let changed: string[]
   try {
@@ -845,6 +861,7 @@ rerunButton.addEventListener('click', async () => {
     if (seq === runSeq) {
       rerunButton.textContent = RERUN_LABEL
       rerunButton.disabled = false
+      compareButton.disabled = false
     }
   }
   // "Run another take" was pressed while the folder was read: the user left this result, so the Rerun is
@@ -865,6 +882,127 @@ rerunButton.addEventListener('click', async () => {
   updateHeightNote()
   viewer?.pause()
   void startRun(options)
+})
+
+// ---- 3b. triangulation methods (D-004) ---------------------------------------------------------
+
+function clearComparison(): void {
+  compareBox.hidden = true
+  compareStatus.textContent = ''
+  compareStatus.className = 'compare-status'
+  compareTable.hidden = true
+  compareTable.replaceChildren()
+  comparePhones.hidden = true
+  comparePerPhone.replaceChildren()
+  compareNotes.replaceChildren()
+}
+
+function cell(tag: 'td' | 'th', text: string, className = ''): HTMLTableCellElement {
+  const c = document.createElement(tag)
+  c.textContent = text
+  if (className) c.className = className
+  return c
+}
+
+function headRow(titles: string[]): HTMLTableRowElement {
+  const tr = document.createElement('tr')
+  for (const t of titles) {
+    const th = cell('th', t)
+    th.scope = 'col'
+    tr.append(th)
+  }
+  return tr
+}
+
+function renderComparison(report: ComparisonReport): void {
+  compareStatus.className = 'compare-status'
+  compareStatus.textContent = comparisonSummary(report)
+  compareTable.replaceChildren()
+  const caption = document.createElement('caption')
+  caption.className = 'muted small'
+  caption.textContent = `Today’s method against C, ${report.cameras.length} phones, ${report.frames} frames`
+  compareTable.append(caption, headRow(['Score', 'Today', 'C', 'C − today', 'Range across the take (95%)', 'Result']))
+  for (const row of comparisonRows(report)) {
+    const tr = document.createElement('tr')
+    const label = cell('td', `${row.label} (${row.unit})`)
+    const hint = document.createElement('span')
+    hint.className = 'hint'
+    hint.textContent = row.hint
+    label.append(hint)
+    tr.append(label, cell('td', row.today), cell('td', row.c), cell('td', row.difference), cell('td', row.range || '–'), cell('td', row.verdict, row.tone))
+    compareTable.append(tr)
+  }
+  compareTable.hidden = false
+
+  comparePerPhone.replaceChildren()
+  if (report.heldOut.available && report.heldOut.perCamera.length) {
+    comparePerPhone.append(headRow(['Phone hidden', 'Today (px)', 'C (px)', 'Joints compared']))
+    for (const p of report.heldOut.perCamera) {
+      const tr = document.createElement('tr')
+      tr.append(cell('td', p.camera), cell('td', p.A?.toFixed(2) ?? '–'), cell('td', p.C?.toFixed(2) ?? '–'), cell('td', String(p.points)))
+      comparePerPhone.append(tr)
+    }
+    comparePhones.hidden = false
+  } else {
+    comparePhones.hidden = true
+  }
+
+  compareNotes.replaceChildren()
+  for (const note of report.notes) {
+    const li = document.createElement('li')
+    li.textContent = note
+    compareNotes.append(li)
+  }
+}
+
+function showCompareError(message: string): void {
+  compareTable.hidden = true
+  comparePhones.hidden = true
+  compareNotes.replaceChildren()
+  compareStatus.className = 'compare-status error'
+  compareStatus.textContent = `The comparison could not run: ${message}`
+}
+
+let comparingNow = false
+
+compareButton.addEventListener('click', async () => {
+  if (comparingNow) {
+    // the same button cancels; it stays enabled so the keyboard focus stays on it
+    if (compareButton.textContent === 'Cancelling…') return
+    compareButton.textContent = 'Cancelling…'
+    void backend.cancelComparison()
+    return
+  }
+  if (!lastOptions) return
+  const { outDir: dir, smoother } = lastOptions
+  comparingNow = true
+  clearComparison()
+  compareBox.hidden = false
+  compareStatus.textContent = 'Comparing… (about 20 seconds per minute of video; the log above shows each step)'
+  rerunButton.disabled = true
+  againButton.disabled = true
+  compareButton.textContent = 'Cancel comparison'
+  const offLog = backend.onLog(appendLog)
+  try {
+    const result = await backend.compareTriangulation(dir, smoother)
+    if (result.ok && result.report) renderComparison(result.report)
+    else if (result.error === 'Cancelled') {
+      compareStatus.className = 'compare-status'
+      // a comparison Windows could not stop for sure comes first: the person should check Task Manager
+      compareStatus.textContent =
+        (result.stopWarning ? `${result.stopWarning}\n\n` : '') +
+        'Comparison cancelled. Nothing was changed; press the button to run it again.'
+    } else showCompareError(result.error ?? 'no reason given; the log above has the details')
+  } catch (e) {
+    showCompareError(e instanceof Error ? e.message : String(e))
+  } finally {
+    offLog()
+    comparingNow = false
+    compareButton.textContent = 'Compare triangulation methods'
+    compareButton.disabled = false
+    rerunButton.disabled = false
+    againButton.disabled = false
+  }
 })
 
 playButton.addEventListener('click', () => {
@@ -891,7 +1029,7 @@ $('open-folder').addEventListener('click', () => {
   if (lastOptions) void backend.openFolder(lastOptions.outDir)
 })
 
-$('again').addEventListener('click', () => {
+againButton.addEventListener('click', () => {
   runSeq++ // a Rerun still reading its folder is dropped
   viewer?.pause()
   preview.hidden = true

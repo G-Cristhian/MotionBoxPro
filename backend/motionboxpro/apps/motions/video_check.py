@@ -60,24 +60,39 @@ LENS_WORDS = {
 }
 
 
-def words(data: dict, names: list[str], window_s: float) -> dict:
-    """check_data's answer in the website's words. `names` are the recordings' names, in camera order."""
+def words(data: dict, names: list[str], window_s: float, slots: list[int] | None = None) -> dict:
+    """
+    check_data's answer in the website's words. `names` are the recordings' names and `slots` their camera slots,
+    in camera order; a slot is the number the page shows (Cam slot + 1), which can have gaps after a recording was
+    taken out of the motion, so it is sent, not worked out from the position.
+    """
     signal = data["signal"]
     sound = "chirp" if signal == "chirp" else "clap"
+    slots = slots if slots is not None else list(range(len(data["videos"])))
+
+    def label(i: int) -> str:
+        if i >= len(data["videos"]):
+            return "one video"
+        name = names[i] if i < len(names) and names[i] else data["videos"][i]["name"]
+        return f"Cam {slots[i] + 1} · {name}"
+
     videos = []
-    for slot, (v, name) in enumerate(zip(data["videos"], names)):
+    for i, (v, name) in enumerate(zip(data["videos"], names)):
+        slot = slots[i]
         notes = []
         entry = {"slot": slot, "name": name or v["name"], "file": v["name"], "readable": v["readable"],
                  "width": v.get("width"), "height": v.get("height"), "fps": v.get("fps"),
                  "duration_s": v.get("duration_s"), "clap_s": v.get("clap_s"), "lens": None, "notes": notes}
         videos.append(entry)
         if not v["readable"]:
-            notes.append(_note(PROBLEM, "This file can't be opened as a video. Upload the original file from the "
-                                        "phone again."))
+            notes.append(_note(PROBLEM, "This video's picture can't be read on the server (the file may be damaged or "
+                                        "in a format it can't decode). Upload the original file from the phone again."
+                               if v.get("no_picture") else
+                               "This file can't be opened as a video. Upload the original file from the phone again."))
             continue
         lens = v["lens"]
         if lens["focal_35mm"]:
-            entry["lens"] = f"{lens['model']}, {lens['focal_35mm']:g} mm lens"
+            entry["lens"] = f"{lens['model'] or 'iPhone'}, {lens['focal_35mm']:g} mm lens"
         if lens["issue"] in LENS_WORDS:
             # a phone that is not an iPhone writes no lens data: said, not counted (the command line says it too)
             notes.append(_note(INFO if lens["issue"] == "not_iphone" else WARNING, LENS_WORDS[lens["issue"]]))
@@ -86,7 +101,15 @@ def words(data: dict, names: list[str], window_s: float) -> dict:
         if v["low_fps"]:
             notes.append(_note(WARNING, f"Recorded at {v['fps']:.0f} frames per second. Fast movement tracks better "
                                         "at 60 or 120: set the camera to 60 or 120 fps."))
-        if v["clap_s"] is None:
+        reason = v["clap_reason"] or ""
+        if v["clap_s"] is None and ("has no audio track" in reason or "audio track is empty" in reason):
+            notes.append(_note(PROBLEM, "This video has no sound, so its clap can't be heard and it can't be matched "
+                                        "in time with the others. Upload the original file from the phone (an exported "
+                                        "or edited copy may have lost its sound), or record again with the microphone on."))
+        elif v["clap_s"] is None and "the sound could not be read" in reason:
+            notes.append(_note(PROBLEM, "This video's sound can't be read on the server (the file may be damaged), so "
+                                        "its clap can't be found. Upload the original file from the phone again."))
+        elif v["clap_s"] is None:
             detail = _plain_reason(_without_paths(v["clap_reason"], data))
             notes.append(_note(PROBLEM, f"No {sound} found in the first {window_s:.0f} seconds, so this video can't be "
                                         f"matched in time with the others. Record again and "
@@ -115,6 +138,15 @@ def words(data: dict, names: list[str], window_s: float) -> dict:
         together.append(_note(WARNING, f"The videos' lengths differ by {across['length_spread_s']:.0f} seconds. Was "
                                        "one phone started late or stopped early? The render uses only the time all "
                                        "phones recorded."))
+    paths = [v["path"] for v in data["videos"]]
+    for path, ms in across.get("disagreements", []):
+        # the pipeline keeps this camera's own clap; if it took the wrong sound, its joints land at the wrong moments
+        i = paths.index(path) if path in paths else len(paths)
+        together.append(_note(WARNING, f"The {sound} in {label(i)} does not line up with the one in {label(0)}: "
+                                       f"matching them moves it {abs(ms):.0f} ms, too far to trust. The render keeps "
+                                       f"the {sound} it found, so if that was the wrong sound, this camera's joints will "
+                                       f"be out of step. Record again with one clear {sound}, with no other loud "
+                                       f"sound just after it."))
     if across["cross_check_error"]:
         together.append(_note(WARNING, f"The {sound}s could not be matched across the cameras: "
                                        f"{_plain_reason(_without_paths(across['cross_check_error'], data))}"))
@@ -149,9 +181,10 @@ def check_motion(motion) -> dict:
         links = list(motion.motion_recordings.select_related("recording").order_by("camera_slot"))
         paths = [link.recording.video.path for link in links]
         names = [link.recording.name for link in links]
+        slots = [link.camera_slot for link in links]
         started = time.perf_counter()
         data = check_data(paths)
-        result = words(data, names, config.CLAP_SEARCH_WINDOW_S)
+        result = words(data, names, config.CLAP_SEARCH_WINDOW_S, slots)
         result["seconds"] = round(time.perf_counter() - started, 1)
         return result
     finally:

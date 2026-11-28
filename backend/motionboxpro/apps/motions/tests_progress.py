@@ -90,6 +90,16 @@ class ProgressReaderTests(SimpleTestCase):
         ])
         self.assertEqual(reader.stage, "detecting")
 
+    def test_two_videos_with_the_same_file_name_each_count_their_own_frames(self):
+        # scan A-F1: uploads keep their own name, each in its own folder
+        same = ["/srv/media/recording/a1/video.mp4", "/srv/media/recording/b2/video.mp4"]
+        reader = read([f"Detecting joints in {v} (mediapipe)" for v in same] + [
+            "Detecting 2 videos at once, 2 processes",
+            "progress: detect /srv/media/recording/a1/video.mp4 300/900",
+            "progress: detect /srv/media/recording/b2/video.mp4 120/800",
+        ], same)
+        self.assertEqual([(c["frame"], c["total"]) for c in reader.snapshot()["cameras"]], [(300, 900), (120, 800)])
+
     def test_a_late_line_never_takes_the_stage_back(self):
         reader = read(START + AFTER_DETECTION[:2] + ["progress: detect /srv/media/recording/a1/IMG_5624.MOV 10/20"])
         self.assertEqual(reader.stage, "calibrating")

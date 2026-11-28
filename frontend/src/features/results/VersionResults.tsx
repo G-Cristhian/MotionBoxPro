@@ -65,6 +65,7 @@ export function VersionResults({
   sideClassName,
   sideTop,
   sideBottom,
+  notice,
 }: {
   motionId: string
   number: number
@@ -79,6 +80,8 @@ export function VersionResults({
   /** what the side column starts with (the motion page's Export panel, the version page's facts) */
   sideTop?: ReactNode
   sideBottom?: ReactNode
+  /** a line above the player, such as why a cancel did not stop this version */
+  notice?: string | null
 }) {
   const { settings } = useSettings()
   const [attempt, setAttempt] = useState(0)
@@ -215,6 +218,11 @@ export function VersionResults({
   return (
     <>
       <div className={mainClassName}>
+        {notice && (
+          <p className="results__notice" role="status">
+            {notice}
+          </p>
+        )}
         <div
           className="results__viewer"
           ref={viewerRef}
@@ -339,7 +347,13 @@ export function VersionResults({
 
       <aside className={sideClassName} aria-label="About this version">
         {sideTop}
-        <AtAGlance glance={results?.glance ?? null} loading={!results && !resultsProblem} />
+        <AtAGlance
+          glance={results?.glance ?? null}
+          loading={!results && !resultsProblem}
+          failed={!results && !!resultsProblem}
+          onRetry={onRetryResults}
+          retrying={retryingResults}
+        />
         {skeleton.kind === 'ready' && (
           <dl className="results__facts">
             <dt>Length</dt>
