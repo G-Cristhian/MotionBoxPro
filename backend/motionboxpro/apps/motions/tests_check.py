@@ -123,6 +123,15 @@ class CheckVideosTests(TestCase):
         self.assertEqual([n["level"] for n in body["videos"][0]["notes"]], ["info"])
         self.assertIn("not from an iPhone", body["videos"][0]["notes"][0]["text"])
 
+    def test_cameras_keep_their_own_numbers_when_a_slot_is_empty(self):
+        # scan C-F2: a motion whose recording in slot 1 was taken out; the two left are Cam 1 and Cam 3
+        motion = Motion.objects.create(owner=self.user, name="Gap")
+        for slot, file in ((0, "cam0.mp4"), (2, "cam1.mp4")):
+            recording = Recording.objects.create(owner=self.user, name=f"Phone {slot + 1}", video=f"recording/{file}")
+            MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=slot)
+        body = self.check(motion).json()
+        self.assertEqual([v["slot"] for v in body["videos"]], [0, 2])
+
     def test_one_check_at_a_time_per_motion(self):
         motion = self.motion("cam0.mp4", "cam1.mp4")
         video_check._running.add(motion.pk)
@@ -135,3 +144,57 @@ class CheckVideosTests(TestCase):
         other.force_authenticate(get_user_model().objects.create_user(email="other@example.com", password="unused"))
         self.assertEqual(self.check(motion, client=other).status_code, 404)
         self.assertIn(self.check(motion, client=APIClient()).status_code, (401, 403))
+
+
+def data_for(videos, **across):
+    """check_data's answer for `videos` (each a dict of what check_data sets), for words()."""
+    base = {"fps": None, "sizes": None, "length_spread_s": None, "claps": None, "cross_check_error": None,
+            "disagreements": [], "too_few": False}
+    base.update(across)
+    full = []
+    for i, v in enumerate(videos):
+        full.append({"path": f"/srv/media/recording/{i}/IMG_{i}.MOV", "name": f"IMG_{i}.MOV", "readable": True,
+                     "no_picture": False, "width": 1080, "height": 1920, "fps": 120.0, "frames": 3000,
+                     "duration_s": 25.0, "low_fps": False, "cut_short": False, "clap_s": 2.0, "clap_reason": None,
+                     "clap_late": False,
+                     "lens": {"model": "iPhone 16 Pro Max", "lens": "x", "software": "18", "focal_35mm": 25.0,
+                              "issue": None, "cinematic": False}, **v})
+    return {"signal": "clap", "videos": full, "across": base, "problems": 0}
+
+
+class CheckWordsAfterScanTests(TestCase):
+    """Scan of 2026-11-28, findings B-1, B-5, B-6 and C-F2, on the words the page shows."""
+
+    def test_claps_that_do_not_line_up_are_a_warning_naming_both_cameras(self):
+        data = data_for([{}, {}], disagreements=[("/srv/media/recording/1/IMG_1.MOV", -184.0)])
+        body = video_check.words(data, ["Front", "Side"], 10.0)
+        self.assertEqual(body["verdict"], "warnings")
+        text = body["across"][0]["text"]
+        self.assertIn("The clap in Cam 2 · Side does not line up with the one in Cam 1 · Front", text)
+        self.assertIn("184 ms", text)
+        self.assertNotIn("/srv/", text)
+
+    def test_a_video_without_sound_is_told_to_upload_the_original(self):
+        body = video_check.words(data_for([{}, {"clap_s": None, "clap_reason": "/srv/x/IMG_1.MOV has no audio track"}]),
+                                 ["Front", "Side"], 10.0)
+        text = body["videos"][1]["notes"][0]["text"]
+        self.assertIn("This video has no sound", text)
+        self.assertNotIn("clap once, loudly", text)
+
+    def test_damaged_sound_is_named_for_its_video(self):
+        body = video_check.words(data_for([{}, {"clap_s": None, "clap_reason": "/srv/x/IMG_1.MOV: the sound could not be read (Invalid data)"}]),
+                                 ["Front", "Side"], 10.0)
+        self.assertEqual(body["verdict"], "problems")
+        self.assertIn("sound can't be read", body["videos"][1]["notes"][0]["text"])
+
+    def test_a_picture_that_cannot_be_decoded_and_a_file_cut_short_are_named(self):
+        body = video_check.words(data_for([{"cut_short": True}, {"readable": False, "no_picture": True}]),
+                                 ["Front", "Side"], 10.0)
+        self.assertEqual(body["verdict"], "problems")
+        self.assertIn("picture can't be read", body["videos"][1]["notes"][0]["text"])
+        self.assertTrue(any("cut short" in n["text"] for n in body["videos"][0]["notes"]))
+
+    def test_a_lens_without_a_model_name_never_shows_none(self):
+        lens = {"model": None, "lens": None, "software": None, "focal_35mm": 13.0, "issue": "ultra_wide", "cinematic": False}
+        body = video_check.words(data_for([{"lens": lens}, {}]), ["Front", "Side"], 10.0)
+        self.assertEqual(body["videos"][0]["lens"], "iPhone, 13 mm lens")

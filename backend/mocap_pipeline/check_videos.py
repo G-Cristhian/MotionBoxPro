@@ -18,6 +18,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import av
 import cv2
 
 from . import config
@@ -38,17 +39,30 @@ MAIN_LENS_35MM = (20.0, 35.0)
 
 
 def video_info(path: str) -> dict:
+    """
+    Size, frame rate and frame count from the file, and whether its picture can be decoded: the first frame is
+    read (detection fails on a file with no readable frame, detect.py), and the last, which a file cut short or
+    damaged towards its end does not give ("cut_short").
+    """
     cap = cv2.VideoCapture(path)
     try:
         if not cap.isOpened():
             return {"ok": False}
-        return {
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        info = {
             "ok": True,
             "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
             "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
             "fps": float(cap.get(cv2.CAP_PROP_FPS)),
-            "frames": int(cap.get(cv2.CAP_PROP_FRAME_COUNT)),
+            "frames": frames,
+            "cut_short": False,
         }
+        if not cap.read()[0]:
+            return {"ok": False, "no_picture": True}
+        if frames > 1:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, frames - 1)
+            info["cut_short"] = not cap.read()[0]
+        return info
     finally:
         cap.release()
 
@@ -121,6 +135,9 @@ def clap_time(path: str, threshold: float = 1.0, signal: str = "clap") -> tuple[
         return sync._clap_from_loudness(sync._loudness(audio), path, threshold), None
     except sync.ClapNotFoundError as e:
         return None, str(e)
+    except (av.error.FFmpegError, OSError, ValueError) as e:
+        # damaged sound data fails while decoding, past the opening that ClapNotFoundError covers
+        return None, f"{path}: the sound could not be read ({e})"
 
 
 def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") -> dict:
@@ -133,15 +150,17 @@ def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "cl
     """
     videos = []
     for path in video_paths:
-        entry = {"path": path, "name": Path(path).name, "readable": False}
+        entry = {"path": path, "name": Path(path).name, "readable": False, "no_picture": False}
         videos.append(entry)
         info = video_info(path)
         if not info["ok"]:
+            entry["no_picture"] = bool(info.get("no_picture"))
             continue
         duration = info["frames"] / info["fps"] if info["fps"] else 0.0
         t, reason = clap_time(path, threshold, signal)
         entry.update(
             readable=True, width=info["width"], height=info["height"], fps=info["fps"], frames=info["frames"],
+            cut_short=info["cut_short"],
             duration_s=duration, low_fps=bool(info["fps"] and info["fps"] < MIN_RECOMMENDED_FPS),
             lens=lens_check(path), clap_s=t, clap_reason=reason,
             clap_late=t is not None and t > config.CLAP_SEARCH_WINDOW_S - 1.0,
@@ -149,7 +168,7 @@ def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "cl
 
     good = [v for v in videos if v["readable"]]
     across: dict = {"fps": None, "sizes": None, "length_spread_s": None, "claps": None, "cross_check_error": None,
-                    "too_few": len(video_paths) < 2}
+                    "disagreements": [], "too_few": len(video_paths) < 2}
     if len(good) >= 2:
         fps = sorted({round(v["fps"]) for v in good})
         if len(fps) > 1:
@@ -163,7 +182,8 @@ def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "cl
         # chirps are found against the known sweep, so there is nothing to cross-check
         if signal == "clap" and all(v["clap_s"] is not None for v in good) and len(good) == len(videos):
             try:
-                across["claps"] = list(sync.detect_claps(video_paths, threshold))
+                # (video path, ms) for each camera whose clap camera 0's cross-check disagrees with
+                across["claps"] = list(sync.detect_claps(video_paths, threshold, across["disagreements"]))
             except sync.ClapNotFoundError as e:
                 across["cross_check_error"] = str(e)
 
@@ -176,9 +196,12 @@ def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") 
     for v in data["videos"]:
         print(f"\n{v['name']}")
         if not v["readable"]:
-            print("  FAIL    cannot be opened as a video")
+            print("  FAIL    picture cannot be decoded (no frame could be read)" if v["no_picture"]
+                  else "  FAIL    cannot be opened as a video")
             continue
         print(f"  video   {v['width']}x{v['height']}, {v['fps']:.2f} fps, {v['frames']} frames, {v['duration_s']:.1f} s")
+        if v["cut_short"]:
+            print("  WARNING the last frame cannot be read; the file may be cut short or damaged")
         if v["low_fps"]:
             print(f"  WARNING frame rate under {MIN_RECOMMENDED_FPS:.0f}; the protocol asks for 60 (or 120 for set C)")
         for line in lens_report(v["path"], v["lens"]):
@@ -203,6 +226,9 @@ def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") 
         if across["length_spread_s"] is not None:
             print(f"  WARNING lengths differ by {across['length_spread_s']:.1f} s; "
                   f"was a phone started late or stopped early?")
+        for name, ms in across["disagreements"]:
+            print(f"warning: {name}: clap cross-check against camera 0 disagrees by {ms:.0f} ms, "
+                  f"keeping the detected clap (check it, or give --sync)")
         if across["claps"] is not None:
             print("  claps   " + ", ".join(f"{Path(p).name} {t:.3f} s" for p, t in zip(video_paths, across["claps"]))
                   + " (cross-checked against camera 0)")

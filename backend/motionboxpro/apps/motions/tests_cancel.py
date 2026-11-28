@@ -107,6 +107,7 @@ class HeartbeatStopsACancelledRenderTests(RenderFailureTestCase):
         stop = threading.Event()
         exits = []
         rendering._main_done.clear()
+        rendering._finishing.clear()
         self.addCleanup(rendering._cancelling.clear)
         with mock.patch.object(rendering, "PROGRESS_SECONDS", 0.01), \
                 mock.patch.object(rendering, "CANCEL_GRACE_SECONDS", 0.05), \
@@ -182,6 +183,68 @@ class CancelledRenderSavesNoResultTests(RenderFailureTestCase):
 
         motion, version = self.render(run)
         self.assertEqual(version.status, MotionVersion.Status.DONE)
+
+
+class TooLateCancelTests(RenderFailureTestCase):
+    def test_a_cancel_seen_while_the_render_saves_its_result_is_too_late_and_the_result_stands(self):
+        # scan A-F2: the heartbeat wrote "cancelled", then the render's own save wrote "done" over it
+        motion = self.make_take()
+        version = MotionVersion.objects.create(motion=motion, number=1, height_m=1.75, status=MotionVersion.Status.RUNNING)
+        MotionVersion.objects.filter(pk=version.pk).update(cancel_requested_at=version.created_at)
+        rendering._cancelling.clear()
+        self.assertTrue(rendering._claim_result())          # the render has started saving its result
+        self.addCleanup(rendering._finishing.clear)
+        with mock.patch.object(rendering, "_stop_children") as stop_children, \
+                mock.patch.object(rendering, "_exit_process") as exit_process:
+            rendering._stop_for_cancel(version.pk)
+        version.refresh_from_db()
+        self.assertEqual(version.status, MotionVersion.Status.RUNNING)   # left for the render to save
+        stop_children.assert_not_called()
+        exit_process.assert_not_called()
+        self.assertFalse(rendering._cancelling.is_set())
+
+    def test_once_cancelling_the_render_may_not_save_a_result(self):
+        rendering._finishing.clear()
+        rendering._cancelling.set()
+        self.addCleanup(rendering._cancelling.clear)
+        self.assertFalse(rendering._claim_result())
+
+
+class LateCancelRaceTests(RenderFailureTestCase):
+    def test_a_cancel_the_heartbeat_sees_while_the_render_saves_never_shows_cancelled_then_done(self):
+        # scan A-F2, replayed: the beat's cancel lands between the render's last check and its final save. Before
+        # the fix the beat wrote "cancelled", the page stopped polling on it, and the render then saved "done"
+        from .tests import write_outputs
+
+        seen = []
+        real_keep = rendering._keep_progress
+
+        def beat_fires_now(version, reader, replacements):
+            MotionVersion.objects.filter(pk=version.pk).update(cancel_requested_at=version.created_at)
+            rendering._stop_for_cancel(version.pk)
+            seen.append(MotionVersion.objects.get(pk=version.pk).status)
+            real_keep(version, reader, replacements)
+
+        self.addCleanup(rendering._cancelling.clear)
+        with mock.patch.object(rendering, "_keep_progress", beat_fires_now), \
+                mock.patch.object(rendering, "CANCEL_GRACE_SECONDS", 0.01), \
+                mock.patch.object(rendering, "_stop_children"), \
+                mock.patch.object(rendering, "_exit_process"):
+            motion, version = self.render(lambda video_paths, out_path, **kw: write_outputs(out_path))
+        self.assertEqual(seen, [MotionVersion.Status.RUNNING])   # never "cancelled" in between
+        self.assertEqual(version.status, MotionVersion.Status.DONE)
+
+
+class CancelledMessagesTests(RenderFailureTestCase):
+    def test_a_cancelled_versions_skeleton_and_exports_say_it_was_cancelled(self):
+        # scan A-F3: they said "still processing; it can be exported once it is done"
+        motion = self.make_take()
+        MotionVersion.objects.create(motion=motion, number=1, height_m=1.75, status=MotionVersion.Status.CANCELLED)
+        bvh = self.client.get(reverse("motion_version_bvh", kwargs={"motion_uuid": motion.uuid, "number": 1}))
+        self.assertIn("cancelled", bvh.json()["detail"])
+        export = self.client.get(reverse("motion_version_export",
+                                         kwargs={"motion_uuid": motion.uuid, "number": 1, "file_format": "bvh"}))
+        self.assertEqual(export.json()["detail"], "This render was cancelled, so it has nothing to export.")
 
 
 class StopChildrenTests(RenderFailureTestCase):
