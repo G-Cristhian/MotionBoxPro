@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import math
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -16,7 +17,7 @@ from rest_framework.views import APIView
 
 from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 
-from . import quality_files
+from . import points_files, quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
 from .serializers import (
@@ -211,6 +212,12 @@ def camera_labels(motion, count: int) -> list[str]:
             for i, link in enumerate(links)]
 
 
+def _quality_metrics_like(version, key: str) -> dict:
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    note = metrics.get(key)
+    return note if isinstance(note, dict) else {}
+
+
 def _quality_metrics(version) -> dict:
     metrics = version.metrics if isinstance(version.metrics, dict) else {}
     quality = metrics.get("quality")
@@ -275,6 +282,39 @@ def glance(version) -> dict | None:
     }
 
 
+def points2d_reason(version) -> str | None:
+    """Why a finished version has no 2D points file, in words for the page; None while it is not finished."""
+    if version.status != MotionVersion.Status.DONE:
+        return None
+    if version.source == MotionVersion.Source.MANUAL:
+        return "This version is a manual edit, which has no camera points of its own."
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    note = metrics.get("points2d") if isinstance(metrics.get("points2d"), dict) else {}
+    if note.get("stored") is False:
+        return f"The camera points were not stored: {note.get('stored_reason') or 'no reason was recorded'}."
+    if note.get("stored") is True:
+        return "The camera points file could not be found or read in storage."
+    return "This version was rendered before camera points were stored."
+
+
+def video_cameras(motion) -> dict:
+    """
+    camera id -> the recording whose video it is, for the 2D view: the pipeline names each camera after its video's
+    file name without the extension (IMG_5624), and lists them in its own order, so they are matched by name. A
+    name two recordings share matches neither.
+    """
+    links = list(motion.motion_recordings.select_related("recording").order_by("camera_slot"))
+    by_stem: dict[str, list] = {}
+    for link in links:
+        by_stem.setdefault(Path(link.recording.video.name).stem, []).append(link)
+    return {
+        stem: {"recording": str(link.recording.uuid), "slot": link.camera_slot,
+               "label": f"Camera {link.camera_slot + 1} · {link.recording.name}" if link.recording.name
+               else f"Camera {link.camera_slot + 1}"}
+        for stem, (link, *others) in by_stem.items() if not others
+    }
+
+
 class MotionVersionResultsView(OneMotionMixin, APIView):
     """
     GET: what the take results view needs about one version besides its skeleton: status and
@@ -306,6 +346,9 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
                     camera["label"] = label
 
         # a render that recorded "not stored" never shows a file, even one that somehow remained
+        points_note = _quality_metrics_like(version, "points2d")
+        has_points2d = (version.status == MotionVersion.Status.DONE and points_note.get("stored") is not False
+                        and points_files.exists(version))
         has_quality = (version.status == MotionVersion.Status.DONE
                        and _quality_metrics(version).get("stored") is not False
                        and quality_files.exists(version))
@@ -331,8 +374,30 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "quality_summary": quality_summary(version),
             # the desktop's "at a glance" numbers; the page grades them with the desktop's thresholds
             "glance": glance(version) if version.status == MotionVersion.Status.DONE else None,
+            # the per-camera 2D view's points (points_files.py) and which recording each camera's video is
+            "has_points2d": has_points2d,
+            "points2d_reason": None if has_points2d else points2d_reason(version),
+            "video_cameras": video_cameras(motion) if has_points2d else {},
             "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
         })
+
+
+class MotionVersionPoints2dView(OneMotionMixin, APIView):
+    """
+    GET: the per-camera 2D points of one finished version (points_files.py), as JSON. Stored gzip-compressed, so
+    sent as it is with Content-Encoding: gzip. 404 when the version has none.
+    """
+
+    def get(self, request, motion_uuid, number):
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        servable = (version.status == MotionVersion.Status.DONE
+                    and _quality_metrics_like(version, "points2d").get("stored") is not False)
+        body = points_files.read(version) if servable else None
+        if body is None:
+            raise NotFound("This version has no camera points.")
+        response = HttpResponse(body, content_type="application/json")
+        response["Content-Encoding"] = "gzip"
+        return response
 
 
 class MotionVersionQualityView(OneMotionMixin, APIView):

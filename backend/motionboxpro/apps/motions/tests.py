@@ -760,10 +760,13 @@ class RenderFailureTests(RenderFailureTestCase):
         motion, version = self.render(run)
         self.assertEqual(version.status, MotionVersion.Status.DONE)
         self.assertEqual((version.frame_count, version.bvh), (2, "HIERARCHY\n"))
-        # the pipeline's metrics as written, plus the note on the quality file (this fake run writes none)
+        # the pipeline's metrics as written, plus the notes on the quality and 2D points files (this fake run
+        # writes neither)
         self.assertEqual(version.metrics, {
             "run": {"status": "ok"},
             "quality": {"stored": False, "stored_reason": "the pipeline did not write a quality file"},
+            "points2d": {"stored": False,
+                         "stored_reason": "the camera points could not be read from the render's files"},
         })
         seen = self.api_versions(motion)[0][-1]
         self.assertEqual((seen["error"], seen["log_tail"]), ("", []))

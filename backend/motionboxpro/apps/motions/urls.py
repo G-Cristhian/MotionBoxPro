@@ -30,6 +30,11 @@ urlpatterns = [
         name="motion_version_results",
     ),
     path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/points2d/",
+        views.MotionVersionPoints2dView.as_view(),
+        name="motion_version_points2d",
+    ),
+    path(
         "motions/<uuid:motion_uuid>/versions/<int:number>/quality/",
         views.MotionVersionQualityView.as_view(),
         name="motion_version_quality",
