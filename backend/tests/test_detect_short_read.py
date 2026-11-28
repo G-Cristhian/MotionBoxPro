@@ -112,11 +112,18 @@ def test_frames_skipped_at_the_start_do_not_count(capture):
     assert len(detect.detect_video("cam0.mp4", "unused.task").timestamps) == 240
 
 
-@pytest.mark.parametrize("length_s", [None, detect.UnreadableVideoError("cam0.webm: no video stream")])
-def test_unknown_length_is_not_checked_and_says_so(capture, capsys, length_s):
-    capture(40, length_s)
+def test_unknown_length_is_not_checked_and_says_so(capture, capsys):
+    capture(40, None)
     assert len(detect.detect_video("cam0.webm", "unused.task").timestamps) == 40
     assert "cam0.webm: could not check whether it was read to the end" in capsys.readouterr().out
+
+
+def test_a_length_that_cannot_be_read_fails_the_read_instead_of_passing_it(capture):
+    # changed on purpose (scan of 28 November 2026, finding 3): the same drop that stops a read can stop the
+    # length check, so an unchecked read is no longer saved as the whole video
+    capture(40, detect.UnreadableVideoError("cam0.webm: no video stream"))
+    with pytest.raises(detect.IncompleteVideoError, match="Could not check that cam0.webm was read to the end"):
+        detect.detect_video("cam0.webm", "unused.task")
 
 
 def test_no_frames_at_all_keeps_its_own_message(capture):

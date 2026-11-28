@@ -22,6 +22,7 @@ backends (api.py, motionboxpro) call run() rather than repeat this logic.
 from __future__ import annotations
 import argparse
 import errno
+import json
 import multiprocessing
 import os
 import socket
@@ -184,6 +185,22 @@ def _is_default_model(model_now: dict, model_default: dict | None) -> bool:
     if model_default is None:
         return model_now.get("name") == Path(default_model_path()).name
     return model_now == model_default
+
+
+def _note_partial_read(marker: Path, camera_id: str) -> None:
+    """Adds a camera whose saved joints held only part of its video to the marker file (_partial_reads)."""
+    cameras = _partial_reads(marker)
+    if camera_id not in cameras:
+        marker.write_text(json.dumps(sorted(cameras + [camera_id])))
+
+
+def _partial_reads(marker: Path) -> list[str]:
+    """The cameras re-detected because an earlier read stopped partway, since the calibration was last solved."""
+    try:
+        cameras = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(c) for c in cameras] if isinstance(cameras, list) else []
 
 
 def _stop_if_videos_changed(video_paths, ids, videos_now: dict, step: str) -> None:
@@ -637,6 +654,9 @@ def _run_stages(
     keypoints: list = [None] * n
     todo = []
     redetected_short = []     # cameras whose saved joints held only part of the video
+    # kept beside the output until the calibration is solved again, so the warning that the calibration may come
+    # from a partial run reaches every later run, also one that stops before calibration (scan of 2026-11-28, 2)
+    partial_marker = Path(out_path).with_suffix(".partial-read.json")
     options = options or {}
     settings = detector_settings(options)
     model_now = _model_record(detector, model_path)
@@ -693,14 +713,17 @@ def _run_stages(
                     print(f"{video} could not be opened to check {kp_path.name} against it ({e}), "
                           f"detecting again")
                 else:
-                    if length_s and (not len(saved.timestamps) or detect.seconds_missing(
-                            saved.timestamps[-1], length_s, saved.fps)):
+                    # a file with no frames is never reused; one with frames is checked when the length is known
+                    if not len(saved.timestamps) or (length_s and detect.read_is_short(
+                            video, saved.timestamps[-1], length_s, saved.fps, len(saved.timestamps))):
                         print(
-                            f"{kp_path.name} holds only {held_s:.1f} s of the {length_s:.1f} s "
-                            f"in {video} (an earlier read stopped partway), detecting again; "
-                            f"if {Path(calibration_path).name} was made from that run, add --recalibrate"
+                            f"{kp_path.name} holds only {held_s:.1f} s of the "
+                            f"{f'{length_s:.1f} s' if length_s else 'whole'} in {video} (an earlier read stopped "
+                            f"partway), detecting again; "
+                            f"if {Path(calibration_path).name} was made from that run, add --recalibrate (with --height-m)"
                         )
                         redetected_short.append(cid)
+                        _note_partial_read(partial_marker, cid)
                     else:
                         unchecked = ("" if length_s else
                                      " (not checked for a cut-off read: the video states no length)")
@@ -752,9 +775,9 @@ def _run_stages(
             kept = f"The other {saved} video(s)' joints are saved next to the output. " if saved else ""
             if all(e.startswith(f"{detect.IncompleteVideoError.__name__}:") for e in failures.values()):
                 advice = (
-                    kept + "Every failed video stopped partway through being read: check that its "
-                    "drive or network share stays connected (or copy the videos to this computer), "
-                    "then rerun with --resume."
+                    kept + "Every failed video stopped partway through being read: if it was uploaded, "
+                    "upload it again; if it is on a drive or network share, check that it stays connected "
+                    "(or copy the videos to this computer), then rerun with --resume."
                 )
             elif detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
                 # also for one video (a --resume run): rtmlib trusts any model file already in its
@@ -909,11 +932,12 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
-        if redetected_short:
+        short_before = _partial_reads(partial_marker)
+        if short_before:
             print(
                 f"Warning: {calib_path.name} was not remade, but the saved joints of "
-                f"{', '.join(redetected_short)} held only part of the video and were detected "
-                f"again. If {calib_path.name} was made from that earlier run, rerun with --recalibrate."
+                f"{', '.join(short_before)} held only part of the video and were detected "
+                f"again. If {calib_path.name} was made from that earlier run, rerun with --recalibrate (and --height-m)."
             )
         rig, calib_checksum = io.load_rig(str(calib_path), with_checksum=True)
         metrics.record("calibrate.reused_file", str(calib_path))
@@ -936,6 +960,8 @@ def _run_stages(
             rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
         _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
         calib_checksum = io.save_rig(rig, str(calib_path))
+        # solved from complete joints now: the warning about an earlier partial read no longer applies
+        partial_marker.unlink(missing_ok=True)
 
         print(f"Saved calibration to {calib_path}")
 
