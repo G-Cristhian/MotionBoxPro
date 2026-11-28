@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path("motions/", views.MotionListCreateView.as_view(), name="motion_list"),
+    path("sync-sound/", views.SyncSoundView.as_view(), name="sync_sound"),
     path("motions/<uuid:uuid>/", views.MotionDetailView.as_view(), name="motion_detail"),
     path("motions/<uuid:motion_uuid>/recordings/", views.MotionRecordingsView.as_view(), name="motion_recordings"),
     path("motions/<uuid:motion_uuid>/camera-order/", views.MotionCameraOrderView.as_view(), name="motion_camera_order"),

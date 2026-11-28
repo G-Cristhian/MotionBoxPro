@@ -11,6 +11,7 @@ import {
   type Smoother,
   type SyncSignal,
 } from './renderSettings'
+import { SyncSound } from './SyncSound'
 import './renderPanels.css'
 
 /**
@@ -94,6 +95,7 @@ export function RenderSettingsForm({
               ))}
             </select>
           </label>
+          {form.syncSignal === 'chirp' && <SyncSound />}
 
           <label className="field">
             <span className="field__label">{sound === 'chirp' ? 'Chirp' : 'Clap'} loudness</span>

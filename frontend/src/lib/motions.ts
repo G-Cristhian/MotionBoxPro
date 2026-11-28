@@ -186,6 +186,24 @@ export async function createMotion(input: { name: string; projectId: string | nu
 }
 
 /**
+ * The sync sound (the chirp a render listens for when its sync signal is "chirp"), as a local object URL to play
+ * or download. Free it when done.
+ */
+export async function loadSyncSound(): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${DJANGO_URL}/api/v1/sync-sound/`, { credentials: 'include' })
+  } catch {
+    throw new ApiError(SOMETHING_WENT_WRONG)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`Could not load the sync sound (HTTP ${response.status})`, response.status)
+  }
+  return URL.createObjectURL(await response.blob())
+}
+
+/**
  * Puts the motion's cameras in this order (recording uuids), the first being the reference camera. Only while the
  * motion has no versions. Returns the motion.
  */

@@ -280,6 +280,36 @@ class MotionVersionCancelView(OneMotionMixin, APIView):
         return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
 
 
+_sync_sound: bytes | None = None
+
+
+class SyncSoundView(APIView):
+    """
+    GET: the sync sound as a WAV file (SPEC-wave2.md item 6): the half-second sweep the pipeline listens for when a
+    render's sync signal is "chirp", made by the pipeline's own code (stage2_reconstruct/chirp.write_chirp_wav), so
+    the sound played on set is exactly the one searched for. Played once from one speaker while every camera
+    records. Made once per server process.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        global _sync_sound
+        if _sync_sound is None:
+            import tempfile
+
+            from mocap_pipeline.stage2_reconstruct.chirp import write_chirp_wav
+
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "sync-chirp.wav"
+                write_chirp_wav(str(path))
+                _sync_sound = path.read_bytes()
+        response = HttpResponse(_sync_sound, content_type="audio/wav")
+        response["Content-Disposition"] = 'inline; filename="sync-chirp.wav"'
+        response["Cache-Control"] = "private, max-age=86400"
+        return response
+
+
 def camera_labels(motion, count: int) -> list[str]:
     """
     "Camera 1 · Front phone": calibration lists cameras in camera-slot order (rendering.py), so
