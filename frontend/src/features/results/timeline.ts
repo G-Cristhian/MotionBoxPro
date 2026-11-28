@@ -74,8 +74,26 @@ export function frameAtX(x: number, width: number, frames: number): number {
   return Math.min(frames - 1, Math.max(0, f))
 }
 
-/** Height of a spike as a share of the graph: errors past `top` px are drawn at the top. */
+/** Steps the graph's top snaps to, px, so its label reads as a round number. */
+const TOPS = [30, 50, 100, 200, 500, 1000]
+
+/**
+ * The error drawn at the top of the graph: at least three times the bad line, and high enough for
+ * nineteen moments in twenty, so a handful of wild frames (often at the very start or end of a take)
+ * do not flatten everything else. Larger errors are drawn at the top.
+ */
+export function scaleTop(series: WorstSeries, bad: number): number {
+  const errors = Array.from(series.error).filter(Number.isFinite).sort((a, b) => a - b)
+  const p95 = errors.length ? errors[Math.min(errors.length - 1, Math.floor(errors.length * 0.95))] : 0
+  const want = Math.max(bad * 3, p95)
+  return TOPS.find((t) => t >= want) ?? TOPS[TOPS.length - 1]
+}
+
+/**
+ * Height of a spike as a share of the graph, on a log scale (log of 1 + error), so the 3 px and
+ * 10 px lines sit well apart while spikes of hundreds of pixels still fit. Past `top`, the top.
+ */
 export function spikeHeight(error: number, top: number): number {
-  if (!Number.isFinite(error) || top <= 0) return 0
-  return Math.min(1, Math.max(0, error / top))
+  if (!Number.isFinite(error) || top <= 0 || error <= 0) return 0
+  return Math.min(1, Math.log1p(error) / Math.log1p(top))
 }

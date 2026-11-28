@@ -6,7 +6,7 @@ import { frameAt } from './playback'
 import type { Playback } from './playback'
 import { Q, rigJointFor } from './quality'
 import type { QualityTable } from './quality'
-import { frameAtX, spikeBins, spikeHeight, worstSeries } from './timeline'
+import { frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
 import { clockText } from './Transport'
 
 const HEIGHT = 96
@@ -69,8 +69,8 @@ export function QualityTimeline({
   )
   const good = table?.thresholds.good ?? 3
   const bad = table?.thresholds.bad ?? 10
-  // three times the bad line fits most takes; anything above is drawn at the top
-  const top = bad * 3
+  // log scale up to a round number that fits most of the take; anything above is drawn at the top
+  const top = series ? scaleTop(series, bad) : bad * 3
   const plot = HEIGHT - UNSEEN_STRIP - 2
   const y = (px: number) => plot - spikeHeight(px, top) * plot
 
@@ -127,7 +127,7 @@ export function QualityTimeline({
           <h2 id="qtimeline-title" className="qtimeline__title">
             Capture quality over the take
           </h2>
-          <p className="qtimeline__sub">Worst joint at each moment, in pixels off. Click a spike to jump there.</p>
+          <p className="qtimeline__sub">Worst joint at each moment, in pixels off (log scale). Click a spike to jump there.</p>
         </div>
         <button
           type="button"
@@ -194,11 +194,18 @@ export function QualityTimeline({
                     </text>
                   </g>
                 ))}
+                <text x={width - 4} y={11} textAnchor="end" className="qtimeline__rulelabel">
+                  {top} px
+                </text>
                 <line ref={nowLine} x1={0} x2={0} y1={0} y2={HEIGHT} className="qtimeline__now" />
               </svg>
             )}
             {hover && (
-              <p className="qtimeline__hover" style={{ left: Math.min(Math.max(hover.x, 80), Math.max(80, width - 80)) }}>
+              // shifted by the pointer's share of the width, so the text never runs past either edge
+              <p
+                className="qtimeline__hover"
+                style={{ left: hover.x, transform: `translateX(-${width > 0 ? Math.round((hover.x / width) * 100) : 50}%)` }}
+              >
                 {hover.text}
               </p>
             )}

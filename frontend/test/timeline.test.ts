@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Q } from '../src/features/results/quality.ts'
 import type { QualityClass, QualityTable } from '../src/features/results/quality.ts'
-import { frameAtX, spikeBins, spikeHeight, worstSeries } from '../src/features/results/timeline.ts'
+import { frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from '../src/features/results/timeline.ts'
 
 /** A table from rows of [class, error] per joint per frame. */
 function fakeTable(frames: [QualityClass, number | null][][]): QualityTable {
@@ -58,7 +58,27 @@ test('a click lands on the frame under it, never outside the take', () => {
 })
 
 test('a spike past the top is drawn at the top; no error draws nothing', () => {
-  assert.equal(spikeHeight(15, 30), 0.5)
+  assert.equal(spikeHeight(30, 30), 1)
   assert.equal(spikeHeight(90, 30), 1)
   assert.equal(spikeHeight(NaN, 30), 0)
+  assert.equal(spikeHeight(0, 30), 0)
+})
+
+test('the good and bad lines sit well apart even when the top is hundreds of pixels', () => {
+  // the real take of 2026-11-28 had 564 of 669 frames over 10 px and a worst of 777 px
+  for (const top of [30, 100, 500]) {
+    const gap = spikeHeight(10, top) - spikeHeight(3, top)
+    assert.ok(gap >= 0.15, `top ${top}: lines only ${gap.toFixed(2)} apart`)
+    assert.ok(spikeHeight(10, top) < 0.75, `top ${top}: the bad line is near the top`)
+  }
+})
+
+test('the top follows most of the take, not its wildest frame, and snaps to a round number', () => {
+  const series = (errors: number[]) => worstSeries(fakeTable(errors.map((e) => [[G, e]])), 1)
+  // mostly 12 to 40 px with one 777 px frame: the top is 50, not 1000
+  const take = Array.from({ length: 100 }, (_, i) => 12 + (i % 29))
+  take[99] = 777
+  assert.equal(scaleTop(series(take), 10), 50)
+  // a clean take still shows the bad line well below the top
+  assert.equal(scaleTop(series([1, 2, 2, 3]), 10), 30)
 })

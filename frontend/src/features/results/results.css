@@ -615,8 +615,13 @@
   stroke-width: 1;
 }
 .qtimeline__rulelabel {
-  fill: #e6e8ec;
+  fill: #ffffff;
   font-size: 11px;
+  font-weight: 700;
+  /* a dark outline, so the label reads over any spike colour */
+  paint-order: stroke;
+  stroke: #0e1116;
+  stroke-width: 3px;
 }
 .qtimeline__now {
   stroke: #ffffff;
@@ -628,7 +633,6 @@
 .qtimeline__hover {
   position: absolute;
   top: 4px;
-  transform: translateX(-50%);
   margin: 0;
   padding: 2px 8px;
   border-radius: 4px;
