@@ -19,7 +19,9 @@ import {
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
 import { LIMBS } from './limbs'
+import { LogPanel } from './LogPanel'
 import { PerformerDialog } from './PerformerDialog'
+import { RenderProgress } from './RenderProgress'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults } from '@/features/results/VersionResults'
 import type { MotionInfo } from '@/features/viewer/MotionViewport'
@@ -612,6 +614,14 @@ export function MotionPage() {
           <>
           {/* ---------------- viewport ---------------- */}
           <section className="ws__center">
+            {/* where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4) */}
+            {current && (current.status === 'queued' || current.status === 'running' || current.progress) && (
+              <RenderProgress
+                version={current}
+                recordings={detail.recordings}
+                waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
+              />
+            )}
             <div className="viewport">
               <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
                 <MotionViewport
@@ -698,6 +708,9 @@ export function MotionPage() {
           </>
         )}
       </div>
+
+      {/* the run's log, closed until opened (desktop port SPEC done check 6) */}
+      {motionId && <LogPanel motionId={motionId} version={current} />}
 
       {performerFor && (
         <PerformerDialog

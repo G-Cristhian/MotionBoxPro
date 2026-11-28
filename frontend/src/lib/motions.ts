@@ -34,6 +34,11 @@ export interface ApiMotionVersion {
   label: string
   pose_model: string
   status: string
+  /** the pipeline stage a render is in or ended in ("detecting"), and its label; null before it starts */
+  stage: string | null
+  stage_label: string | null
+  /** how far the render has got: per camera, its detection count and state (backend progress.py) */
+  progress: RenderProgressData | null
   /** why the render failed, when it did, with server paths taken out */
   error: string
   /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
@@ -48,6 +53,33 @@ export interface ApiMotionVersion {
    * 1 = next to start. null once it has a slot (or never needed one)
    */
   queue_position: number | null
+}
+
+/** One camera's detection, as the render reports it. */
+export interface CameraProgress {
+  slot: number
+  /** the video's file name */
+  name: string
+  state: 'waiting' | 'detecting' | 'done' | 'reused' | 'failed' | 'cancelled'
+  /** frames done so far and in all; null until known */
+  frame: number | null
+  total: number | null
+  /** the reason a camera failed, without server paths */
+  detail: string
+}
+
+export interface RenderProgressData {
+  stage: string | null
+  cameras: CameraProgress[]
+}
+
+/** A version's log for the log panel (GET .../versions/<n>/log/). */
+export interface ApiVersionLog {
+  number: number
+  status: string
+  /** true while the render waits or runs: more lines are coming */
+  running: boolean
+  lines: string[]
 }
 
 /** A motion as the Django API returns it. */
@@ -242,6 +274,11 @@ export async function getVersionQuality(motionUuid: string, number: number, sign
     if (signal?.aborted) throw err
     throw new ApiError('the file the server sent is not valid JSON', response.status)
   }
+}
+
+/** What one version's render printed so far, without server paths or tracebacks. */
+export async function getVersionLog(motionUuid: string, number: number, signal?: AbortSignal): Promise<ApiVersionLog> {
+  return djangoJson<ApiVersionLog>(`${BASE}${motionUuid}/versions/${number}/log/`, { signal })
 }
 
 /** The results view's data for one version, whatever its status. Fails (404) for an unknown version or someone else's motion. */

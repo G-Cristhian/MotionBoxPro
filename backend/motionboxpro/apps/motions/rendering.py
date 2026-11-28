@@ -872,8 +872,13 @@ LOG_PANEL_LINES = 5000
 
 
 def log_lines(log: str, replacements: dict[str, str] | None = None) -> list[str]:
-    """The whole log for the log panel, cleaned as log_tail cleans the failure details: no tracebacks, no paths."""
-    return log_tail(log, replacements, limit=LOG_PANEL_LINES, window=LOG_PANEL_WINDOW)
+    """
+    The whole log for the log panel, cleaned as log_tail cleans the failure details: no tracebacks, no paths.
+    The per-frame "progress: detect" counters are left out: the progress panel shows them, and a long take
+    prints hundreds, which would bury every other line. The stored log keeps them.
+    """
+    kept = "\n".join(line for line in log.split("\n") if not line.startswith("progress: "))
+    return log_tail(kept, replacements, limit=LOG_PANEL_LINES, window=LOG_PANEL_WINDOW)
 
 
 def _fresh_connection() -> None:

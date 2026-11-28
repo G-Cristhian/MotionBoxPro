@@ -150,6 +150,9 @@ class LogEndpointTests(RenderFailureTestCase):
         self.assertNotIn(str(self.media), whole)
         self.assertNotIn("server folder", whole)
         self.assertNotIn("motion-version-", whole)
+        # the per-frame counters are in the progress panel, not here
+        self.assertFalse(any(line.startswith("progress: ") for line in body["lines"]))
+        self.assertIn("progress: detect", MotionVersion.objects.get(pk=version.pk).log)
 
     def test_a_failed_render_keeps_the_error_line_but_not_the_traceback(self):
         def run(video_paths, out_path, **kw):
