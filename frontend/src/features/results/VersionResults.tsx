@@ -307,7 +307,14 @@ export function VersionResults({
           </p>
         </div>
         {skeleton.kind === 'ready' && (
-          <CameraTiles motionId={motionId} number={number} results={results} playback={skeleton.playback} />
+          <CameraTiles
+            motionId={motionId}
+            number={number}
+            results={results}
+            resultsProblem={resultsProblem}
+            onRetryResults={onRetryResults}
+            playback={skeleton.playback}
+          />
         )}
         {skeleton.kind === 'ready' && (
           <QualityTimeline

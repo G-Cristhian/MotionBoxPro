@@ -137,3 +137,39 @@ export function pointText(p: DrawnPoint): string {
   const gap = p.gap === null ? ', no 3D position' : `, the 3D joint lands ${p.gap.toFixed(0)} px away`
   return `${jointLabel(p.joint)}: ${sure}${used}${gap}`
 }
+
+/** What to do with a camera's video so it shows the moment the points are drawn for. */
+export type SyncAction = { kind: 'none' } | { kind: 'seek'; time: number } | { kind: 'rate'; rate: number }
+
+/** Past this a playing video jumps; under it, it catches up by playing a little faster or slower. */
+export const JUMP_S = 1
+/** The fastest and slowest a playing video is run to catch up, and how hard it is pushed per second off. */
+const RATE_MIN = 0.5
+const RATE_MAX = 2
+const RATE_GAIN = 2
+
+/**
+ * How to keep a video at `target` (scan of the 2D view, F2 and flag A: a seek on every 0.15 s of drift never
+ * settled on a slow video, and anything under 0.15 s was never corrected). Nothing while a seek is under way
+ * (a new one would abort it). Paused: jump to the exact moment once it is off by half a frame. Playing: off by
+ * more than JUMP_S, jump ahead by as long as the last jump took, so it lands where the player will be; otherwise
+ * play faster or slower until the gap closes, which a viewer barely sees, and at normal speed within half a frame.
+ */
+export function syncAction(s: {
+  playing: boolean
+  seeking: boolean
+  current: number
+  target: number
+  fps: number
+  /** how long the video's last jump took, s */
+  seekDelay: number
+  rate: number
+}): SyncAction {
+  if (s.seeking) return { kind: 'none' }
+  const gap = s.target - s.current
+  const halfFrame = 0.5 / (s.fps > 0 ? s.fps : 30)
+  if (!s.playing) return Math.abs(gap) > halfFrame ? { kind: 'seek', time: s.target } : { kind: 'none' }
+  if (Math.abs(gap) > JUMP_S) return { kind: 'seek', time: s.target + Math.min(Math.max(s.seekDelay, 0), 1) }
+  const rate = Math.abs(gap) <= halfFrame ? 1 : Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + gap * RATE_GAIN))
+  return Math.abs(rate - s.rate) < 0.01 ? { kind: 'none' } : { kind: 'rate', rate }
+}

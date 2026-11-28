@@ -35,28 +35,11 @@ def build(folder: Path, frames: int | None) -> dict:
     """The stored layout, from a render's folder. Raises when the run's files are missing or do not fit."""
     from mocap_pipeline import quality, report  # imported here: Django loads this module at start-up
 
-    r = report.build(folder / "out3d.json", folder / "calibration.json")
-    if frames is not None and len(r["times"]) != frames:
-        raise ValueError(f"the 2D points cover {len(r['times'])} frames but the skeleton has {frames}")
-    keep = [i for i, name in enumerate(r["joints"]) if name in quality.SKELETON_SOURCE_JOINTS]
-
-    def joints(rows):
-        return [[row[i] for i in keep] for row in rows]
-
-    return {
-        "format": FORMAT,
-        "fps": r["fps"],
-        "times": r["times"],
-        "joints": [r["joints"][i] for i in keep],
-        "min_confidence": r["thresholds"]["min_confidence"],
-        "cameras": [
-            {"id": c["id"], "width": c["width"], "height": c["height"], "fps": c["fps"],
-             "clap_time_s": r["clap_time_s"][c["id"]],
-             "detected": joints(p["detected"]), "confidence": joints(p["confidence"]),
-             "reprojected": joints(p["reprojected"])}
-            for c, p in zip(r["cameras"], r["per_camera"])
-        ],
-    }
+    # every joint the skeleton is made from, whether or not a camera was ever sure of it (scan F3)
+    data = report.for_web(folder / "out3d.json", list(quality.SKELETON_SOURCE_JOINTS), folder / "calibration.json")
+    if frames is not None and len(data["times"]) != frames:
+        raise ValueError(f"the 2D points cover {len(data['times'])} frames but the skeleton has {frames}")
+    return {"format": FORMAT, **data}
 
 
 def save(version, folder: Path, frames: int | None) -> str | None:

@@ -184,6 +184,60 @@ def build(out_path: str | Path, calibration_path: str | Path | None = None) -> d
     }
 
 
+def _floor(a: np.ndarray, digits: int):
+    """Like _list, but rounded down, so a value under a cut never reads as reaching it once rounded."""
+    scale = 10 ** digits
+    floored = np.floor(a.astype(np.float64) * scale) / scale
+    return np.where(np.isfinite(floored), floored, None).tolist()
+
+
+def for_web(out_path: str | Path, joints: list[str], calibration_path: str | Path | None = None) -> dict:
+    """
+    What the website's per-camera 2D view draws, for the named joints only (MediaPipe names), every one of them
+    listed whether or not any camera was ever sure of it: per camera, on the shared clock, where the detector
+    placed each joint (None where nowhere), how sure it was (rounded down to 2 digits, so a point under the
+    pipeline's cut stays under it), and where the 3D joint lands in that camera's picture; with each camera's
+    size, frame rate and clap time. Built without the error series or the other joints `build` makes, so a long
+    take stays small in memory (scan of the 2D view, 2026-11-28, findings F3, F6 and F8).
+    """
+    out = Path(out_path)
+    paths = io.stage_paths(str(out))
+    rig = io.load_rig(str(calibration_path or calibration_for(out)))
+    stem = out.with_suffix("")
+    sync = io.load_sync(str(paths["sync"]))
+    pose = io.load_pose3d(str(paths["pose"]))
+    n_frames = min(len(sync.common_timestamps), len(pose.points))
+    common = sync.common_timestamps[:n_frames]
+    index = [MEDIAPIPE_JOINTS.index(name) for name in joints]
+    X = pose.points[:n_frames][:, index]                       # (F, K, 3)
+
+    cameras = []
+    for cam in rig.cameras:
+        kp = io.load_keypoints(f"{stem}.keypoints.{cam.camera_id}.npz")
+        points, confidence = _resample(kp, kp.timestamps - sync.clap_time_s[cam.camera_id], common)
+        points, confidence = points[:, index], confidence[:, index]
+        found = np.isfinite(points).all(axis=2)
+        Xc = X @ cam.R.T + cam.t
+        z = Xc[..., 2]
+        with np.errstate(all="ignore"):
+            uv = (Xc @ cam.K.T)[..., :2] / z[..., None]
+        uv[~(z > 0)] = np.nan
+        cameras.append({
+            "id": cam.camera_id, "width": kp.width, "height": kp.height, "fps": float(kp.fps),
+            "clap_time_s": float(sync.clap_time_s[cam.camera_id]),
+            "detected": _list(np.where(found[..., None], points, np.nan), 1),
+            "confidence": _floor(np.where(found, confidence, np.nan), 2),
+            "reprojected": _list(uv, 1),
+        })
+    return {
+        "fps": float(config.TARGET_FPS),
+        "times": _list(common, 4),
+        "joints": list(joints),
+        "min_confidence": config.TRIANGULATION_MIN_CONFIDENCE,
+        "cameras": cameras,
+    }
+
+
 def write(out_path: str | Path, calibration_path: str | Path | None = None) -> Path:
     data = build(out_path, calibration_path)
     target = report_path(out_path)

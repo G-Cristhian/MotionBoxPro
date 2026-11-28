@@ -113,3 +113,40 @@ def test_each_camera_carries_its_clap_time_so_its_video_plays_in_step(tmp_path):
         video_t = r["times"][7] + r["clap_time_s"][c["id"]]
         assert abs(video_t - (7 / 30.0 + CLAPS[c["id"]])) < 1e-3
         assert c["fps"] == 30.0
+
+
+# ---- scan of the 2D view, 2026-11-28: F3, F6, F8 (report.for_web) ----
+
+def test_a_joint_never_seen_confidently_is_still_listed_with_its_unsure_points(tmp_path):
+    """F3: a joint under the cut in every camera for the whole take vanished from the 2D view."""
+    out, rig, _ = write_run(tmp_path)
+    for cam in rig.cameras:                                   # every camera reports the left ear at 30% only
+        kp = io.load_keypoints(str(tmp_path / f"out3d.keypoints.{cam.camera_id}.npz"))
+        kp.confidence[:, JOINT_INDEX["LEFT_EAR"]] = 0.3
+        io.save_keypoints(kp, str(tmp_path / f"out3d.keypoints.{cam.camera_id}.npz"), fingerprint={})
+    web = report.for_web(out, joints=["NOSE", "LEFT_EAR", "LEFT_PINKY"])
+    assert web["joints"] == ["NOSE", "LEFT_EAR", "LEFT_PINKY"]
+    ear = web["joints"].index("LEFT_EAR")
+    cam = web["cameras"][0]
+    assert cam["confidence"][3][ear] == 0.3 and cam["detected"][3][ear] != [None, None]
+    # a joint the model placed nowhere is listed too, with nothing placed: the page says "not found"
+    pinky = web["joints"].index("LEFT_PINKY")
+    assert cam["detected"][3][pinky] == [None, None] or cam["confidence"][3][pinky] == 0.0
+
+
+def test_a_confidence_just_under_the_cut_stays_under_it(tmp_path):
+    """F6: 0.495 was stored as 0.5 and shown as used, though the 3D did not use it."""
+    out, rig, _ = write_run(tmp_path)
+    kp = io.load_keypoints(str(tmp_path / "out3d.keypoints.cam0.npz"))
+    kp.confidence[:, JOINT_INDEX["NOSE"]] = 0.4999
+    io.save_keypoints(kp, str(tmp_path / "out3d.keypoints.cam0.npz"), fingerprint={})
+    web = report.for_web(out, joints=["NOSE"])
+    assert web["cameras"][0]["confidence"][5][0] < config.TRIANGULATION_MIN_CONFIDENCE
+
+
+def test_the_web_file_holds_only_what_the_page_draws(tmp_path):
+    """F8: the whole report was built for all joints and every error series before trimming."""
+    out, _, _ = write_run(tmp_path)
+    web = report.for_web(out, joints=["NOSE", "LEFT_WRIST"])
+    assert set(web["cameras"][0]) == {"id", "width", "height", "fps", "clap_time_s", "detected", "confidence", "reprojected"}
+    assert len(web["cameras"][0]["detected"][0]) == 2

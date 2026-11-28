@@ -65,3 +65,34 @@ test('a file for another skeleton, or of another layout, is refused with words',
   assert.equal(checkPoints2dFile(file, 3), 'the camera points cover 2 frames but the skeleton has 3')
   assert.equal(checkPoints2dFile({ format: 2 }, 2), 'the camera points file has an unknown layout')
 })
+
+// ---- scan of the 2D view, 2026-11-28: F2 and flag A (syncAction) ----
+import { syncAction } from '../src/features/results/points2d.ts'
+
+const base = { playing: true, seeking: false, current: 10, target: 10, fps: 120, seekDelay: 0, rate: 1 }
+
+test('no new jump while one is under way, so a slow video settles (F2)', () => {
+  assert.deepEqual(syncAction({ ...base, seeking: true, target: 12 }), { kind: 'none' })
+})
+
+test('a playing video far off jumps ahead by its last jump time, to land where the player will be (F2)', () => {
+  assert.deepEqual(syncAction({ ...base, target: 12, seekDelay: 0.3 }), { kind: 'seek', time: 12.3 })
+})
+
+test('a playing video a little behind catches up by playing faster, not left 0.15 s off (flag A)', () => {
+  const a = syncAction({ ...base, target: 10.1 })
+  assert.equal(a.kind, 'rate')
+  assert.ok(a.kind === 'rate' && a.rate > 1 && a.rate <= 2)
+  const ahead = syncAction({ ...base, target: 9.9 })
+  assert.ok(ahead.kind === 'rate' && ahead.rate < 1 && ahead.rate >= 0.5)
+})
+
+test('within half a frame it plays at normal speed, and says nothing when already there', () => {
+  assert.deepEqual(syncAction({ ...base, target: 10.003, rate: 1.4 }), { kind: 'rate', rate: 1 })
+  assert.deepEqual(syncAction({ ...base, target: 10.003, rate: 1 }), { kind: 'none' })
+})
+
+test('a paused video goes to the exact moment (F1 uses this once the video has loaded)', () => {
+  assert.deepEqual(syncAction({ ...base, playing: false, current: 0, target: 4.746 }), { kind: 'seek', time: 4.746 })
+  assert.deepEqual(syncAction({ ...base, playing: false, current: 4.746, target: 4.748 }), { kind: 'none' })
+})

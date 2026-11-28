@@ -17,6 +17,8 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from motionboxpro.apps.recordings.models import Recording
+from mocap_pipeline import io as io_mod
+from mocap_pipeline.joints import JOINT_INDEX
 from tests.test_report import CLAPS, FRAMES, write_run
 
 from . import points_files, rendering
@@ -25,9 +27,19 @@ from .models import Motion, MotionRecording, MotionVersion
 MEDIA = Path(tempfile.mkdtemp(prefix="points-media-"))
 
 
-def render_folder(folder: Path, frames: int = FRAMES, missing: str | None = None):
-    """A render's folder as the pipeline leaves it, for 3 cameras cam0 to cam2 (tests/test_report.py)."""
+def render_folder(folder: Path, frames: int = FRAMES, missing: str | None = None, confidence: dict | None = None):
+    """
+    A render's folder as the pipeline leaves it, for 3 cameras cam0 to cam2 (tests/test_report.py). `confidence`
+    sets a joint's confidence on every frame, in every camera ({"LEFT_EAR": 0.3}) or in some ({"NOSE": (0.4, ["cam0"])}).
+    """
     write_run(folder)
+    for joint, value in (confidence or {}).items():
+        value, cams = value if isinstance(value, tuple) else (value, ("cam0", "cam1", "cam2"))
+        for cid in cams:
+            path = str(folder / f"out3d.keypoints.{cid}.npz")
+            kp = io_mod.load_keypoints(path)
+            kp.confidence[:, JOINT_INDEX[joint]] = value
+            io_mod.save_keypoints(kp, path, fingerprint={})
     (folder / "out3d.json").write_text(json.dumps([{"t": i / 30, "landmarks": {}} for i in range(frames)]))
     (folder / "out3d.bvh").write_text("HIERARCHY\n")
     if missing:
@@ -78,6 +90,22 @@ class PointsFileTests(TestCase):
         self.assertEqual(cam["confidence"][0][0], 1.0)
         # only the joints the skeleton is made from
         self.assertNotIn("LEFT_EYE_INNER", data["joints"])
+
+    def stored(self, version):
+        return json.loads(gzip.decompress(points_files.read(version)))
+
+    def test_a_joint_no_camera_was_ever_sure_of_is_still_in_the_file(self):
+        # scan F3: it vanished from the 2D view instead of showing as too unsure
+        data = self.stored(self.rendered(confidence={"LEFT_EAR": 0.3}))
+        self.assertIn("LEFT_EAR", data["joints"])
+        ear = data["joints"].index("LEFT_EAR")
+        self.assertEqual(data["cameras"][0]["confidence"][4][ear], 0.3)
+
+    def test_a_point_just_under_the_pipelines_cut_is_stored_under_it(self):
+        # scan F6: 0.4999 was stored as 0.5, and the page called the point used
+        data = self.stored(self.rendered(confidence={"LEFT_WRIST": (0.4999, ["cam0"])}))
+        wrist = data["joints"].index("LEFT_WRIST")
+        self.assertLess(data["cameras"][0]["confidence"][4][wrist], data["min_confidence"])
 
     def test_results_say_which_recording_each_cameras_video_is_by_name_not_order(self):
         self.rendered()

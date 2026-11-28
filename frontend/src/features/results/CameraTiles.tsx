@@ -7,8 +7,9 @@ import { QUALITY_LOOK } from './appearance'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
 import {
-  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointsAt, pointText, SURE, videoTime,
+  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointsAt, pointText, SURE, syncAction, videoTime,
 } from './points2d'
+import { clockText } from './Transport'
 import type { CameraPoints, DrawnPoint, Points2dFile } from './points2d'
 import { Q } from './quality'
 
@@ -20,8 +21,6 @@ const POINT_COLOUR = {
 } as const
 const CANNOT_PLAY =
   "This browser can't show this camera's video (iPhone videos use the HEVC format, which not every browser can play), so the points are drawn on a plain background."
-// a playing video is put back in step when it drifts this far, s; a paused one is moved for any visible difference
-const DRIFT_S = 0.15
 
 type Load =
   | { kind: 'loading' }
@@ -38,11 +37,16 @@ export function CameraTiles({
   motionId,
   number,
   results,
+  resultsProblem,
+  onRetryResults,
   playback,
 }: {
   motionId: string
   number: number
   results: ApiVersionResults | null
+  /** why the results call failed, when it did: the tiles cannot tell then which video is whose (scan F5) */
+  resultsProblem: string | null
+  onRetryResults: () => void
   playback: Playback
 }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
@@ -51,7 +55,7 @@ export function CameraTiles({
 
   useEffect(() => {
     if (!results) {
-      setLoad({ kind: 'loading' })
+      setLoad(resultsProblem ? { kind: 'missing', reason: 'The camera points could not be loaded. Try again.' } : { kind: 'loading' })
       return
     }
     if (!results.has_points2d) {
@@ -78,7 +82,7 @@ export function CameraTiles({
         })
       })
     return () => controller.abort()
-  }, [motionId, number, results, frames, attempt])
+  }, [motionId, number, results, resultsProblem, frames, attempt])
 
   return (
     <section className="ctiles" aria-labelledby="ctiles-title">
@@ -94,7 +98,11 @@ export function CameraTiles({
         <div className="results__muted" role="status">
           <p>{load.reason}</p>
           {load.reason.endsWith('Try again.') && (
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAttempt((n) => n + 1)}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => (results ? setAttempt((n) => n + 1) : onRetryResults())}
+            >
               Try again
             </button>
           )}
@@ -179,6 +187,21 @@ function drawPoint(ctx: CanvasRenderingContext2D, p: DrawnPoint, sx: (x: number)
   }
 }
 
+/** Why a tile's video failed, found by asking the server for its first byte (scan F4: every failure read as HEVC). */
+async function videoFailure(recording: string): Promise<string> {
+  try {
+    const response = await fetch(recordingVideoUrl(recording), { credentials: 'include', headers: { Range: 'bytes=0-0' } })
+    if (response.status === 401 || response.status === 403) {
+      return 'Your login session has ended, so this video could not be loaded. Log in again to see it; the points are drawn on a plain background.'
+    }
+    if (response.status === 404) return "This camera's video is missing on the server, so the points are drawn on a plain background."
+    if (!response.ok) return 'This video could not be loaded. Reload the page to try again; the points are drawn on a plain background.'
+    return CANNOT_PLAY
+  } catch {
+    return 'This video could not be loaded (the connection dropped). Reload the page to try again; the points are drawn on a plain background.'
+  }
+}
+
 function CameraTile({
   file,
   camera,
@@ -197,12 +220,22 @@ function CameraTile({
   const [videoProblem, setVideoProblem] = useState<string | null>(
     video ? null : 'The video for this camera could not be matched to a recording, so the points are drawn on a plain background.',
   )
+  // the read-out under the pointer: the pointer's place in image pixels, kept so the words follow playback
   const [hover, setHover] = useState<string | null>(null)
-  // the points shown now, for the pointer read-out and the list under the tile
+  const pointer = useRef<{ x: number; y: number; reach: number } | null>(null)
+  // the points shown now, for the pointer read-out
   const shown = useRef<DrawnPoint[]>([])
-  const [listFrame, setListFrame] = useState<number | null>(null)
+  // the word list: the frame it lists, following the player while it is paused
+  const [listOpen, setListOpen] = useState(false)
+  const [listFrame, setListFrame] = useState(0)
+  const [playing, setPlaying] = useState(playback.get().playing)
+  // the latest draw, for the video's own events (scan F1: a video loading while paused was never moved)
+  const sync = useRef<() => void>(() => undefined)
+  const seekStarted = useRef<number | null>(null)
+  const seekDelay = useRef(0)
+  // off screen, a tile's video waits (scan F9)
+  const visible = useRef(true)
 
-  // draws the points of the frame the player is on, and keeps the video at that moment
   useEffect(() => {
     let lastFrame = -1
     let lastSize = ''
@@ -211,17 +244,27 @@ function CameraTile({
       const c = canvas.current
       if (!el || !c) return
       const state = playback.get()
+      setPlaying(state.playing)
       const frame = frameAt(state.time, playback.fps, file.times.length)
 
       const v = videoEl.current
       if (v && !videoProblem && v.readyState >= 1) {
-        const target = videoTime(file, camera, state.time)
-        if (state.playing) {
-          if (v.paused) void v.play().catch(() => undefined)
-          if (Math.abs(v.currentTime - target) > DRIFT_S) v.currentTime = target
-        } else {
+        if (!visible.current) {
           if (!v.paused) v.pause()
-          if (Math.abs(v.currentTime - target) > 0.5 / camera.fps) v.currentTime = target
+        } else {
+          const action = syncAction({
+            playing: state.playing,
+            seeking: v.seeking,
+            current: v.currentTime,
+            target: videoTime(file, camera, state.time),
+            fps: camera.fps,
+            seekDelay: seekDelay.current,
+            rate: v.playbackRate,
+          })
+          if (action.kind === 'seek') v.currentTime = action.time
+          if (action.kind === 'rate') v.playbackRate = action.rate
+          if (state.playing && v.paused) void v.play().catch(() => undefined)
+          if (!state.playing && !v.paused) v.pause()
         }
       }
 
@@ -229,11 +272,14 @@ function CameraTile({
       const h = el.clientHeight
       const size = `${w}x${h}`
       if (frame === lastFrame && size === lastSize) return
+      const ratio = window.devicePixelRatio || 1
+      // resizing a canvas clears and rebuilds it, so only when its size changes (scan flag B)
+      if (size !== lastSize) {
+        c.width = Math.round(w * ratio)
+        c.height = Math.round(h * ratio)
+      }
       lastFrame = frame
       lastSize = size
-      const ratio = window.devicePixelRatio || 1
-      c.width = Math.round(w * ratio)
-      c.height = Math.round(h * ratio)
       const ctx = c.getContext('2d')
       if (!ctx) return
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
@@ -247,16 +293,59 @@ function CameraTile({
           ? `Not found at this moment: ${missing.map(jointLabel).join(', ')}.`
           : 'Every joint found at this moment.'
       }
+      // the read-out follows the frame under a resting pointer, and the list follows a paused player
+      const at = pointer.current
+      if (at) {
+        const p = nearestPoint(points, at.x, at.y, at.reach)
+        setHover(p ? pointText(p) : null)
+      }
+      if (!state.playing) setListFrame(frame)
     }
+    sync.current = draw
     draw()
     const unsubscribe = playback.subscribe(draw)
     const observer = new ResizeObserver(draw)
     if (box.current) observer.observe(box.current)
+    const seen = new IntersectionObserver((entries) => {
+      visible.current = entries.some((e) => e.isIntersecting)
+      draw()
+    })
+    if (box.current) seen.observe(box.current)
     return () => {
       unsubscribe()
       observer.disconnect()
+      seen.disconnect()
+      sync.current = () => undefined
     }
   }, [file, camera, playback, videoProblem])
+
+  // the video's source is set here and taken away when the tile closes, so the browser stops downloading it
+  // (scan F9). Set in the same effect it is removed in: React runs an effect, its cleanup and the effect again
+  // in development, and a source given as an attribute would not come back after that cleanup
+  const src = video && !videoProblem ? recordingVideoUrl(video.recording) : null
+  useEffect(() => {
+    const v = videoEl.current
+    if (!v || !src) return
+    v.src = src
+    return () => {
+      v.pause()
+      v.removeAttribute('src')
+      v.load()
+    }
+  }, [src])
+
+  // Escape closes the pointer read-out (WCAG 2.2, 1.4.13)
+  useEffect(() => {
+    if (!hover) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        pointer.current = null
+        setHover(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [hover])
 
   const onMove = (e: MouseEvent<HTMLDivElement>) => {
     const el = box.current
@@ -264,14 +353,19 @@ function CameraTile({
     const r = el.getBoundingClientRect()
     const fit = containFit(camera.width, camera.height, r.width, r.height)
     if (!fit.scale) return
-    const x = (e.clientX - r.left - fit.dx) / fit.scale
-    const y = (e.clientY - r.top - fit.dy) / fit.scale
-    const p = nearestPoint(shown.current, x, y, 14 / fit.scale)
+    const at = { x: (e.clientX - r.left - fit.dx) / fit.scale, y: (e.clientY - r.top - fit.dy) / fit.scale, reach: 14 / fit.scale }
+    pointer.current = at
+    const p = nearestPoint(shown.current, at.x, at.y, at.reach)
     setHover(p ? pointText(p) : null)
   }
 
+  const onVideoError = () => {
+    if (!video) return
+    void videoFailure(video.recording).then(setVideoProblem)
+  }
+
   const title = video?.label ?? camera.id
-  const listed = listFrame === null ? null : pointsAt(file, camera, listFrame)
+  const listed = listOpen ? pointsAt(file, camera, listFrame) : null
 
   return (
     <figure className="ctile">
@@ -281,22 +375,35 @@ function CameraTile({
         ref={box}
         style={{ aspectRatio: `${camera.width} / ${camera.height}` }}
         onMouseMove={onMove}
-        onMouseLeave={() => setHover(null)}
+        onMouseLeave={() => {
+          pointer.current = null
+          setHover(null)
+        }}
       >
         {video && !videoProblem && (
           <video
             ref={videoEl}
             className="ctile__video"
-            src={recordingVideoUrl(video.recording)}
             crossOrigin="use-credentials"
             muted
             playsInline
-            preload="auto"
+            preload="metadata"
             aria-label={`${title}: its video`}
-            onError={() => setVideoProblem(CANNOT_PLAY)}
+            onError={onVideoError}
+            // put at the right moment as soon as it can be, also while paused (scan F1)
+            onLoadedMetadata={() => sync.current()}
+            onSeeking={() => {
+              seekStarted.current = performance.now()
+            }}
+            onSeeked={() => {
+              if (seekStarted.current !== null) seekDelay.current = (performance.now() - seekStarted.current) / 1000
+              seekStarted.current = null
+              sync.current()
+            }}
             // a browser without the video's codec may load the file and play only its sound: no picture size
             onLoadedData={(e) => {
               if (e.currentTarget.videoWidth === 0) setVideoProblem(CANNOT_PLAY)
+              else sync.current()
             }}
           />
         )}
@@ -305,20 +412,15 @@ function CameraTile({
       </div>
       {videoProblem && <p className="ctile__note">{videoProblem}</p>}
       <p ref={missingText} className="ctile__missing" />
-      <details
-        className="ctile__list"
-        onToggle={(e) => setListFrame((e.currentTarget as HTMLDetailsElement).open ? frameAt(playback.get().time, playback.fps, file.times.length) : null)}
-      >
+      <details className="ctile__list" onToggle={(e) => setListOpen((e.currentTarget as HTMLDetailsElement).open)}>
         <summary>Every point at this moment, in words</summary>
         {listed && (
           <>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => setListFrame(frameAt(playback.get().time, playback.fps, file.times.length))}
-            >
-              Update to the moment shown now
-            </button>
+            <p className="ctile__note">
+              {playing
+                ? 'The player is running: pause it (K or Space) and this list shows the moment on screen.'
+                : `At ${clockText(listFrame / playback.fps)}.`}
+            </p>
             <ul>
               {listed.points.map((p) => (
                 <li key={p.joint}>{pointText(p)}</li>
