@@ -178,20 +178,25 @@ No functions, only named lists and dictionaries that every step imports.
 - **`CALIBRATION_JOINTS`**: the 12 landmarks stable enough to calibrate from:
   shoulders, elbows, wrists, hips, knees, ankles. Face and finger points jitter
   too much.
-- **`RIG_JOINT_SOURCES`**: how each of the 17 skeleton joints is built from the
+- **`RIG_JOINT_SOURCES`**: how each of the 18 skeleton joints is built from the
   33 landmarks. A list means "average these landmarks". A dictionary means "a
   weighted sum with these weights". The skeleton is the 17-joint one from the
-  Human3.6M research dataset, as used by the video2bvh project. Three joints
-  the detector does not have are approximated: Spine is halfway between the
-  hip centre and the shoulder centre, Neck is halfway between the shoulder
-  centre and the ear centre, and Head is the ear centre raised along the
-  shoulders-to-ears line by two thirds of that distance.
+  Human3.6M research dataset, as used by the video2bvh project, with the head
+  made a rotating joint. Joints the detector does not have are approximated:
+  Spine is halfway between the hip centre and the shoulder centre, Neck is
+  halfway between the shoulder centre and the ear centre, Head is the ear
+  centre (where the head turns), and HeadTop is the ear centre raised along
+  the shoulders-to-ears line by two thirds of that distance.
+- **`RIG_DETAIL_SOURCES`**: landmarks stage 3 reads beyond the skeleton joints
+  to rotate the feet (heel, toe), hands (index, pinky, their centre as the
+  knuckles) and head (nose, ears). Unlike skeleton joints they are not filled
+  where missing; such frames copy the bone above.
 - **`RIG_PARENTS`**: each skeleton joint's parent. Hip is the root with no
   parent. The order matters: a parent always comes before its children, which
   is what the animation file format needs.
-- **`RIG_JOINTS`**: the 17 names in that order.
+- **`RIG_JOINTS`**: the 18 names in that order.
 - **`RIG_END_SITES`**: skeleton joints written as an "end site" in the file, a
-  position with no rotation of its own. Only Head.
+  position with no rotation of its own. Only HeadTop, the top of the skull.
 
 ### `mocap_pipeline/config.py`: every tunable number
 
@@ -907,22 +912,31 @@ landmark names, and the maths vectorised over all frames at once.
   from its parent in the rest pose, a T-pose: spine and head up, arms out
   sideways, legs down. **`END_SITE_DIRECTIONS`**: the stub added after each
   ankle and wrist (the foot pointing forward, the hand along the forearm),
-  0.4 times the joint's own bone length.
+  0.4 times the joint's own bone length unless measured. **`END_SITE_POINTS`**:
+  the two points whose median distance measures each stub (ankle to toe,
+  wrist to knuckles); `rotations.solve_rig` then aims the foot's stub at the
+  toe in the ankle's own frame (`end_site_in_joint_frame`).
 - **`_fill_missing(positions)`**. Frames where a skeleton joint is missing are
   filled by a straight line from the nearest frames that have it, or copied
   from the nearest frame at the start or end. A joint never seen in the whole
   take raises an error, because no skeleton can be built.
 - **`rig_joint_positions(pose)`**. Build the 17 skeleton joints from the 33
   landmarks using the sources table in `joints.py` (average or weighted sum),
-  then fill missing frames. Returns an array with no NaN, shape (frames, 17, 3).
-- **`bone_lengths(rig_positions)`**. For each joint with a parent, the median
-  over all frames of its distance to the parent. Left and right versions of a
-  bone are averaged so the skeleton is symmetric. Returns a dictionary from
-  joint name to length in metres.
+  then fill missing frames. Returns an array with no NaN, shape (frames, 18, 3).
+- **`detail_points(pose)`**. The detail landmarks, not filled: NaN where missing.
+- **`bone_lengths(rig_positions, details=None)`**. For each joint with a
+  parent, the median over all frames of its distance to the parent. Left and
+  right versions of a bone are averaged so the skeleton is symmetric. With
+  details, also the measured foot and hand stubs as `<joint>EndSite`. Returns
+  a dictionary from name to length in metres.
 - **`rest_pose_offsets(lengths)`**. The T-pose the file declares: each joint's
   offset from its parent is its rest direction times its bone length. End
   sites after the ankles and wrists are added under the name
   `<joint>EndSite`.
+- **`end_site_in_joint_frame(joint_world, vectors, length, frames)`**. An end
+  site fixed to its joint but not along its rest direction: the average
+  direction of the vectors seen from the joint's own frame, times the length.
+  Used for the top of the skull, which turns with the head.
 
 ### `mocap_pipeline/stage3_rig/rotations.py`: positions into joint rotations
 
@@ -931,10 +945,31 @@ parent, plus where the root is. Positions alone do not say how a limb is
 twisted, so each joint's orientation is built from two directions measured in
 the pose.
 
-- **`FRAME_RULES`**: for each rotating joint, which measured direction is its
+- **`FRAME_RULES`**: for each torso joint, which measured direction is its
   primary axis and which is its secondary. For example the hips' x axis is
   the line from the right hip to the left hip and their y axis is the line up
   the spine.
+- **`LIMB_RULES`**: for the upper arms, forearms, thighs and shins, the axis
+  that follows the bone. Their twist comes from the roll method
+  (`ROLL_METHODS`, `config.ROLL`): "smooth" carries the previous frame's twist
+  forward in world coordinates and eases it 15% a frame toward the natural
+  twist; "per-frame" uses the natural twist, the smallest turn from the T-pose
+  direction in the parent's frame. Carrying the smooth twist in the world keeps
+  the torso's jittery measured orientation out of the arms; the cost is that a
+  limb held still on a spinning body trails the spin and catches up after it
+  stops (decision of 2026-11-26). The old rule (twist from body up or the hip line) flipped by up to
+  180 degrees as an arm passed straight down (issue #88).
+- **`DETAIL_RULES`**: the ankles (heel to toe, shin up), wrists (wrist to
+  knuckles, pinky to index) and head (ear line, nose forward), from the detail
+  landmarks; a frame without them copies the parent, faded in and out over
+  `config.DETAIL_FADE_FRAMES` (**`_fade_to_parent`**). The wrists (**`HAND_RULES`**)
+  are solved like limbs: the hand's direction exactly, its twist from the palm.
+  **`PALM_RULES`**: the forearm takes its twist from the palm where it is
+  seen ("smooth" eases toward it by `config.PALM_PULL` a frame and keeps it
+  through frames without a usable palm, since MediaPipe's hand points are
+  noisy); palm readings narrower than `config.PALM_MIN_WIDTH` of the median
+  are ignored, and so are readings under `config.PALM_MIN_WIDTH_M` (**`palm_mask`**;
+  **`fade_weights`** gives the fade, also used for the metrics).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the
@@ -945,15 +980,20 @@ the pose.
   used as the secondary instead.
 - **`_hold(matrices, solved)`**. Replaces every frame that was not solved by
   the last solved frame before it, or by the identity when there is none.
-- **`solve_rotations(rig_positions, rest_offsets)`**. The whole step.
+- **`bone_rotation(rest_direction, current_direction)`**. The smallest rotation
+  taking one unit vector onto another, by Rodrigues' formula: the axis is
+  their cross product, the angle comes from their dot product. Handles the
+  parallel and opposite cases.
+- **`solve_rotations(rig_positions, rest_offsets, roll, pull, details)`**. The whole step.
   1. Measure the body's up (thorax to neck), left (right shoulder to left
      shoulder) and forward (their cross product) directions per frame.
   2. For every joint with a rule, build its world orientation from the rule's
      two directions, using the body forward or up direction as the fallback,
      except the Spine and the Neck, whose fallback is the shoulder line or the
      hip line (`FALLBACK_SECONDARY`) because their own primary direction is
-     the body's up. Ankles and wrists, whose only child is an end site, copy
-     their parent's.
+     the body's up. Limbs follow `LIMB_RULES` and the roll method; ankles,
+     wrists and the head follow `DETAIL_RULES`, copying their parent where the
+     detail landmarks are missing.
   3. Each joint's local rotation is its parent's world orientation transposed
      times its own world orientation. The root's local rotation is its world
      orientation.
@@ -962,15 +1002,24 @@ the pose.
      degrees of the primary, `PARALLEL_SIN`) keeps that joint's previous local
      rotation, or the rest pose before its first solvable frame (`_hold`).
   Returns the root position per frame (the hip position), the local rotation
-  matrices, shape (frames, 16, 3, 3), for the rotating joints in skeleton
-  order, and a (frames, 16) mask of where step 4 was used. `export_bvh`
-  prints how many frames were held and records them as `rig.unsolved_frames`
-  and `rig.unsolved_frames_per_joint` in the metrics. The T-pose has every joint's orientation equal to the
+  matrices, shape (frames, 17, 3, 3), for the rotating joints in skeleton
+  order, a (frames, 17) mask of where step 4 was used, and a (frames, 17) mask
+  of where a detail joint copied its parent. `export_bvh` prints how many
+  frames were held or copied and records them as `rig.unsolved_frames`,
+  `rig.unsolved_frames_per_joint`, `rig.feet_and_hands` and `rig.head` in the
+  metrics. The T-pose has every joint's orientation equal to the
   identity, which is why a measured orientation can be used directly.
 - **`to_euler_degrees(local_rotations, order)`**. Convert the rotation
   matrices to three Euler angles each, in the channel order the file declares
-  (Z, X, Y), using scipy's rotation class, then unwrap them over time so a
-  joint does not jump by 360 degrees between frames.
+  (Z, X, Y), using scipy's rotation class. Every rotation has two angle
+  sets; each frame takes the one closest to the previous frame, each angle
+  moved by whole turns, so a joint does not jump by 180 or 360 degrees
+  between frames (issue #123 part 2).
+- **`world_rotations(local_rotations)`**. Local rotations to world ones,
+  parents first.
+- **`solve_rig(pose, roll, pull)`**. Stage 3 from a pose to the numbers the
+  file needs: skeleton, detail landmarks, bone lengths, rest offsets,
+  rotations, and the skull top's end site. `export_bvh` uses it.
 
 ### `mocap_pipeline/stage3_rig/bvh_writer.py`: writing the file
 

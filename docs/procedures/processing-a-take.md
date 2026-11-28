@@ -81,6 +81,7 @@ All of these take seconds with `--resume`:
 - `--no-smooth` to see the raw triangulation.
 - `--smoother butterworth` for the other filter; compare `jitter_mm` in `out3d.metrics.json` and the fast moments in the viewer (see "Choosing the smoother" in `backend/mocap_pipeline/README.md`).
 - `--recalibrate` after changing `--fov` or `--max-error`.
+- `--roll per-frame` for the other arm and leg twist (on a MediaPipe take it also takes the palm's twist at once, so expect jumpier forearms and hands); rename `out3d.bvh` first and compare the arms in the viewer (see "Arm and leg twist" in `backend/mocap_pipeline/README.md`).
 - A camera subset: the same take with fewer videos and a different `--out` and `--calibration` folder. Camera 0 must stay in the list.[^11]
 - Another detector: see [comparing-pose-models.md](comparing-pose-models.md).
 
