@@ -30,8 +30,11 @@ export function stageSteps(stage: string | null, status: string): { key: string;
   })
 }
 
-/** A camera's detection in words: "frame 300 of 2,676", "done", "failed: <reason>". */
-export function cameraText(c: CameraProgress): string {
+/**
+ * A camera's detection in words: "frame 300 of 2,676", "done", "failed: <reason>". `ended` is true once the
+ * render has failed or been cancelled: a camera that never started then says "not run", not "waiting".
+ */
+export function cameraText(c: CameraProgress, ended = false): string {
   const count = (n: number) => n.toLocaleString('en-US')
   switch (c.state) {
     case 'detecting':
@@ -46,7 +49,7 @@ export function cameraText(c: CameraProgress): string {
     case 'cancelled':
       return 'cancelled'
     default:
-      return 'waiting'
+      return ended ? 'not run' : 'waiting'
   }
 }
 

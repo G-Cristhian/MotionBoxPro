@@ -128,8 +128,8 @@ class ProgressReader:
                     c["frame"] = c["total"]
             self._start_queued()
             self._set_stage(DETECTING)
-            if all(c["state"] in (DONE, REUSED, FAILED) for c in self.cameras) and any(
-                    c["state"] != FAILED for c in self.cameras):
+            # every camera done: syncing comes next. With one failed, the pipeline stops after detection
+            if all(c["state"] in (DONE, REUSED) for c in self.cameras):
                 self._set_stage(SYNCING)
             return
 

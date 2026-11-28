@@ -28,14 +28,19 @@
   font-size: calc(14px * var(--font-scale));
 }
 .rprogress__step--todo {
-  color: var(--muted);
+  /* ink-2, not muted: 14:1 against white (the website rule aims for AAA); the ○ and the words say "not started" */
+  color: var(--ink-2);
 }
-.rprogress__step--current {
+.rprogress__step--current,
+.rprogress__step--stopped {
+  /* text in ink-2 (14:1, AAA); the brand purple and pink (5.2:1 and 4.5:1) colour only the marks */
   font-weight: 800;
+  color: var(--ink-2);
+}
+.rprogress__step--current .rprogress__mark {
   color: var(--purple);
 }
-.rprogress__step--stopped {
-  font-weight: 800;
+.rprogress__step--stopped .rprogress__mark {
   color: var(--pink);
 }
 .rprogress__cams {
@@ -62,7 +67,9 @@
   overflow-wrap: anywhere;
 }
 .rprogress__cam--failed .rprogress__camtext {
-  color: var(--pink);
+  color: var(--ink-2);
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
   font-weight: 700;
   text-align: left;
   grid-column: 1 / -1;
@@ -136,8 +143,10 @@
 .rprogress__error {
   margin: 0;
   width: 100%;
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
   font-size: calc(14px * var(--font-scale));
-  color: var(--pink);
+  color: var(--ink-2);
   font-weight: 700;
 }
 
@@ -155,7 +164,9 @@
   color: var(--ink-2);
 }
 .vcheck__problem {
-  color: var(--pink);
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  color: var(--ink-2);
   font-weight: 700;
 }
 .vcheck__result {

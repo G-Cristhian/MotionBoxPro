@@ -477,7 +477,7 @@ export function MotionPage() {
               </p>
             )}
             {detail.recordings.length === 0 && (
-              <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
+              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
                 No recordings in this motion yet.
               </p>
             )}
@@ -496,7 +496,7 @@ export function MotionPage() {
               Choose recordings
             </button>
             {locked && (
-              <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
+              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
                 Locked: this motion has versions, so its recordings can no longer change.
               </p>
             )}
@@ -512,7 +512,7 @@ export function MotionPage() {
           <section className="ws__performers">
             <p className="eyebrow">Performer height</p>
             {renderHeight === null && detail.recordings.length > 0 && (
-              <p style={{ color: 'var(--muted-2)', fontSize: 13, marginTop: 10 }}>
+              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
                 No height yet. Use a camera's button below to pick a performer or set a height.
               </p>
             )}
@@ -572,15 +572,15 @@ export function MotionPage() {
                     {rendering ? 'Starting…' : 'Start rendering'}
                   </button>
                   {(detail.recordings.length < 2) && (
-                    <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>Add at least 2 recordings to render.</p>
+                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>Add at least 2 recordings to render.</p>
                   )}
                   {renderHeight === null && (
-                    <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
+                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
                       Set a height on one of the recordings to render.
                     </p>
                   )}
                   {busy && (
-                    <p style={{ color: 'var(--muted-2)', fontSize: 13 }}>
+                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
                       {runningQueuePosition ? 'A render is waiting for a free slot.' : 'A render is running.'}
                     </p>
                   )}

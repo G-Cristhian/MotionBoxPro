@@ -25,6 +25,11 @@ test('each camera says how far it has got, in words', () => {
   assert.equal(cameraText(cam({ state: 'waiting' })), 'waiting')
 })
 
+test('after a render stops, a camera that never started says it was not run', () => {
+  assert.equal(cameraText(cam({ state: 'waiting' }), true), 'not run')
+  assert.equal(cameraText(cam({ state: 'waiting' }), false), 'waiting')
+})
+
 test('a camera that failed says why', () => {
   assert.equal(cameraText(cam({ state: 'failed', detail: 'OSError: cannot read frame 12' })), 'failed: OSError: cannot read frame 12')
 })

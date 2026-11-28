@@ -97,7 +97,7 @@ export function RenderProgress({
       <ol className="rprogress__steps">
         {steps.map((s) => (
           <li key={s.key} className={`rprogress__step rprogress__step--${s.state}`}>
-            <span aria-hidden="true">{STEP_MARK[s.state]}</span> {s.label}
+            <span className="rprogress__mark" aria-hidden="true">{STEP_MARK[s.state]}</span> {s.label}
             <span className="sr-only">: {STEP_WORD[s.state]}</span>
           </li>
         ))}
@@ -110,7 +110,7 @@ export function RenderProgress({
             return (
               <li key={c.slot} className={`rprogress__cam rprogress__cam--${c.state}`}>
                 <span className="rprogress__camname">{name}</span>
-                <span className="rprogress__camtext">{cameraText(c)}</span>
+                <span className="rprogress__camtext">{cameraText(c, !active)}</span>
                 {share !== null && (
                   <progress className="rprogress__bar" max={1} value={share} aria-label={`${name} detection`}>
                     {Math.round(share * 100)}%

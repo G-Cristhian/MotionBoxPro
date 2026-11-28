@@ -82,6 +82,14 @@ class ProgressReaderTests(SimpleTestCase):
         self.assertEqual((b["state"], b["detail"]), ("failed", "ValueError: could not read frame 12"))
         self.assertEqual((a["state"], a["frame"]), ("detecting", 630))
 
+    def test_with_a_camera_failed_the_render_stops_at_detection_not_syncing(self):
+        # the order of a real run on 2026-11-28: the bad file fails at once, the good one finishes later
+        reader = read(START + [
+            "Detection failed for /srv/media/recording/b2/IMG_3511.mov: FileNotFoundError: Could not open video",
+            "Detected joints in /srv/media/recording/a1/IMG_5624.MOV (187 s)",
+        ])
+        self.assertEqual(reader.stage, "detecting")
+
     def test_a_late_line_never_takes_the_stage_back(self):
         reader = read(START + AFTER_DETECTION[:2] + ["progress: detect /srv/media/recording/a1/IMG_5624.MOV 10/20"])
         self.assertEqual(reader.stage, "calibrating")
