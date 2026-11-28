@@ -233,6 +233,7 @@ function CameraTile({
   const sync = useRef<() => void>(() => undefined)
   const seekStarted = useRef<number | null>(null)
   const seekDelay = useRef(0)
+  const lastSeek = useRef<number | null>(null)
   // off screen, a tile's video waits (scan F9)
   const visible = useRef(true)
 
@@ -261,13 +262,21 @@ function CameraTile({
             seekDelay: seekDelay.current,
             rate: v.playbackRate,
           })
-          if (action.kind === 'seek') v.currentTime = action.time
+          // never past the video's end (an ended video restarts from 0 on play), and a paused video is not sent
+          // to the moment it was just sent to again (a browser may report a time a little off the one asked for)
+          const end = Number.isFinite(v.duration) ? v.duration - 0.05 : Infinity
+          if (action.kind === 'seek' && action.time < end && !(!state.playing && lastSeek.current === action.time)) {
+            lastSeek.current = action.time
+            v.currentTime = action.time
+          }
           if (action.kind === 'rate') v.playbackRate = action.rate
-          if (state.playing && v.paused) void v.play().catch(() => undefined)
+          if (state.playing && v.paused && !v.ended) void v.play().catch(() => undefined)
           if (!state.playing && !v.paused) v.pause()
         }
       }
 
+      // the list follows a paused player; before the early return, since pausing keeps the frame (fix check 1)
+      if (!state.playing) setListFrame(frame)
       const w = el.clientWidth
       const h = el.clientHeight
       const size = `${w}x${h}`
@@ -299,7 +308,6 @@ function CameraTile({
         const p = nearestPoint(points, at.x, at.y, at.reach)
         setHover(p ? pointText(p) : null)
       }
-      if (!state.playing) setListFrame(frame)
     }
     sync.current = draw
     draw()
@@ -359,8 +367,17 @@ function CameraTile({
     setHover(p ? pointText(p) : null)
   }
 
-  const onVideoError = () => {
+  const onVideoError = (code: number | undefined) => {
     if (!video) return
+    // the browser's own reason first: a dropped download or a picture it could not decode (fix check 4)
+    if (code === 2) {
+      setVideoProblem('This video stopped loading (the connection dropped). Reload the page to try again; the points are drawn on a plain background.')
+      return
+    }
+    if (code === 3) {
+      setVideoProblem("This video could not be decoded: the file may be damaged, or in a format this browser can't play. The points are drawn on a plain background.")
+      return
+    }
     void videoFailure(video.recording).then(setVideoProblem)
   }
 
@@ -389,7 +406,7 @@ function CameraTile({
             playsInline
             preload="metadata"
             aria-label={`${title}: its video`}
-            onError={onVideoError}
+            onError={(e) => onVideoError(e.currentTarget.error?.code)}
             // put at the right moment as soon as it can be, also while paused (scan F1)
             onLoadedMetadata={() => sync.current()}
             onSeeking={() => {
@@ -408,8 +425,11 @@ function CameraTile({
           />
         )}
         <canvas ref={canvas} className="ctile__canvas" aria-hidden="true" />
-        {hover && <p className="ctile__hover">{hover}</p>}
       </div>
+      {/* under the picture, so it covers no joint; mouse only, the list below gives the same words (fix check 6) */}
+      <p className="ctile__hover" aria-hidden="true">
+        {hover ?? '\u00a0'}
+      </p>
       {videoProblem && <p className="ctile__note">{videoProblem}</p>}
       <p ref={missingText} className="ctile__missing" />
       <details className="ctile__list" onToggle={(e) => setListOpen((e.currentTarget as HTMLDetailsElement).open)}>

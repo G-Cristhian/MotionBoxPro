@@ -143,6 +143,8 @@ export type SyncAction = { kind: 'none' } | { kind: 'seek'; time: number } | { k
 
 /** Past this a playing video jumps; under it, it catches up by playing a little faster or slower. */
 export const JUMP_S = 1
+/** The most a jump is aimed ahead of the player, to allow for how long jumps take on this video. */
+const MAX_LEAD_S = 5
 /** The fastest and slowest a playing video is run to catch up, and how hard it is pushed per second off. */
 const RATE_MIN = 0.5
 const RATE_MAX = 2
@@ -169,7 +171,8 @@ export function syncAction(s: {
   const gap = s.target - s.current
   const halfFrame = 0.5 / (s.fps > 0 ? s.fps : 30)
   if (!s.playing) return Math.abs(gap) > halfFrame ? { kind: 'seek', time: s.target } : { kind: 'none' }
-  if (Math.abs(gap) > JUMP_S) return { kind: 'seek', time: s.target + Math.min(Math.max(s.seekDelay, 0), 1) }
+  // ahead by the last jump's time, up to MAX_LEAD_S: a jump that takes longer than JUMP_S must still land in front
+  if (Math.abs(gap) > JUMP_S) return { kind: 'seek', time: s.target + Math.min(Math.max(s.seekDelay, 0), MAX_LEAD_S) }
   const rate = Math.abs(gap) <= halfFrame ? 1 : Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + gap * RATE_GAIN))
   return Math.abs(rate - s.rate) < 0.01 ? { kind: 'none' } : { kind: 'rate', rate }
 }

@@ -96,3 +96,24 @@ test('a paused video goes to the exact moment (F1 uses this once the video has l
   assert.deepEqual(syncAction({ ...base, playing: false, current: 0, target: 4.746 }), { kind: 'seek', time: 4.746 })
   assert.deepEqual(syncAction({ ...base, playing: false, current: 4.746, target: 4.748 }), { kind: 'none' })
 })
+
+test('a video whose jumps take 2.5 s still lands ahead and settles (fix check: the lead was capped at 1 s)', () => {
+  // a model video: a jump to T takes `delay` s, during which the player moves on
+  const delay = 2.5
+  let video = 0
+  let player = 10
+  let jumps = 0
+  for (let step = 0; step < 40; step++) {
+    const a = syncAction({ ...base, current: video, target: player, seekDelay: jumps ? delay : 0 })
+    if (a.kind === 'seek') {
+      jumps++
+      player += delay
+      video = a.time
+    } else {
+      player += 0.5
+      video += 0.5 * (a.kind === 'rate' ? a.rate : 1)
+    }
+  }
+  assert.ok(jumps <= 3, `${jumps} jumps`)
+  assert.ok(Math.abs(player - video) < 1, `ended ${(player - video).toFixed(2)} s off`)
+})
