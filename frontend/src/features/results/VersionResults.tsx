@@ -66,6 +66,7 @@ export function VersionResults({
   sideTop,
   sideBottom,
   notice,
+  above,
 }: {
   motionId: string
   number: number
@@ -82,6 +83,8 @@ export function VersionResults({
   sideBottom?: ReactNode
   /** a line above the player, such as why a cancel did not stop this version */
   notice?: string | null
+  /** what the main column starts with, above the player (the motion page's version comparison) */
+  above?: ReactNode
 }) {
   const { settings } = useSettings()
   const [attempt, setAttempt] = useState(0)
@@ -218,6 +221,7 @@ export function VersionResults({
   return (
     <>
       <div className={mainClassName}>
+        {above}
         {notice && (
           <p className="results__notice" role="status">
             {notice}

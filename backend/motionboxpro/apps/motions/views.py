@@ -420,6 +420,32 @@ def glance(version) -> dict | None:
     }
 
 
+class MotionCompareView(OneMotionMixin, APIView):
+    """
+    GET: one row per finished render of the motion, oldest first, for the "Compare versions" table (SPEC-wave2.md
+    item 8, issue #240): its pose model, settings and at-a-glance numbers (glance), which the page grades as the
+    results do. Only those numbers are read out of each render's metrics.
+    """
+
+    def get(self, request, motion_uuid):
+        motion = self.get_motion()
+        versions = (
+            motion.versions.filter(status=MotionVersion.Status.DONE, source=MotionVersion.Source.PIPELINE)
+            .only("uuid", "number", "pose_model", "settings", "metrics", "created_at", "motion")
+            .order_by("number")
+        )
+        return Response([
+            {
+                "uuid": str(v.uuid),
+                "number": v.number,
+                "pose_model": v.pose_model,
+                "settings": normalised(v.settings),
+                "glance": glance(v),
+            }
+            for v in versions
+        ])
+
+
 def points2d_reason(version) -> str | None:
     """Why a finished version has no 2D points file, in words for the page; None while it is not finished."""
     if version.status != MotionVersion.Status.DONE:

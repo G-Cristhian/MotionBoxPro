@@ -185,6 +185,20 @@ export async function createMotion(input: { name: string; projectId: string | nu
   return toMotion(body)
 }
 
+/** One finished render as the "Compare versions" table shows it (GET .../compare/, SPEC-wave2.md item 8). */
+export interface ApiCompareRow {
+  uuid: string
+  number: number
+  pose_model: string
+  settings: RenderSettings
+  glance: ApiGlance | null
+}
+
+/** The motion's finished renders, oldest first, with their settings and at-a-glance numbers. */
+export async function listCompareRows(motionUuid: string, signal?: AbortSignal): Promise<ApiCompareRow[]> {
+  return djangoJson<ApiCompareRow[]>(`${BASE}${motionUuid}/compare/`, { signal })
+}
+
 /** A calibration a render of a motion can reuse (GET .../calibrations/, SPEC-wave2.md item 7). */
 export interface ApiReusableCalibration {
   uuid: string

@@ -24,6 +24,7 @@ import {
   type ApiVideoCheck,
   type ExportFormat,
 } from '@/lib/motions'
+import { CompareVersions } from './CompareVersions'
 import { RenderSettingsForm } from './RenderSettingsForm'
 import { RenderSettingsSummary } from './RenderSettingsSummary'
 import { formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
@@ -829,6 +830,14 @@ export function MotionPage() {
             }}
             retryingResults={retryingResults}
             mainClassName="ws__center results__inpage"
+            above={
+              <CompareVersions
+                motionId={motionId}
+                doneCount={doneCount}
+                currentUuid={current?.uuid ?? null}
+                onSelect={setSelectedVersion}
+              />
+            }
             notice={
               current?.cancel_requested
                 ? 'Cancel arrived after this render had finished, so its result is kept.'
