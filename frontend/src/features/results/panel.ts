@@ -48,7 +48,8 @@ export function labelOf(rig: string) {
 export function panelRows(bvhJoints: string[]): PanelRow[] {
   const rows: PanelRow[] = []
   for (const rig of ROW_ORDER) {
-    const index = bvhJoints.indexOf(rig === 'Head' ? 'NeckEnd' : rig)
+    // files made since the rotations change (PR #225) have a Head joint; older ones end the Neck at the head
+    const index = rig === 'Head' && !bvhJoints.includes('Head') ? bvhJoints.indexOf('NeckEnd') : bvhJoints.indexOf(rig)
     if (index >= 0) rows.push({ label: labelOf(rig), rig, jointIndex: index, side: sideOf(rig) })
   }
   return rows

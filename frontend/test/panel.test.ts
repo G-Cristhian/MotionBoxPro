@@ -127,3 +127,12 @@ test('the one-camera readout names the camera as the page does and says what no 
     'Right knee, 0.0 s (frame 2), Camera 2 · Left phone: no error from this camera (not seen confidently, or nothing was triangulated)',
   )
 })
+
+test('a file with the Head joint (since the rotations change) gets its head row from that joint', () => {
+  const joints = ['Hip', 'Spine', 'Thorax', 'Neck', 'Head', 'HeadEnd', 'LeftShoulder']
+  const head = panelRows(joints).find((r) => r.rig === 'Head')
+  assert.equal(head?.jointIndex, joints.indexOf('Head'))
+  // an older file still finds its head at the end of the neck
+  const old = panelRows(['Hip', 'Neck', 'NeckEnd']).find((r) => r.rig === 'Head')
+  assert.equal(old?.jointIndex, 2)
+})

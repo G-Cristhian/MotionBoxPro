@@ -69,7 +69,8 @@ class ResultsEndpointTests(TestCase):
         self.version(status="done", calibration=calibration({}))
         sources = self.results().json()["rig_sources"]
         self.assertEqual(sources["LeftKnee"], ["LEFT_KNEE"])
-        self.assertEqual(sorted(sources["Head"]), ["LEFT_EAR", "LEFT_SHOULDER", "RIGHT_EAR", "RIGHT_SHOULDER"])
+        # since the rotations change (PR #225) the head is its own joint, made from the ears
+        self.assertEqual(sorted(sources["Head"]), ["LEFT_EAR", "RIGHT_EAR"])
 
     def test_queued_running_and_failed_versions_answer_with_their_status(self):
         self.version(1, status="queued")
