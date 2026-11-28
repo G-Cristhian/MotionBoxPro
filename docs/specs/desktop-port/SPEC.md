@@ -41,6 +41,8 @@ Smoother choice and "rerun with the other smoother", clap loudness threshold, ty
   - playback keys K or Space, J and L (10 s), Comma and Period (one frame), active only while the viewer or timeline has focus ("Keys ok");
   - per-frame quality stored as a file beside each version, no new database field for it ("2 B", "Keep the database field on hold indefinitely").
 
+- 2026-11-28, spec approved: "1 yes".
+
 ## Done checks (each one passes or fails by looking)
 
 Video check

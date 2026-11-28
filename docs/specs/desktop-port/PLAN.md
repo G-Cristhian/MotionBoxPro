@@ -125,6 +125,10 @@ Based on the 10 November results view (six slices $34.94, quality file follow-up
 2. Pull requests: A one PR for slices 1 to 4 as soon as they pass, then a second for the 2D view (recommended, so the team can merge the critical part before 1 December), B one PR at the end.
 3. Cost: go ahead at about $57 (range $45 to $75)?
 
+## Answers (Gianni, 2026-11-28)
+
+"1 yes 2 a 3 a 5 yes". In the chat the spec approval was question 1 and this plan's section 7 questions were 2, 3 and 4. So: spec approved; storage A (one small migration for progress and cancel); pull requests A (slices 1 to 4 as one pull request as soon as they pass, then a second for the 2D view); "5 yes" read as the cost go-ahead (question 4; there was no question 5; said so in the reply).
+
 ## Changes during the build
 
 (None yet.)
