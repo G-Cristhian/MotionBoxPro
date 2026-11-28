@@ -14,6 +14,20 @@ POSE_MODEL_PATH = "models/pose_landmarker_heavy.task"
 # this process, as before. --jobs overrides it per run.
 DETECT_JOBS = 0
 DETECT_MAX_AUTO_JOBS = 4
+# (ours) A video counts as read to the end when its last frame, plus one
+# frame, is within DETECT_SHORT_READ_S seconds of the end of its video stream
+# (detect.video_duration: the stream's stated length, or its last packet for
+# a live-recorded webm/mkv that states none). Complete videos measured on
+# 2026-11-14 end 0.007 to 0.033 s before it: 3 iPhone takes (120 fps, ~27 s;
+# 0, 5 and 12 of their frames skipped before the trimmed start, which the
+# stated length leaves out), files with 12 to 90 frames trimmed at the start,
+# and mp4, mov, mkv, webm and avi at 30 fps. A read that fails partway (a
+# network share dropping, a computer waking from sleep; 7.6 of 27.0 s on
+# 2026-11-08) falls far shorter. Detection then fails rather than save joints
+# for part of a video, and --resume detects again a saved keypoints file that
+# short. Being in seconds, the allowance does not grow with the video's length.
+DETECT_SHORT_READ_S = 0.25
+
 # (ours) Whether RTMPose's ONNX Runtime threads may busy-wait ("spin") between
 # jobs, ONNX Runtime's default. Each session already runs one thread per
 # physical core, so with several detection processes the spinning threads

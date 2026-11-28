@@ -22,6 +22,7 @@ backends (api.py, motionboxpro) call run() rather than repeat this logic.
 from __future__ import annotations
 import argparse
 import errno
+import json
 import multiprocessing
 import os
 import socket
@@ -184,6 +185,22 @@ def _is_default_model(model_now: dict, model_default: dict | None) -> bool:
     if model_default is None:
         return model_now.get("name") == Path(default_model_path()).name
     return model_now == model_default
+
+
+def _note_partial_read(marker: Path, camera_id: str) -> None:
+    """Adds a camera whose saved joints held only part of its video to the marker file (_partial_reads)."""
+    cameras = _partial_reads(marker)
+    if camera_id not in cameras:
+        marker.write_text(json.dumps(sorted(cameras + [camera_id])))
+
+
+def _partial_reads(marker: Path) -> list[str]:
+    """The cameras re-detected because an earlier read stopped partway, since the calibration was last solved."""
+    try:
+        cameras = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(c) for c in cameras] if isinstance(cameras, list) else []
 
 
 def _stop_if_videos_changed(video_paths, ids, videos_now: dict, step: str) -> None:
@@ -636,6 +653,10 @@ def _run_stages(
     # own process; every one is attempted, and the failures are reported together.
     keypoints: list = [None] * n
     todo = []
+    redetected_short = []     # cameras whose saved joints held only part of the video
+    # kept beside the output until the calibration is solved again, so the warning that the calibration may come
+    # from a partial run reaches every later run, also one that stops before calibration (scan of 2026-11-28, 2)
+    partial_marker = Path(out_path).with_suffix(".partial-read.json")
     options = options or {}
     settings = detector_settings(options)
     model_now = _model_record(detector, model_path)
@@ -682,13 +703,37 @@ def _run_stages(
                     f"the default one, detecting again"
                 )
             else:
-                print(f"Using saved joints for {video} ({kp_path.name})")
-                saved.camera_id = cid
-                keypoints[i] = saved
-                kp_checksums[cid] = saved_checksum
-                # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
-                kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
-                continue
+                # a file saved before detection checked for a read that stopped
+                # partway can hold only part of the video: check it against the
+                # video's length, and do not trust it when the video cannot be opened
+                held_s = saved.timestamps[-1] + 1.0 / saved.fps if len(saved.timestamps) else 0.0
+                try:
+                    length_s = detect.video_duration(video)
+                except detect.UnreadableVideoError as e:
+                    print(f"{video} could not be opened to check {kp_path.name} against it ({e}), "
+                          f"detecting again")
+                else:
+                    # a file with no frames is never reused; one with frames is checked when the length is known
+                    if not len(saved.timestamps) or (length_s and detect.read_is_short(
+                            video, saved.timestamps[-1], length_s, saved.fps, len(saved.timestamps))):
+                        print(
+                            f"{kp_path.name} holds only {held_s:.1f} s of the "
+                            f"{f'{length_s:.1f} s' if length_s else 'whole'} in {video} (an earlier read stopped "
+                            f"partway), detecting again; "
+                            f"if {Path(calibration_path).name} was made from that run, add --recalibrate (with --height-m)"
+                        )
+                        redetected_short.append(cid)
+                        _note_partial_read(partial_marker, cid)
+                    else:
+                        unchecked = ("" if length_s else
+                                     " (not checked for a cut-off read: the video states no length)")
+                        print(f"Using saved joints for {video} ({kp_path.name}){unchecked}")
+                        saved.camera_id = cid
+                        keypoints[i] = saved
+                        kp_checksums[cid] = saved_checksum
+                        # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
+                        kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
+                        continue
         kp_videos[cid] = io.video_fingerprint(video)
         todo.append(
             (video, cid, kp_path, {**kp_videos[cid], "detector": detector,
@@ -696,6 +741,8 @@ def _run_stages(
                                    **({"model": model_now} if model_now else {})})
         )
 
+    if redetected_short:
+        metrics.record("stage1.redetected_short", redetected_short)
     if todo:
         at_once = detect_jobs(len(todo), jobs)
         for video, cid, _, _ in todo:
@@ -723,8 +770,16 @@ def _run_stages(
                 f"Detection failed for {names[cid]}: {error}"
                 for cid, error in failures.items()
             ]
-            saved = len(todo) - len(failures)
-            if detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
+            # every camera counts, including those whose saved joints were reused
+            saved = n - len(failures)
+            kept = f"The other {saved} video(s)' joints are saved next to the output. " if saved else ""
+            if all(e.startswith(f"{detect.IncompleteVideoError.__name__}:") for e in failures.values()):
+                advice = (
+                    kept + "Every failed video stopped partway through being read: if it was uploaded, "
+                    "upload it again; if it is on a drive or network share, check that it stays connected "
+                    "(or copy the videos to this computer), then rerun with --resume."
+                )
+            elif detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
                 # also for one video (a --resume run): rtmlib trusts any model file already in its
                 # cache, so a damaged one keeps failing every run until it is deleted
                 advice = ("RTMPose's model file could not be loaded or is the wrong model, so a file in "
@@ -752,7 +807,7 @@ def _run_stages(
             else:
                 advice = "Check the files (are they videos the computer can play?)."
             lines.append(
-                f"Detection failed for {len(failures)} of {len(todo)} video(s): "
+                f"Detection failed for {len(failures)} of {n} video(s): "
                 f"{', '.join(names[c] for c in failures)}. " + advice
             )
             raise SystemExit("\n".join(lines))
@@ -877,6 +932,13 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
+        short_before = _partial_reads(partial_marker)
+        if short_before:
+            print(
+                f"Warning: {calib_path.name} was not remade, but the saved joints of "
+                f"{', '.join(short_before)} held only part of the video and were detected "
+                f"again. If {calib_path.name} was made from that earlier run, rerun with --recalibrate (and --height-m)."
+            )
         rig, calib_checksum = io.load_rig(str(calib_path), with_checksum=True)
         metrics.record("calibrate.reused_file", str(calib_path))
 
@@ -898,6 +960,8 @@ def _run_stages(
             rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
         _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
         calib_checksum = io.save_rig(rig, str(calib_path))
+        # solved from complete joints now: the warning about an earlier partial read no longer applies
+        partial_marker.unlink(missing_ok=True)
 
         print(f"Saved calibration to {calib_path}")
 
