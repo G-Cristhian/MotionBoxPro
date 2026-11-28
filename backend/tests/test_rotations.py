@@ -47,7 +47,7 @@ def test_frames_with_no_solvable_rotation_hold_the_previous_one(tmp_path):
     assert not np.allclose(rotation[k + 1], rotation[k - 1], atol=1e-3)   # and only that frame
     assert rig["unsolved_frames"] == 2
     held = {name: n for name, n in rig["unsolved_frames_per_joint"].items() if n}
-    assert held == {name: 2 for name in rotations.FRAME_RULES}
+    assert held == {name: 2 for name in [*rotations.FRAME_RULES, *rotations.LIMB_RULES, *rotations.DETAIL_RULES]}
 
 
 def test_neck_in_line_with_the_shoulders_is_solved_from_the_hip_line(tmp_path):
@@ -62,7 +62,7 @@ def test_neck_in_line_with_the_shoulders_is_solved_from_the_hip_line(tmp_path):
         pose.points[k, JOINT_INDEX[name]] = (0.0, 0.0, z)
 
     rig_positions = skeleton.rig_joint_positions(pose)
-    _, local, unsolved = rotations.solve_rotations(rig_positions, None)
+    _, local, unsolved, _ = rotations.solve_rotations(rig_positions, None)
     neck, thorax = ROTATING.index("Neck"), ROTATING.index("Thorax")
 
     assert not unsolved[k, neck]
