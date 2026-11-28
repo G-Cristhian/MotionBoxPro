@@ -131,4 +131,5 @@ Based on the 10 November results view (six slices $34.94, quality file follow-up
 
 ## Changes during the build
 
-(None yet.)
+- 2026-11-28, slice 0 (merge 16af381): the branch's results and quality-file Django tests moved to `apps/motions/tests_results.py`, because main grew its own `tests.py` separately (pytest skips both names). The results code uses main's `ApiError` instead of the branch's `DjangoError`, with main's plain no-answer message. The merge found a real bug: main now keeps the metrics after the outputs (#99), which wiped the quality-file note; `render_version` now keeps the metrics first, and one main test expects that note.
+- 2026-11-28, from chat "09 CS472_Mocap: triangulation weighting": the desktop tester already had a per-camera 2D view, never merged, on `origin/test/desktop-fixes` 491cdf1 (`backend/mocap_pipeline/report.py`, `desktop/src/shared/report.ts`, `desktop/src/renderer/runReport.ts`). Slice 5 reads it first and ports what fits (sync arithmetic, point colours, report data). `test/desktop-fixes` joins this feature's closeout queue, to be decided with Gianni after slice 5.
