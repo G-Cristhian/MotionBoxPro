@@ -87,8 +87,11 @@ export function ProjectDetailPage() {
           }}
         >
           <p>
-            The project goes. Its {projectMotions.length} {projectMotions.length === 1 ? 'motion stays' : 'motions stay'} in
-            Motions, with their recordings and versions. This can't be undone.
+            The project goes.{' '}
+            {projectMotions.length === 0
+              ? 'It has no motions.'
+              : `Its ${projectMotions.length === 1 ? 'motion stays' : `${projectMotions.length} motions stay`} in Motions, with their recordings and versions.`}{' '}
+            This can't be undone.
           </p>
         </ConfirmDeleteDialog>
       )}

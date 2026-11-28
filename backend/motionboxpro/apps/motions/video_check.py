@@ -52,11 +52,13 @@ LENS_WORDS = {
     "telephoto": "Filmed zoomed in (2x or more). Film with the 1x lens, so the whole body fits and the cameras "
                  "can be matched.",
     "apple_no_focal": "This iPhone video has no focal length in its camera data, so the server has to guess the "
-                      "field of view, and the result may be less accurate.",
+                      "field of view, and the result may be less accurate. If you know the camera's field of view, "
+                      "enter it under \"More settings\".",
     "mov_no_metadata": "This .MOV file has no iPhone camera data; it may have been exported or edited. Upload the "
                        "original file from the phone if you can.",
     "not_iphone": "This video has no lens data (it is not from an iPhone), so the server has to guess the field of "
-                  "view, and the result may be less accurate.",
+                  "view, and the result may be less accurate. If you know the camera's field of view, enter it "
+                  "under \"More settings\".",
 }
 
 

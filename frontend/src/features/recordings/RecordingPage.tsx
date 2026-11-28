@@ -270,8 +270,8 @@ export function RecordingPage() {
           <p>The recording and its video go, which frees the space it takes on your plan. This can't be undone.</p>
           {inMotions.length > 0 && (
             <p style={{ marginTop: 8 }}>
-              It is also taken out of {inMotions.map((m) => `"${m.name}"`).join(', ')}. A motion that already has
-              versions keeps its recordings, so the delete is refused until those versions are deleted.
+              It is used by {inMotions.map((m) => `"${m.name}"`).join(', ')}. It is taken out of a motion with no
+              versions; while a motion has versions, the delete is refused until they are deleted.
             </p>
           )}
         </ConfirmDeleteDialog>

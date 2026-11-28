@@ -408,6 +408,17 @@ export function MotionPage() {
   // camera order while the motion has no versions (SPEC-wave2.md item 5): moves one camera up or down, the first
   // being the reference camera. Focus stays on the same button of the camera that moved
   const [ordering, setOrdering] = useState(false)
+  // the button to focus once the moved camera's row is back on the page and enabled: [recording, direction]
+  const focusAfterMove = useRef<[string, 'up' | 'down'] | null>(null)
+  useEffect(() => {
+    if (ordering || !focusAfterMove.current) return
+    const [recording, direction] = focusAfterMove.current
+    focusAfterMove.current = null
+    const same = document.getElementById(`cam-${recording}-${direction}`) as HTMLButtonElement | null
+    const other = document.getElementById(`cam-${recording}-${direction === 'up' ? 'down' : 'up'}`) as HTMLButtonElement | null
+    // at the top or bottom the same arrow is off, so the other one takes focus
+    ;(same && !same.disabled ? same : other)?.focus()
+  }, [ordering, detail])
   async function moveCamera(index: number, by: -1 | 1) {
     if (!motionId || !detail) return
     const order = detail.recordings.map((r) => r.recording)
@@ -423,11 +434,7 @@ export function MotionPage() {
       reloadSeq.current += 1
       setDetail(fresh)
       setCheckResult(null)
-      requestAnimationFrame(() => {
-        const button = document.getElementById(`cam-${moved}-${by < 0 ? 'up' : 'down'}`) as HTMLButtonElement | null
-        const other = document.getElementById(`cam-${moved}-${by < 0 ? 'down' : 'up'}`) as HTMLButtonElement | null
-        ;(button && !button.disabled ? button : other)?.focus()
-      })
+      focusAfterMove.current = [moved, by < 0 ? 'up' : 'down']
     } catch (err) {
       if (motionId === openMotion.current) setRecordingError(err instanceof Error ? err.message : 'Could not change the order.')
     } finally {
@@ -970,8 +977,10 @@ export function MotionPage() {
           }}
         >
           <p>
-            The motion and its {versions.length} {versions.length === 1 ? 'version' : 'versions'} go. Its recordings stay
-            in Recordings. This can't be undone.
+            {versions.length === 0
+              ? 'The motion goes (it has no versions yet).'
+              : `The motion and its ${versions.length === 1 ? 'version' : `${versions.length} versions`} go.`}{' '}
+            Its recordings stay in Recordings. This can't be undone.
           </p>
         </ConfirmDeleteDialog>
       )}
