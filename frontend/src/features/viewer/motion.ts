@@ -1,4 +1,4 @@
-import { AnimationMixer, Bone, Vector3 } from 'three'
+import { AnimationMixer, Bone, LoopOnce, Vector3 } from 'three'
 import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js'
 
 /**
@@ -23,11 +23,17 @@ export interface Motion {
   fps: number
 }
 
-/** BVH joint name (the pipeline's H36M skeleton) -> viewport joint id used by the rig parts */
+/**
+ * BVH joint name (the pipeline's H36M skeleton) -> viewport joint id used by the rig parts.
+ * Files made since 14 November 2026 have a rotating Head joint (centre of the ears) whose end
+ * point is the top of the skull; older files end the Neck with that point (NeckEnd), so both
+ * names map to the head and either kind of file plays.
+ */
 const BVH_PART_JOINTS: Record<string, string> = {
   Hip: 'pelvis',
   Thorax: 'chest',
   Neck: 'neck',
+  Head: 'head',
   NeckEnd: 'head',
   LeftShoulder: 'l-shoulder',
   LeftElbow: 'l-elbow',
@@ -105,7 +111,12 @@ export function motionFromBvh(text: string, name: string, unitsToMetres = 0.01):
   const fps = frames > 1 ? 1 / (frameTimes[1] - frameTimes[0]) : 30
 
   const mixer = new AnimationMixer(root)
-  mixer.clipAction(clip).play()
+  const action = mixer.clipAction(clip)
+  // play once and hold the end: a repeating action wraps the last frame's time (= the clip's
+  // length) back to 0, which would store the first pose as the last frame
+  action.setLoop(LoopOnce, 1)
+  action.clampWhenFinished = true
+  action.play()
   const positions = new Float32Array(frames * bones.length * 3)
   const p = new Vector3()
   for (let f = 0; f < frames; f++) {

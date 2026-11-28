@@ -8,9 +8,40 @@ urlpatterns = [
     path("motions/<uuid:motion_uuid>/recordings/", views.MotionRecordingsView.as_view(), name="motion_recordings"),
     path("motions/<uuid:motion_uuid>/projects/", views.MotionProjectCreateView.as_view(), name="motion_project_add"),
     path("motions/<uuid:motion_uuid>/versions/", views.StartRenderingView.as_view(), name="motion_version_start"),
+    path("motions/<uuid:motion_uuid>/check/", views.MotionCheckVideosView.as_view(), name="motion_check_videos"),
     path(
         "motions/<uuid:motion_uuid>/versions/<int:number>/bvh/",
         views.MotionVersionBvhView.as_view(),
         name="motion_version_bvh",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/cancel/",
+        views.MotionVersionCancelView.as_view(),
+        name="motion_version_cancel",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/log/",
+        views.MotionVersionLogView.as_view(),
+        name="motion_version_log",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/results/",
+        views.MotionVersionResultsView.as_view(),
+        name="motion_version_results",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/points2d/",
+        views.MotionVersionPoints2dView.as_view(),
+        name="motion_version_points2d",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/quality/",
+        views.MotionVersionQualityView.as_view(),
+        name="motion_version_quality",
+    ),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/export/<str:file_format>/",
+        views.MotionVersionExportView.as_view(),
+        name="motion_version_export",
     ),
 ]

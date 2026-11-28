@@ -4,13 +4,14 @@
  * the same ProgressTracker, and serves the frontend's sample BVH as the result.
  */
 import { parseCheckOutput } from '../shared/check'
+import { parseComparison } from '../shared/comparison'
 import { ProgressTracker } from '../shared/progress'
 import type { Backend, Progress, RunOptions, VideoFile } from '../shared/types'
 
 const VIDEOS: VideoFile[] = [
-  { path: '/mock/take01/take01_cam0_iphone16pro.MOV', name: 'take01_cam0_iphone16pro.MOV', sizeMb: 412.3 },
-  { path: '/mock/take01/take01_cam1_iphone15.MOV', name: 'take01_cam1_iphone15.MOV', sizeMb: 398.0 },
-  { path: '/mock/take01/take01_cam2_fold.mp4', name: 'take01_cam2_fold.mp4', sizeMb: 350.6 },
+  { path: '/mock/take01/take01_cam0_iphone16pro.MOV', name: 'take01_cam0_iphone16pro.MOV', sizeMb: 412.3, bytes: 432_330_342, modifiedMs: 1760640000000 },
+  { path: '/mock/take01/take01_cam1_iphone15.MOV', name: 'take01_cam1_iphone15.MOV', sizeMb: 398.0, bytes: 417_333_248, modifiedMs: 1760640000000 },
+  { path: '/mock/take01/take01_cam2_fold.mp4', name: 'take01_cam2_fold.mp4', sizeMb: 350.6, bytes: 367_630_745, modifiedMs: 1760640000000 },
 ]
 
 function script(options: RunOptions): string[] {
@@ -23,9 +24,16 @@ function script(options: RunOptions): string[] {
     lines.push(`Using saved 3D joints from ${outDir}/out3d.pose_raw.json`)
   } else {
     for (const v of videos) lines.push(`Detecting joints in ${v} (${detector})`)
-    if (videos.length > 1) lines.push(`Detecting ${videos.length} videos at once, ${videos.length} processes`)
-    for (let f = 30; f <= 300; f += 30) for (const v of videos) lines.push(`progress: detect ${v} ${f}/300`)
-    for (const v of videos) lines.push(`Detected joints in ${v} (${(40 + videos.indexOf(v) * 3).toFixed(0)} s)`)
+    // as run_pipeline.py's detect_jobs: the setting, or one per video up to the cores and 4 when it is 0;
+    // one at a time prints no "at once" line
+    const atOnce = Math.max(1, Math.min(options.jobs || Math.min(navigator.hardwareConcurrency || 4, 4), videos.length))
+    if (atOnce > 1) lines.push(`Detecting ${videos.length} videos at once, ${atOnce} processes`)
+    // in batches of atOnce, so the rows show the queue as a real run does
+    for (let i = 0; i < videos.length; i += atOnce) {
+      const batch = videos.slice(i, i + atOnce)
+      for (let f = 30; f <= 300; f += 30) for (const v of batch) lines.push(`progress: detect ${v} ${f}/300`)
+      for (const v of batch) lines.push(`Detected joints in ${v} (${(40 + videos.indexOf(v) * 3).toFixed(0)} s)`)
+    }
     lines.push(
       options.clapTimes
         ? `Clap at ${videos.map((_, i) => `cam${i} ${options.clapTimes![i].toFixed(3)} s`).join(', ')}`
@@ -99,10 +107,130 @@ const METRICS = {
   timing: { total_s: 184.2, detect: { cam0_s: 40, cam1_s: 43, cam2_s: 46 } },
 }
 
+// what compare_triangulation.py (report version 2) wrote for a real three-iPhone take (MediaPipe, 2026-11-16), camera names changed
+const COMPARISON = {
+  "schema": 2,
+  "detector": "mediapipe",
+  "smoother": "savgol",
+  "cameras": [
+    "take01_cam0_iphone16pro",
+    "take01_cam1_iphone15",
+    "take01_cam2_fold"
+  ],
+  "frames": 669,
+  "fps": 30.0,
+  "block_frames": 30,
+  "resamples": 1000,
+  "min_effect_percent": 3.0,
+  "run_numbers": {
+    "jitter_mm": 11.3795,
+    "bone_spread_mm": 36.5063,
+    "missing_percent": 8.1578
+  },
+  "methods": {
+    "A": {
+      "label": "Today's method",
+      "reprojection_px": 9.0419,
+      "robust_skipped": false,
+      "noise_px": null
+    },
+    "C": {
+      "label": "C: plays down a phone that disagrees",
+      "reprojection_px": 8.5191,
+      "robust_skipped": false,
+      "noise_px": {
+        "take01_cam0_iphone16pro": 5.8508,
+        "take01_cam1_iphone15": 8.0301,
+        "take01_cam2_fold": 5.4695
+      }
+    }
+  },
+  "scores": {
+    "held_out_px": {
+      "A": 17.552,
+      "C": 17.5459,
+      "difference": -0.0061,
+      "percent": -0.0348,
+      "low": -0.0317,
+      "high": 0.0192,
+      "verdict": "unclear",
+      "range_reason": null,
+      "points": 52497
+    },
+    "jitter_mm": {
+      "A": 11.2308,
+      "C": 11.2302,
+      "difference": -0.0006,
+      "percent": -0.0052,
+      "low": -0.4959,
+      "high": 0.4105,
+      "verdict": "unclear",
+      "range_reason": null,
+      "points": 19863
+    },
+    "bone_spread_mm": {
+      "A": 15.7082,
+      "C": 15.2199,
+      "difference": -0.4883,
+      "percent": -3.1087,
+      "low": -0.9222,
+      "high": -0.0435,
+      "verdict": "better",
+      "range_reason": null,
+      "frames": 339
+    },
+    "missing_percent": {
+      "A": 8.1578,
+      "C": 7.7819,
+      "difference": -0.376,
+      "percent": -4.6086,
+      "low": null,
+      "high": null,
+      "verdict": null,
+      "range_reason": null,
+      "info_only": true,
+      "c_adds": 112,
+      "c_drops": 29
+    }
+  },
+  "held_out": {
+    "available": true,
+    "reason": null,
+    "per_camera": {
+      "take01_cam0_iphone16pro": {
+        "A": 13.3575,
+        "C": 13.4946,
+        "points": 17574
+      },
+      "take01_cam1_iphone15": {
+        "A": 29.246,
+        "C": 29.25,
+        "points": 17878
+      },
+      "take01_cam2_fold": {
+        "A": 9.6113,
+        "C": 9.4469,
+        "points": 17045
+      }
+    },
+    "points": 52497,
+    "robust_ran": false
+  },
+  "notes": [
+    "With 3 phones, hiding one leaves two, and C cannot tell which of two phones is the odd one out: the hide-one-phone score tests only C's depth (distance) correction. The other scores use all 3 phones and so reflect all of C.",
+    "Bone length wobble uses the 339 of 669 frames where every joint was measured (or filled across a short gap) by both methods; on the others a joint is drawn across a gap, which changes bone lengths by itself.",
+    "One take is not enough to decide D-004: compare several takes, with each detector."
+  ]
+}
+
+/** ?compare=fail in the preview's address shows the failed state instead. */
+const compareFails = typeof location !== 'undefined' && new URLSearchParams(location.search).get('compare') === 'fail'
+
 const logListeners = new Set<(line: string) => void>()
 const progressListeners = new Set<(p: Progress) => void>()
 let cancelled = false
 let lastSmoother = 'savgol'
+let compareCancelled = false
 
 export const mock: Backend = {
   async chooseDirectory() {
@@ -123,15 +251,38 @@ export const mock: Backend = {
   async run(options) {
     cancelled = false
     lastSmoother = options.smoother
-    const tracker = new ProgressTracker(options.videos)
+    const tracker = new ProgressTracker(options.videos, options.jobs)
     for (const line of script(options)) {
-      if (cancelled) return { ok: false, exitCode: null, error: 'Cancelled' }
       await new Promise((r) => setTimeout(r, line.startsWith('progress') ? 60 : 250))
+      // checked after the wait, as a real Cancel stops the step that is running before its line prints
+      if (cancelled) return tracker.result(null, true)
       logListeners.forEach((cb) => cb(line))
       const p = tracker.feed(line)
       if (p) progressListeners.forEach((cb) => cb(p))
     }
     return tracker.result(0)
+  },
+  async compareTriangulation(outDir, smoother) {
+    compareCancelled = false
+    const say = (line: string) => logListeners.forEach((cb) => cb(line))
+    say(`$ python -u -m mocap_pipeline.compare_triangulation --out ${outDir}/out3d.json --calibration ${outDir}/calibration.json --smoother ${smoother}`)
+    await new Promise((r) => setTimeout(r, 400))
+    if (compareFails) {
+      const error = `No saved joints for camera take01_cam1_iphone15 (out3d.keypoints.take01_cam1_iphone15.npz in ${outDir}). Run the take to the end first (the comparison reuses its saved files).`
+      say(error)
+      return { ok: false, error }
+    }
+    for (const line of ['Comparing today\'s method with C on 3 phones, 669 frames (mediapipe joints)', 'Triangulating with Today\'s method',
+      'Triangulating with C: plays down a phone that disagrees', 'Leaving one phone out at a time (Today\'s method)',
+      'Leaving one phone out at a time (C: plays down a phone that disagrees)', `Saved triangulation comparison to ${outDir}/out3d.triangulation_comparison.json`]) {
+      await new Promise((r) => setTimeout(r, 400))
+      if (compareCancelled) return { ok: false, error: 'Cancelled' }
+      say(line)
+    }
+    return { ok: true, report: parseComparison(JSON.stringify(COMPARISON)) }
+  },
+  async cancelComparison() {
+    compareCancelled = true
   },
   async cancel() {
     cancelled = true

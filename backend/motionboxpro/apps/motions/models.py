@@ -10,7 +10,7 @@ from motionboxpro.utils.files import file_path
 class Motion(models.Model):
     """
     One motion: 2 to 4 recordings of the same performance, processed together by the
-    pipeline into a skeleton you can play back and export as .bvh. The recordings it
+    pipeline into a skeleton you can play back and export as .bvh, .json or .csv. The recordings it
     uses are in MotionRecording; the project it sits in is in ProjectMotion. Its outputs,
     the pipeline runs and any manual edits, are MotionVersion rows.
     """
@@ -42,9 +42,15 @@ class Motion(models.Model):
     @property
     def status(self):
         """Progress of the latest pipeline run, or draft if the motion has never been processed."""
-        latest = self.versions.filter(source=MotionVersion.Source.PIPELINE).order_by("-created_at").first()
+        # only the status column: a version's outputs are megabytes, and this runs for every motion listed
+        latest = (
+            self.versions.filter(source=MotionVersion.Source.PIPELINE)
+            .order_by("-created_at")
+            .values_list("status", flat=True)
+            .first()
+        )
 
-        return latest.status if latest else Motion.Status.DRAFT
+        return latest if latest else Motion.Status.DRAFT
 
     @property
     def recording_count(self):
@@ -78,9 +84,12 @@ class MotionVersion(models.Model):
         RUNNING = "running", "Running"
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
+        # stopped by its owner (Cancel on the motion page); like failed, it frees the render slot
+        CANCELLED = "cancelled", "Cancelled"
 
     class Stage(models.TextChoices):
         DETECTING = "detecting", "Detecting joints"
+        SYNCING = "syncing", "Syncing cameras"
         CALIBRATING = "calibrating", "Calibrating cameras"
         TRIANGULATING = "triangulating", "Triangulating"
         WRITING = "writing", "Writing files"
@@ -113,7 +122,15 @@ class MotionVersion(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     # Set on every save, e.g. when points are edited
     updated_at = models.DateTimeField(auto_now=True)
-    # When the pipeline finished this run (pipeline versions only). Processing time needs a started_at too (not added yet)
+    # When the render process switched this run to running (pipeline versions only)
+    started_at = models.DateTimeField(null=True, blank=True)
+    # The render process's last sign of life, written every few seconds while it runs (see rendering.py)
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    # True while a queued render waits in line for one of the server's MAX_RENDERS_RUNNING slots
+    # (rendering.py). It has no render process yet, so the stale check leaves it alone. Cleared when
+    # start_next_renders gives it a slot and starts its process
+    waiting_for_slot = models.BooleanField(default=False)
+    # When this run ended, done or failed (pipeline versions only). Processing time is finished_at - started_at
     finished_at = models.DateTimeField(null=True, blank=True)
 
     # Pipeline settings and progress. A manual edit leaves these empty and uses its parent's.
@@ -126,6 +143,11 @@ class MotionVersion(models.Model):
     pose_model = models.CharField(max_length=20, choices=PoseModel.choices, default=PoseModel.MEDIAPIPE)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
     stage = models.CharField(max_length=20, choices=Stage.choices, null=True, blank=True)
+    # how far the render has got: the stage and, per camera, its detection frame count and state
+    # (progress.ProgressReader.snapshot). Saved by the render's heartbeat while it runs, and kept after
+    progress = models.JSONField(null=True, blank=True)
+    # when the owner pressed Cancel on a running render; its process sees it on the next beat and stops
+    cancel_requested_at = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True)
 
     # Outputs of the run, kept in the database (the pipeline writes them to a temporary folder, which is then deleted)

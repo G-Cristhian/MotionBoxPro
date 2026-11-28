@@ -10,7 +10,6 @@ New to the code? [docs/backend-outline.md](../../docs/backend-outline.md) walks 
 # Running
 ```
 $ cd backend
-$ python -m pip install -r mocap_pipeline/requirements.txt
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -18,7 +17,6 @@ On Windows, in PowerShell, from `backend` and without activating the venv:
 
 ```
 cd $HOME\CS472_Mocap\backend
-.venv\Scripts\python.exe -m pip install -r mocap_pipeline\requirements.txt
 .venv\Scripts\python.exe -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV cam2.mp4 --height-m 1.75
 ```
 
@@ -37,7 +35,7 @@ The calibration is reused on the next run; add `--recalibrate` if a camera moved
 `--detector mediapipe|rtmpose` picks the stage 1 model (default `mediapipe`). Each model lives in `stage1_keypoints/backends.py` and fills the same 33 MediaPipe joints, so stages 2 and 3 do not change.
 
 - `mediapipe`: MediaPipe PoseLandmarker (heavy), tracks the performer between frames.
-- `rtmpose`: RTMPose with the Halpe-26 (body with feet) model, via `rtmlib`. A person detector runs every frame (every N frames with `--rtmpose-detect-every N`) and the largest person is taken as the performer. Fills 21 of the 33 joints, every one stages 2 and 3 use (eye corners, mouth and fingers stay empty; the foot tip comes from the big toe). The models download on the first run, to `~/.cache/rtmlib`; `--model` is not used.
+- `rtmpose`: RTMPose with the Halpe-26 (body with feet) model, via `rtmlib`. A person detector runs every frame (every N frames with `--rtmpose-detect-every N`) and the largest person is taken as the performer. Fills 21 of the 33 joints, every one stages 2 and 3 use (eye corners, mouth and fingers stay empty; the foot tip comes from the big toe). The models download on the first run of each mode, to `~/.cache/rtmlib`, once, before the videos are detected (several detection processes downloading them at the same time collided on Windows); `--model` is not used. It runs on the CPU with its threads told not to busy-wait (`config.RTMPOSE_THREAD_SPINNING`), so detecting several videos at once pays off: on a 16-core Ryzen a 4-phone take took 18 minutes instead of about an hour. rtmlib trusts any file already in `~/.cache/rtmlib/hub/checkpoints` (`TORCH_HOME` or `XDG_CACHE_HOME` move it) and checks no size, so a download that was cut off, or a model file left damaged, fails every run until it is deleted. When an error reads like that, the message names the mode's files to delete there; it never asks to delete the whole folder, which with `TORCH_HOME` set is PyTorch's.
   - `--rtmpose-mode lightweight|balanced|performance`: the model size (default `balanced`, `config.RTMPOSE_MODE`).
   - `--rtmpose-device cpu|cuda`: where it runs (default `cpu`). `cuda` needs an NVIDIA GPU and `onnxruntime-gpu` in place of `onnxruntime`; the run stops at once if the GPU cannot be used.
   - `--rtmpose-detect-every N`: run the person detector every N frames (default 1, `config.RTMPOSE_DETECT_EVERY`); in between, the performer is looked for around the previous frame's joints.
@@ -47,6 +45,14 @@ To compare models on the same take, give each its own output and calibration, so
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --out output/mp/out3d.json --calibration output/mp/calibration.json
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75 --detector rtmpose --out output/rtm/out3d.json --calibration output/rtm/calibration.json
 ```
+
+## Arm and leg twist
+`--roll smooth|per-frame` picks how the `.bvh` twists the upper arms, forearms, thighs and shins about their bones, which joint positions alone cannot measure (default `smooth`, `config.ROLL`).
+
+- `smooth`: the previous frame's twist is carried forward, in world coordinates, with the smallest turn that follows the bone, then eased 15% a frame (`ROLL_PULL`) toward the natural twist. It never flips, and jitter in the torso's measured orientation does not reach the arms; a quick real twist shows up a few frames late, and an arm held still on a spinning body trails the spin by about 34 degrees at half a turn a second, catching up within a second after.
+- `per-frame`: the natural twist alone, the smallest turn from the T-pose direction, so every frame stands on its own and two runs of the same pose always agree. It can turn quickly when a limb passes close to pointing back along its T-pose direction.
+
+Where MediaPipe sees the hand, the forearm's and the hand's twist come from the palm instead: `per-frame` takes it at once, `smooth` eases toward it 15% a frame (`PALM_PULL`) and keeps it through frames without a usable palm, because MediaPipe's hand points are noisy enough to flip the forearm and spin the hand between frames. A palm reading narrower than half the take's median width (`PALM_MIN_WIDTH`) or than 1 cm (`PALM_MIN_WIDTH_M`) is ignored, and the last good twist is kept, relative to the upper arm, until the next one; the run says how many frames were ignored (`rig.palm_ignored_frames`). The metrics record the choice as `rig.roll`.
 
 ## Choosing the smoother
 `--smoother savgol|butterworth` picks the stage 2c filter that removes jitter from the 3D joints (default `savgol`). Both live in `stage2_reconstruct/smooth.py`; the constants are in `config.py`.
@@ -74,14 +80,14 @@ Every stage saves its result next to the `--out` file, named after it. For the d
 | `out3d.metrics.json` | all | quality numbers for the run, see Metrics below |
 | `out3d.log` | all | everything the run printed, time-stamped |
 
-`--resume` loads these instead of recomputing: detection is skipped for a video whose keypoints file exists, whose video has not changed (size and modification time are checked), which was made with the same `--detector`, `--rtmpose-mode` and `--rtmpose-detect-every`, and which holds the whole video (its last frame is within `config.DETECT_SHORT_READ_S`, 0.25 s, of the end of the video stream, as the file states it or, for a live-recorded webm/mkv that states none, as its last packet shows; a shorter file, left by a read that stopped partway, is detected again with a line saying why and that a `calibration.json` made from that run needs `--recalibrate`, and a video that cannot be opened is detected again rather than trusted. Detection itself fails on such a read instead of saving it, naming how many seconds it read; a video with no length at all is detected with a line saying it could not be checked), the clap search is skipped when the sync file exists, and triangulation is skipped when the pose file is newer than the calibration, sync and keypoints files. Smoothing and the `.bvh` always run, so tuning them is a quick `--resume` away:
+`--resume` loads these instead of recomputing, but only what still matches its inputs: detection is skipped for a video whose keypoints file exists, whose video has not changed (size and modification time are checked) and which was made with the same `--detector`, `--rtmpose-mode`, `--rtmpose-detect-every` and MediaPipe model file (`--model`, compared by name and size) and which holds the whole video (its last frame is within `config.DETECT_SHORT_READ_S`, 0.25 s, of the end of the video stream, as the file states it or, for a live-recorded webm/mkv that states none, as its last packet shows; a shorter file, left by a read that stopped partway, is detected again with a line saying why and that a `calibration.json` made from that run needs `--recalibrate`, and a video that cannot be opened is detected again rather than trusted; detection itself fails on such a read instead of saving it, naming how many seconds it read, and a video with no length at all is detected with a line saying it could not be checked); the clap search is skipped when the sync file was made from the same videos with the same `--sync-signal` and `--clap-threshold` (each camera's video size and modification time and both settings are stored in it; if a video changed, the clap is searched for again in every video, since each clap is checked against camera 0's, while a chirp is searched for again only in the changed videos; clap times typed with `--sync` are kept while their videos are unchanged, and the run says so when the audio search replaces them); and triangulation is skipped when the calibration, sync and keypoints files have exactly the contents the pose file was made from (it stores a checksum of each). A stage file that cannot be read, such as one cut short by Ctrl-C or Cancel, is redone with a message; every file the pipeline writes (the stage files, `out3d.json`, `out3d.bvh`, `out3d.metrics.json`) is saved under a temporary name and renamed when complete, so that cannot happen to a new one. Two runs writing the same output folder at the same time are not supported. Smoothing and the `.bvh` always run, so tuning them is a quick `--resume` away:
 ```
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75            # full run, minutes
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --no-smooth       # seconds
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --smoother butterworth   # the other filter
 $ python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --resume --recalibrate --height-m 1.75   # redo calibration, and the triangulation that depends on it
 ```
-`--sync` given by hand wins over the saved clap times; a changed `calibration.json` makes the pose file stale automatically.
+`--sync` given by hand wins over the saved clap times; a changed calibration file, or a different one given with `--calibration`, makes the pose file stale automatically, whatever the files' dates. Files saved before these checks existed: the pose file is triangulated again once; a sync file is trusted once (so clap times typed by hand survive) and then rewritten with its videos; keypoints files, which did not record their MediaPipe model, are kept with the default model and detected again with any other `--model`. A video that changes while a run is using it stops the run with a message, since its joints and its clap time would no longer belong together.
 
 `--stop-after keypoints|sync|calibrate|triangulate` runs up to that stage, writes its file and stops, so one person can hand another the data for the next stage without sharing the videos. The files load with `mocap_pipeline.io` (`load_keypoints`, `load_sync`, `load_rig`, `load_pose3d`).
 
@@ -95,13 +101,17 @@ Every run writes `out3d.metrics.json` (next to `--out`, also when the run fails 
 |---|---|
 | `stage1.<camera>` | frames, fraction with no person, mean confidence overall and per joint |
 | `sync` | clap time per camera, where the times came from, the sync signal (clap or chirp), the clap threshold; under `cross_check`, keyed by the video file name (a dot in the name splits the key), each camera's shift against camera 0 in ms and whether it was applied. Only when the claps were searched for, not with `--sync` or saved clap times |
-| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types, board fallback. When a saved calibration is reused only `reused_file` is recorded |
+| `calibrate` | starting pair, distinct correspondences per pair (how much the performer moved), reprojection error per camera, camera types, whether the mean error is over `--max-error` (`over_max_error`). When a saved calibration is reused, `reused_file` is recorded instead of the starting pair and correspondences, and `over_max_error` is checked from the saved errors (null when the file has none) |
 | `scale`, `floor` | upright frames, metres per unit, floor fit residual and spread, tilt from the body's up direction, whether the fitted plane was trusted. Absent when a saved calibration is reused |
 | `triangulate` | mean reprojection error overall and per joint, views dropped as outliers, joints failed, joints with fewer than 2 views. Absent when `--resume` reuses the saved 3D joints; after `--stop-after calibrate` it holds the rough pass used to set the scale |
 | `smooth.gaps` | gaps filled and gaps left missing |
 | `pose_raw`, `pose_final` | missing fraction overall and per joint, counting only the joints the detector can find (the others are listed under `joints_not_detected`), mean cameras per joint, before and after smoothing |
 | `rig.bone_lengths` | per bone: median length, standard deviation over the take and as a fraction; the cleanest precision number without ground truth |
 | `rig.unsolved_frames`, `rig.unsolved_frames_per_joint` | frames where a joint's rotation could not be worked out from the 3D joints (a bone of zero length, or its directions all on one line, as when one joint is triangulated metres off); the joint keeps its previous rotation there, the rest pose at the very start |
+| `rig.roll` | how arm and leg twist was chosen (`--roll`) |
+| `rig.feet_and_hands`, `rig.head` | per ankle, wrist and the head: frames whose rotation was measured from the heel and toe, the knuckles and palm, or the ears and nose; frames that copied the bone above because those points were missing; and frames still fading back out of that copied pose after the points returned |
+| `rig.palm_ignored_frames` | per hand: frames whose index and pinky points were too close together to trust the palm's direction (`PALM_MIN_WIDTH`, `PALM_MIN_WIDTH_M`) |
+| `rig.hand_points` | whether any hand was measured; false with RTMPose, whose body model has no hand points (the log says so) |
 | `timing` | seconds per stage and total |
 
 Reading it: calibration error under about 3 px and bone-length standard deviation under about 1 cm mean the setup worked. A camera with a much higher reprojection error than the others moved or has the wrong field of view. A high missing fraction on one joint means that joint was hidden from all but one camera. The API serves the file at `GET /takes/<id>/metrics.json`.
@@ -121,7 +131,6 @@ It takes seconds and says which files the pipeline cannot use.
 | 1 | `stage1_keypoints/detect.py` | pose model (`backends.py`, `--detector`) on every frame: pixel joints, confidence, real frame times |
 | 2a | `stage2_reconstruct/sync.py` | finds the clap in each video's audio, puts all cameras on one 30 fps timeline |
 | 2b | `stage2_reconstruct/calibrate.py` | camera positions from the performer's joints (ours, not Liu et al.) |
-| 2b | `stage2_reconstruct/board_calibration.py` | ChArUco board fallback if the above fails |
 | 2b | `stage2_reconstruct/iphone_camera.py` | iPhone lens focal length from the video metadata |
 | 2b | `stage2_reconstruct/scale_floor.py` | metres from the performer's height, floor at Y = 0, Y up |
 | 2c | `stage2_reconstruct/triangulate.py` | 3D joints from every camera that saw them, drops the worst disagreeing view of a point, repeatedly, while more than two remain |
@@ -153,11 +162,7 @@ iPhone settings, the same on every phone: same resolution and frame rate; Auto F
 
 If a clap can't be found (no audio track, or no sharp loud sound in the first 10 s), it stops and says so, and the message reports the sharpest sound it did find: when it happened, how many times louder than the room it was and how many times louder than the moment before, against the thresholds (`CLAP_MIN_PROMINENCE` and `CLAP_MIN_RISE` in `config.py`). If that sound is the clap, rerun with `--clap-threshold 0.5` (it multiplies both thresholds; `check_videos` takes the same flag). Otherwise give the clap time in each video by hand, in seconds: `--sync 1.25 0.80 1.10`.
 
-If calibration from the performer fails (too little movement, or error above `--max-error`), it stops and asks for board videos:
-```
-$ python mocap_pipeline/stage2_reconstruct/board_calibration.py make-board board.png      # print at 100% scale, 300 dpi
-$ python -m mocap_pipeline.run_pipeline cam0.mp4 cam1.mp4 --height-m 1.75 --recalibrate --charuco-videos cam0_board.mp4 cam1_board.mp4
-```
+If no calibration can be made from the performer (too little movement), it stops and says why: film the calibration walk again (step 3: longer, covering the whole space, with every camera seeing the performer). If a calibration is made but its mean error is above `--max-error`, the run carries on and prints a warning, and `out3d.metrics.json` records `calibrate.over_max_error`: the animation is written but may be wrong. Check the causes in filming.md section 11 (a phone moved, the lens switched, a wrong `--fov`), then rerun with `--recalibrate`, or film the walk again. There is no board fallback.
 
 ---
 # Output
@@ -169,12 +174,13 @@ $ python -m mocap_pipeline.run_pipeline cam0.mp4 cam1.mp4 --height-m 1.75 --reca
 
 ---
 # Skeleton animation (.bvh)
-The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton: Hip (root), hips, knees, ankles, Spine, Thorax, Neck, Head, shoulders, elbows, wrists. Centimetres, Y up, character facing +Z; rotation channels Z X Y. It opens in Blender (File > Import > Motion Capture (.bvh)) and three.js's BVHLoader (the frontend viewer).
+The `.bvh` holds the 17-joint Human3.6M (H36M) skeleton with a rotating head: Hip (root), hips, knees, ankles, Spine, Thorax, Neck, Head, shoulders, elbows, wrists, each with three rotation channels, and End Sites for the feet, hands and the top of the skull. Centimetres, Y up, character facing +Z; rotation channels Z X Y. It opens in Blender (File > Import > Motion Capture (.bvh)) and three.js's BVHLoader (the frontend viewer).
 
-- MediaPipe has no spine, neck or top of head, so they are approximated (see `joints.RIG_JOINT_SOURCES`): Spine halfway between hips and shoulders, Neck halfway between shoulders and ears, Head 2/3 of the shoulder-to-ear distance above the ears.
-- Bone lengths are fixed for the whole take: the median over all frames, left and right averaged.
+- MediaPipe has no spine, neck or top of head, so they are approximated (see `joints.RIG_JOINT_SOURCES`): Spine halfway between hips and shoulders, Neck halfway between shoulders and ears, Head at the centre of the ears, and the top of the skull (`HeadTop`, the head's End Site) 2/3 of the shoulder-to-ear distance above the ears. Files made before 14 November 2026 had no Head joint: the top of the skull was the Neck's End Site.
+- Bone lengths are fixed for the whole take: the median over all frames, left and right averaged. The foot End Site sits at the toe (the measured ankle-to-toe length, in the direction the toe lies in the ankle's own frame) and the hand End Site at the knuckles (wrist-to-knuckles length); 0.4 of the shin and forearm along the rest direction when never seen.
 - Frames where a joint is missing are filled from the neighbouring frames.
-- Twist along a limb can't be measured from joint positions, so arm twist follows the body's up direction and leg twist the hip line.
+- Feet point and flex: the ankle turns with the heel-to-toe direction. Hands bend at the wrist and the forearm turns with the palm (MediaPipe's index and pinky points); RTMPose has no hand points, so its hands follow the forearms. The head turns and nods with the ear line and the nose. A frame without those points copies the bone above, fading into that pose and back out over about a quarter of a second (`DETAIL_FADE_FRAMES`) instead of snapping, and the metrics count it.
+- Twist along a limb can't be measured from joint positions; `--roll` decides it (see "Arm and leg twist").
+- Each frame's angles are the one of the two equivalent Z X Y sets closest to the previous frame, so the numbers don't jump by 180 degrees when a joint passes 90 degrees on X.
 
 Stage 3 is based on [video2bvh](https://github.com/KevinLTT/video2bvh) (`bvh_skeleton/h36m_skeleton.py`, `bvh_helper.py`, `math3d.py`), MIT License, Copyright (c) 2020 KevinLTT. Its skeleton, bone-length rules, per-joint orientation rules and BVH writer were adapted to our Y-up data, with the rotation maths done by scipy. The license text is in the header of each `stage3_rig` file.
-

@@ -1,0 +1,229 @@
+/* the render's progress (RenderProgress) and the run log (LogPanel) on the motion page */
+.rprogress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.rprogress__title {
+  margin: 0;
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+}
+.rprogress__note {
+  margin: 0;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.rprogress__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(14px * var(--font-scale));
+}
+.rprogress__step--todo {
+  /* ink-2, not muted: 14:1 against white (the website rule aims for AAA); the ○ and the words say "not started" */
+  color: var(--ink-2);
+}
+.rprogress__step--current,
+.rprogress__step--stopped {
+  /* text in ink-2 (14:1, AAA); the brand purple and pink (5.2:1 and 4.5:1) colour only the marks */
+  font-weight: 800;
+  color: var(--ink-2);
+}
+.rprogress__step--current .rprogress__mark {
+  color: var(--purple);
+}
+.rprogress__step--stopped .rprogress__mark {
+  color: var(--pink);
+}
+.rprogress__cams {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rprogress__cam {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  font-size: calc(14px * var(--font-scale));
+}
+.rprogress__camname {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.rprogress__camtext {
+  color: var(--ink-2);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.rprogress__cam--failed .rprogress__camtext {
+  color: var(--ink-2);
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  font-weight: 700;
+  text-align: left;
+  grid-column: 1 / -1;
+}
+.rprogress__bar {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 8px;
+  accent-color: var(--purple);
+}
+
+.logpanel {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.logpanel__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+}
+.logpanel__toggle {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.logpanel__toggle:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.logpanel__count {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+.logpanel__text {
+  margin: 0;
+  max-height: 38vh;
+  overflow: auto;
+  padding: 10px 16px 14px;
+  background: #0e1116;
+  color: #e6e8ec;
+  font-size: calc(12.5px * var(--font-scale));
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.logpanel__text:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: -3px;
+}
+.logpanel__empty,
+.logpanel__problem {
+  margin: 0;
+  padding: 8px 16px 14px;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.rprogress__cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.rprogress__error {
+  margin: 0;
+  width: 100%;
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+/* the video check (VideoCheck), in the Recordings section */
+.vcheck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.vcheck__status,
+.vcheck__problem {
+  margin: 0;
+  color: var(--ink-2);
+}
+.vcheck__problem {
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  color: var(--ink-2);
+  font-weight: 700;
+}
+.vcheck__result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.vcheck__result--ok {
+  border-left-color: #56b4e9;
+}
+.vcheck__result--warnings {
+  border-left-color: #e0a800;
+}
+.vcheck__result--problems {
+  border-left-color: #d55e00;
+}
+.vcheck__summary {
+  margin: 0;
+  font-weight: 800;
+}
+.vcheck__videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__name {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.vcheck__specs {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+.vcheck__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__note {
+  padding-left: 8px;
+  border-left: 3px solid var(--line);
+}
+.vcheck__note--problem {
+  border-left-color: #d55e00;
+}
+.vcheck__note--warning {
+  border-left-color: #e0a800;
+}

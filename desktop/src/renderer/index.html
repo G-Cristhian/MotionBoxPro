@@ -19,14 +19,17 @@
         <div class="row">
           <button id="choose" class="btn">Choose folder…</button>
           <span id="folder" class="mono muted">no folder chosen</span>
+          <span id="folder-error" class="error"></span>
         </div>
         <p class="muted small">The folder should hold one take: one video per camera, named so that sorting by name gives camera order (cam0 first). Tick the ones to use.</p>
         <ul id="videos" class="videos"></ul>
+        <p id="order-note" class="error"></p>
 
         <div class="row">
           <button id="check" class="btn" disabled>Check the videos</button>
           <span class="muted small">Frame rate, lens metadata and the clap in each file, in seconds, without running the pose model. Worth doing before a long run.</span>
         </div>
+        <p id="check-error" class="error"></p>
         <div id="check-result" class="check" hidden></div>
 
         <div class="grid">
@@ -49,11 +52,12 @@
           <label>Clap loudness threshold<input id="clap-threshold" type="number" step="0.1" min="0.05" max="10" value="1" />
             <span class="note">1 is the normal setting. 0.5 accepts a clap half as strong, for a noisy room or a faint clap.</span>
           </label>
-          <label>Clap times (s), one per video, camera 0 first<input id="clap-times" type="text" class="mono" placeholder="blank = find them from the audio" />
-            <span class="note">For when the search picks the wrong sound: read the times off a video player.</span>
-          </label>
           <label>Videos detected at once<input id="jobs" type="number" step="1" min="0" max="16" value="0" />
             <span class="note">0 picks automatically (one process per video, up to 4). 1 runs them one after another.</span>
+          </label>
+          <label class="wide">Clap times (s), one per video, camera 0 first<input id="clap-times" type="text" class="mono" placeholder="blank = from the audio, or e.g. 1.25 0.80 1.10" />
+            <span class="note">Seconds, with a point for decimals and a space between times: 1.25 0.80 1.10. For when the search picks the wrong sound: read the times off a video player.</span>
+            <span id="clap-note" class="error"></span>
           </label>
           <label class="wide">Output folder<input id="outdir" type="text" class="mono" /></label>
           <label class="check"><input id="recalibrate" type="checkbox" checked /> Recalibrate (ignore an existing calibration.json)</label>
@@ -85,7 +89,7 @@
         <h2>3. Result</h2>
         <div id="result-error" class="error"></div>
         <div id="viewer" class="viewer" aria-label="Skeleton preview; drag to rotate, wheel to zoom"></div>
-        <div class="transport">
+        <div id="transport" class="transport">
           <button id="play" class="btn" aria-label="Play or pause">Play</button>
           <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time" />
           <span id="clock" class="mono">0.00 / 0.00 s</span>
@@ -96,8 +100,22 @@
           <p class="muted small">One row per run since the app was opened. "Rerun with the other smoother" keeps the detected joints, clap times, calibration and 3D points, and only redoes the smoothing, so two rows differ by the smoother alone.</p>
           <table id="runs" class="runs"></table>
         </div>
+        <div id="compare-box" class="compare" hidden>
+          <h3>Triangulation methods (decision D-004)</h3>
+          <p class="muted small">Redoes only the 3D step of this run, once with today’s method and once with C (which plays down a phone that disagrees with the others), on the same saved joints, clap times and calibration. No new detection, no change to the run’s files. Lower is better on every row. The range shows how the difference varies across this take’s seconds (the middle 95%). A row says “C better” or “C worse” only when the whole range is on one side of zero and the difference is at least 3%, the bar the D-004 experiment set in advance; smaller one-sided differences say “slightly”. These measure consistency, not accuracy, and one take is not enough to decide.</p>
+          <p id="compare-status" class="compare-status" role="status" aria-live="polite"></p>
+          <div class="table-scroll">
+            <table id="compare-table" class="runs compare-table" hidden></table>
+          </div>
+          <details id="compare-phones" hidden>
+            <summary>Hide-one-phone score for each phone</summary>
+            <table id="compare-per-phone" class="runs"></table>
+          </details>
+          <ul id="compare-notes" class="notes"></ul>
+        </div>
         <div class="row">
           <button id="rerun-smoother" class="btn">Rerun with the other smoother</button>
+          <button id="compare" class="btn">Compare triangulation methods</button>
           <button id="open-folder" class="btn">Open the output folder</button>
           <button id="again" class="btn">Run another take</button>
         </div>

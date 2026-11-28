@@ -1,0 +1,56 @@
+{
+ "format": 1,
+ "frames": 8,
+ "thresholds_px": {
+  "good": 3.0,
+  "bad": 10.0
+ },
+ "joints": {
+  "Hip": {
+   "good": 0.0,
+   "soso": 0.0,
+   "bad": 0.0,
+   "filled": 0.0,
+   "untracked": 1.0,
+   "unknown": 0.0,
+   "mean_error_px": null
+  },
+  "Spine": {
+   "good": 0.0,
+   "soso": 0.0,
+   "bad": 0.0,
+   "filled": 0.0,
+   "untracked": 0.0,
+   "unknown": 1.0,
+   "mean_error_px": null
+  },
+  "LeftKnee": {
+   "good": 0.25,
+   "soso": 0.25,
+   "bad": 0.25,
+   "filled": 0.125,
+   "untracked": 0.125,
+   "unknown": 0.0,
+   "mean_error_px": 6.3333
+  },
+  "Head": {
+   "good": 0.75,
+   "soso": 0.125,
+   "bad": 0.0,
+   "filled": 0.125,
+   "untracked": 0.0,
+   "unknown": 0.0,
+   "mean_error_px": 2.3571
+  }
+ },
+ "cameras": {
+  "a": {
+   "mean_error_px": 1.5,
+   "dropped_share": 0.0
+  },
+  "b": {
+   "mean_error_px": 3.0,
+   "dropped_share": 1.0
+  }
+ }
+}

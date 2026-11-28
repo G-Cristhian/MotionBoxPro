@@ -3,7 +3,7 @@
 // Needs `tsc -p tsconfig.main.json` first (npm test and the pytest fixture both run it).
 //
 //   node test/harness.cjs replay < doc.json
-//       doc = {videos: [...], lines: [{text, stderr}], exitCode}
+//       doc = {videos: [...], jobs (optional), lines: [{text, stderr}], exitCode}
 //       Feeds the lines through the ProgressTracker as runPipeline would and prints
 //       {progress: [...], result: {...}}.
 //
@@ -11,13 +11,18 @@
 //       Runs the pipeline exactly as the window does (runPipeline with a RunOptions
 //       object), cancelling when a log line contains TEXT, and prints
 //       {python, log: [...], progress: [...], result: {...}}.
+//
+//   node test/harness.cjs compare OUT_DIR SMOOTHER [--cancel-on TEXT]
+//       Runs the triangulation comparison exactly as the window does (runCompare) on the
+//       finished run in OUT_DIR, cancelling when a log line contains TEXT, and prints
+//       {python, log: [...], result: {...}}.
 const { readFileSync } = require('node:fs')
 const { ProgressTracker } = require('../dist/main/shared/progress.js')
-const { resolvePython, runPipeline } = require('../dist/main/main/pipeline.js')
+const { resolvePython, runCompare, runPipeline } = require('../dist/main/main/pipeline.js')
 
 function replay() {
   const doc = JSON.parse(readFileSync(0, 'utf8'))
-  const tracker = new ProgressTracker(doc.videos)
+  const tracker = new ProgressTracker(doc.videos, doc.jobs)
   const progress = []
   for (const { text, stderr } of doc.lines) {
     const p = tracker.feed(text, Boolean(stderr))
@@ -43,6 +48,17 @@ async function run(optionsPath, cancelOn) {
   return { python: resolvePython(), log, progress, result }
 }
 
+async function compare(outDir, smoother, cancelOn) {
+  const log = []
+  let handle = null
+  handle = runCompare(outDir, smoother, (line) => {
+    log.push(line)
+    if (cancelOn && line.includes(cancelOn)) handle.cancel()
+  })
+  const result = await handle.done
+  return { python: resolvePython(), log, result }
+}
+
 async function main(argv) {
   const [mode, ...rest] = argv
   let out
@@ -50,7 +66,12 @@ async function main(argv) {
   else if (mode === 'run') {
     const i = rest.indexOf('--cancel-on')
     out = await run(rest[0], i >= 0 ? rest[i + 1] : null)
-  } else throw new Error('usage: harness.cjs replay | run options.json [--cancel-on TEXT]')
+  } else if (mode === 'compare') {
+    const i = rest.indexOf('--cancel-on')
+    const positional = i >= 0 ? rest.slice(0, i) : rest
+    out = await compare(positional[0], positional[1] || 'savgol', i >= 0 ? rest[i + 1] : null)
+  }
+  else throw new Error('usage: harness.cjs replay | run options.json [--cancel-on TEXT] | compare OUT_DIR [SMOOTHER] [--cancel-on TEXT]')
   process.stdout.write(JSON.stringify(out))
 }
 

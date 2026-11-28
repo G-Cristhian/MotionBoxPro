@@ -2,10 +2,11 @@ import { Component, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, ReactNode } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
-import { Color, Mesh, MeshStandardMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import type { RigPart, Source } from '@/types'
+import { BackSide, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, Vector3 } from 'three'
+import type { Limb } from '@/features/motions/limbs'
 import { motionBounds, parseMotion, samplePositions } from './motion'
 import type { Motion } from './motion'
+import { JOINT_COLORS, MARKER_RIM } from './viewerState'
 import './viewer.css'
 
 export interface MotionInfo {
@@ -16,10 +17,10 @@ export interface MotionInfo {
 }
 
 interface Props {
-  parts: RigPart[]
+  /** the limbs a joint can belong to; clicking a joint selects its limb */
+  parts: Limb[]
   selectedId: string
   onSelect: (partId: string) => void
-  hidden: Source[]
   playing: boolean
   /** playhead in seconds; changing it from outside (scrubbing) seeks */
   time: number
@@ -29,20 +30,14 @@ interface Props {
   src?: MotionSource
   /** shown in the middle of the viewport while no motion is loaded */
   message?: string
+  /** shown under the message in a collapsed "Details" */
+  details?: string[]
 }
 
 export interface MotionSource {
   url: string
   /** display name; its extension (.bvh / .json) picks the parser */
   name: string
-}
-
-const SOURCE_VAR: Record<Source, string> = { suit: '--blue', ai: '--purple-soft', review: '--amber' }
-
-/** Read a colour from the design tokens (tokens.css) so the 3D view matches the page. */
-function tokenColor(name: string, fallback: string) {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return new Color(value || fallback)
 }
 
 /** True if the browser can draw 3D (WebGL); some locked-down or remote browsers can't. */
@@ -76,7 +71,7 @@ class ViewerErrorBoundary extends Component<{ children: ReactNode }, { error: st
  * replaces whatever is shown (public/samples/sample_take.bvh is a test file).
  */
 export function MotionViewport(props: Props) {
-  const { onMotionLoaded, src, message } = props
+  const { onMotionLoaded, src, message, details } = props
   const [motion, setMotion] = useState<Motion | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState<string | null>(null)
@@ -163,7 +158,9 @@ export function MotionViewport(props: Props) {
           <Canvas
             className="motionview__canvas"
             camera={{ position: [0, 1.4, 4.5], fov: 45, near: 0.05, far: 200 }}
-            aria-label="3D skeleton preview: drag to orbit, scroll to zoom, pick a joint to see where its motion came from"
+            // a label needs a role on the div it lands on (axe: aria-prohibited-attr, seen by Lighthouse 2026-11-28)
+            role="group"
+            aria-label="3D skeleton preview: drag to orbit, scroll to zoom, pick a joint to select its limb"
           >
             <ambientLight intensity={0.7} />
             <directionalLight position={[3, 6, 4]} intensity={1.4} />
@@ -171,8 +168,10 @@ export function MotionViewport(props: Props) {
               infiniteGrid
               cellSize={0.25}
               sectionSize={1}
-              cellColor="#2a2a35"
-              sectionColor="#4a4a58"
+              cellColor="#e4e4ec"
+              sectionColor="#c4c4d0"
+              cellThickness={0.8}
+              sectionThickness={1.4}
               fadeDistance={30}
               position={[0, 0, 0]}
             />
@@ -208,7 +207,22 @@ export function MotionViewport(props: Props) {
         </label>
       </div>
 
-      {!motion && !loading && message && <div className="motionview__message">{message}</div>}
+      {/* always there, so a screen reader announces a new message (a failed render) without moving focus */}
+      <div className="motionview__message" role="status">
+        {!motion && !loading && message && (
+          <div className="motionview__text">
+            {message}
+            {details && details.length > 0 && (
+              <details className="motionview__details">
+                <summary>Details</summary>
+                <pre tabIndex={0} role="region" aria-label="Last lines the render printed">
+                  {details.join('\n')}
+                </pre>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
       {error && (
         <div className="motionview__error" role="alert">
           {error}
@@ -221,7 +235,7 @@ export function MotionViewport(props: Props) {
 
 const UP = new Vector3(0, 1, 0)
 
-function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time, onTimeChange }: Props & { motion: Motion }) {
+function Skeleton3D({ motion, parts, selectedId, onSelect, playing, time, onTimeChange }: Props & { motion: Motion }) {
   const jointRefs = useRef<(Mesh | null)[]>([])
   const boneRefs = useRef<(Mesh | null)[]>([])
   const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
@@ -229,21 +243,20 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
   const lastEmitted = useRef(0)
   const sinceEmit = useRef(0)
 
-  // which rig part (if any) each joint belongs to
+  // which limb (if any) each joint belongs to
   const jointPart = useMemo(() => {
-    const byJoint = new Map<string, RigPart>()
+    const byJoint = new Map<string, Limb>()
     parts.forEach((part) => part.joints.forEach((j) => byJoint.set(j, part)))
     return motion.partJoints.map((j) => (j ? byJoint.get(j) : undefined))
   }, [motion, parts])
 
   const colors = useMemo(
     () => ({
-      suit: tokenColor(SOURCE_VAR.suit, '#5b8cff'),
-      ai: tokenColor(SOURCE_VAR.ai, '#8b6dff'),
-      review: tokenColor(SOURCE_VAR.review, '#f5a623'),
-      selected: tokenColor('--pink', '#e31c79'),
-      neutral: new Color('#8a8a99'),
-      bone: new Color('#4a4a58'),
+      limb: new Color(JOINT_COLORS.limb),
+      selected: new Color(JOINT_COLORS.selected),
+      neutral: new Color(JOINT_COLORS.neutral),
+      // dark charcoal, 14:1 against the white background
+      bone: new Color('#2b2b33'),
     }),
     [],
   )
@@ -252,17 +265,16 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
     () =>
       jointPart.map((part) => {
         const isSelected = part?.id === selectedId
+        const color = isSelected ? colors.selected : part ? colors.limb : colors.neutral
         const material = new MeshStandardMaterial({
-          color: isSelected ? colors.selected : part ? colors[part.status] : colors.neutral,
-          emissive: isSelected ? colors.selected : new Color(0x000000),
-          emissiveIntensity: isSelected ? 0.5 : 0,
-          roughness: 0.5,
-          transparent: true,
-          opacity: part && hidden.includes(part.status) ? 0.22 : 1,
+          color,
+          emissive: color,
+          emissiveIntensity: isSelected ? 0.45 : 0.35,
+          roughness: 0.35,
         })
         return material
       }),
-    [jointPart, selectedId, hidden, colors],
+    [jointPart, selectedId, colors],
   )
   const boneMaterial = useMemo(
     () => new MeshStandardMaterial({ color: colors.bone, roughness: 0.7 }),
@@ -270,6 +282,8 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
   )
   useEffect(() => () => jointMaterials.forEach((m) => m.dispose()), [jointMaterials])
   useEffect(() => () => boneMaterial.dispose(), [boneMaterial])
+  const rimMaterial = useMemo(() => new MeshBasicMaterial({ color: MARKER_RIM, side: BackSide }), [])
+  useEffect(() => () => rimMaterial.dispose(), [rimMaterial])
 
   // frame the camera on the take when a new one loads
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -372,7 +386,11 @@ function Skeleton3D({ motion, parts, selectedId, onSelect, hidden, playing, time
             }}
             name={name}
           >
-            <sphereGeometry args={[jointRadius, 16, 12]} />
+            <sphereGeometry args={[jointRadius, 24, 16]} />
+            {/* dark rim: a slightly larger sphere drawn from the inside, so only its edge shows */}
+            <mesh material={rimMaterial} scale={1.22} raycast={() => null}>
+              <sphereGeometry args={[jointRadius, 24, 16]} />
+            </mesh>
           </mesh>
         )
       })}

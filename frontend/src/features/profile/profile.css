@@ -1,0 +1,154 @@
+/* Two cards side by side, one column on narrow screens. Fonts scale with the user's text size like the rest of the app. */
+.profile {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 28px;
+  align-items: start;
+}
+
+.profile__card {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 28px;
+}
+
+.profile__muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(14px * var(--font-scale));
+}
+
+/* Account */
+.profile__who {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.profile__avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--purple);
+  color: #fff;
+  font-size: calc(24px * var(--font-scale));
+  font-weight: 700;
+}
+
+.profile__name {
+  margin: 0;
+  font-size: calc(22px * var(--font-scale));
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+/* Label and value rows, like the settings key rows */
+.profile__rows {
+  display: grid;
+  margin: 0;
+}
+
+.profile__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: calc(15px * var(--font-scale));
+}
+
+.profile__row dt {
+  color: var(--muted);
+}
+
+.profile__row dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Plan */
+.profile__plan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.profile__plan-head .eyebrow {
+  margin: 0;
+}
+
+.profile__plan-name {
+  margin: 8px 0 4px;
+  font-size: calc(30px * var(--font-scale));
+  letter-spacing: -0.02em;
+}
+
+.profile__badge {
+  margin-top: 4px;
+  padding: 5px 12px;
+  font-size: calc(12px * var(--font-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.profile__badge--silver {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.profile__badge--gold {
+  background: var(--amber-50);
+  color: #96620a;
+}
+
+/* Storage meter: a track with the used part filled in */
+.profile__meter {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.profile__meter span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--purple);
+}
+
+.profile__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+/* Expiry month, expiry year and security code on one row in the card dialog */
+.profile-expiry {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.profile__error {
+  margin: 0;
+  color: var(--pink);
+  font-size: calc(14px * var(--font-scale));
+}
+
+@media (max-width: 900px) {
+  .profile {
+    grid-template-columns: 1fr;
+  }
+}

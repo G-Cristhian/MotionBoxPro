@@ -28,6 +28,20 @@ DETECT_MAX_AUTO_JOBS = 4
 # short. Being in seconds, the allowance does not grow with the video's length.
 DETECT_SHORT_READ_S = 0.25
 
+# (ours) Whether RTMPose's ONNX Runtime threads may busy-wait ("spin") between
+# jobs, ONNX Runtime's default. Each session already runs one thread per
+# physical core, so with several detection processes the spinning threads
+# starve each other's work. Measured 2026-10-20 on a Ryzen 9 7950X (16 cores,
+# 32 threads), RTMPose balanced on CPU, 1920x1080 iPhone video, frames per
+# second per process: 4 processes at once 1.2 with spinning, 4.7 without (4.6
+# and 18.8 in total); 1 process alone 9.2 with, 10.1 without. Limiting the
+# thread count instead helped less (4 threads each: 3.9) and nothing once
+# spinning was off (8 threads each: 4.7). A whole 4-phone take (Chair Spin,
+# 17,500 frames) took 18 minutes instead of 59 (part of that run shared the
+# CPU with tests), with bit-identical joints.
+# MediaPipe does not use ONNX Runtime.
+RTMPOSE_THREAD_SPINNING = False
+
 # ---- Cameras (ours) ----------------------------------------------------------
 # At least two cameras in a front arc, iPhones and webcams mixed; no upper
 # limit (design decision D-024). Triangulating a joint needs two views, and
@@ -122,9 +136,19 @@ DEFAULT_HFOV_DEG = 65.0
 CALIB_MIN_CORRESPONDENCES = 200
 # (ours) 3D points a further camera must see to be placed (solvePnP).
 CALIB_MIN_PNP_POINTS = 50
-# (ours) calibration above this mean reprojection error (px) falls back to the
-# ChArUco board (stage2_reconstruct/board_calibration.py).
+# (ours) calibration above this mean reprojection error (px) is kept but flagged
+# with a warning and the metric calibrate.over_max_error (D-128).
 CALIB_MAX_ERROR_PX = 10.0
+# A camera whose calibration reprojection error is at or over this (px) is
+# marked "check" in the website's results view. Source: the "under 3 px" rule
+# in docs/procedures/processing-a-take.md, section 4.
+CALIB_GOOD_PX = 3.0
+# Colour cut-offs for each joint's reprojection error per frame in the
+# website's results view (quality.py): good under QUALITY_GOOD_PX, so-so from
+# there to QUALITY_BAD_PX, bad over it. Decided by the project owner, docs/specs/take-results/SPEC.md
+# "Decided", 10 November 2026 ("3 approved as listed").
+QUALITY_GOOD_PX = 3.0
+QUALITY_BAD_PX = 10.0
 
 # ---- Stage 2b: scale and floor ---------------------------------------------
 # Height is measured from the heels to the ears, then these are added: the
@@ -143,8 +167,8 @@ FLOOR_LOWEST_FRACTION = 0.2
 # ---- Stage 2c: triangulation ----------------------------------------------
 # Per-camera observations below this confidence are ignored for that joint.
 TRIANGULATION_MIN_CONFIDENCE = 0.5
-# A joint needs at least this many cameras in a frame, otherwise it is a gap.
-MIN_CAMERAS_PER_JOINT = 2
+# A joint needs at least 2 cameras in a frame, otherwise it is a gap. That is
+# the floor for triangulation (D-002), so it is fixed in triangulate.py, not set here.
 # Gaps up to this many frames are interpolated; longer gaps stay missing.
 MAX_GAP_FILL_FRAMES = 10
 # (ours) a camera whose reprojection is further off than this (px) is dropped
@@ -166,6 +190,41 @@ SMOOTHER = "savgol"
 # higher. Must be below half the frame rate. Starting guess, not measured.
 BUTTER_CUTOFF_HZ = 8.0
 BUTTER_ORDER = 2
+
+# ---- Stage 3: rig rotations (ours) -----------------------------------------
+# How the twist (roll) of the upper arms, forearms, thighs and shins is chosen;
+# joint positions alone cannot measure it (stage3_rig/rotations.py).
+# "smooth": carry the previous frame's twist forward with the smallest turn
+# that follows the bone, then pull it ROLL_PULL of the way toward the natural
+# twist each frame. "per-frame": the natural twist alone, the smallest turn
+# from the T-pose direction, so every frame stands on its own (where MediaPipe
+# sees the hand, per-frame takes the palm's twist at once, noise included). Chosen by
+# Gianni on 2026-11-14 (smooth by default, per-frame as the setting) after
+# measuring both on a real three-iPhone take: the old rule flipped the arms by
+# up to 175 degrees between frames (#88); smooth with a 15% pull left the
+# worst shoulder step at 31 to 34 degrees and the worst elbow at 36 to 37.
+# --roll overrides it per run.
+ROLL = "smooth"
+ROLL_PULL = 0.15
+# With the smooth roll, how far the forearm turns toward the twist the palm
+# measures (index to pinky) each frame, instead of taking it at once:
+# MediaPipe's hand points are noisy enough that taking it at once flipped the
+# elbows by up to 158 degrees on the 14 November three-iPhone take. Chosen by
+# measuring 10, 15, 30 and 50% on that take (Gianni, 2026-11-26, "2 a").
+PALM_PULL = 0.15
+# Palm readings narrower than this fraction of the take's median palm width
+# (index to pinky) are treated as unseen: points a few millimetres apart give
+# no usable direction (on the 14 November MediaPipe take the narrowest were
+# 4.6 and 5.6 mm against a median of 3.9 cm), and so are readings under
+# PALM_MIN_WIDTH_M whatever the median (a take where most readings collapse).
+# Our choice, not from a source.
+PALM_MIN_WIDTH = 0.5
+PALM_MIN_WIDTH_M = 0.01
+# When the hand, foot or head points drop out, the joint fades into its
+# parent's rotation over this many frames (about a quarter of a second at the
+# 30 fps the pipeline resamples to) and back out when they return, instead of
+# snapping (Gianni, 2026-11-26, "1a").
+DETAIL_FADE_FRAMES = 8
 
 # ---- Placement tool (Rahimian & Kearney 2015) ------------------------------
 # Two cameras can triangulate a point only if their viewing rays meet at an

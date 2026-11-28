@@ -29,13 +29,13 @@ re-run on its own.
 | 0 | Check the videos at the venue before leaving | `mocap_pipeline/check_videos.py` | the video files | a printed report |
 | 1 | Find the 33 body landmarks in every frame of every video | `mocap_pipeline/stage1_keypoints/` | one video | one set of 2D landmarks per camera |
 | 2a | Find the clap in each video and put all cameras on one shared clock | `mocap_pipeline/stage2_reconstruct/sync.py` | the 2D landmarks and the audio | a clock offset per camera, and the landmarks resampled onto the shared clock |
-| 2b | Work out where each camera is and which way it points, from the performer's own body | `stage2_reconstruct/calibrate.py` plus `iphone_camera.py` and `board_calibration.py` | the synced 2D landmarks | a camera rig (lens numbers plus position and orientation per camera) |
+| 2b | Work out where each camera is and which way it points, from the performer's own body | `stage2_reconstruct/calibrate.py` plus `iphone_camera.py` | the synced 2D landmarks | a camera rig (lens numbers plus position and orientation per camera) |
 | 2b, second half | Turn the rig's made-up units into metres, find the floor, point the up axis up | `stage2_reconstruct/scale_floor.py` | the rig and a rough 3D result | the rig in metres |
 | 2c | Combine every camera's 2D landmarks into one 3D point per landmark per frame | `stage2_reconstruct/triangulate.py` | synced landmarks and the rig | 3D points, with holes where too few cameras saw a landmark |
 | 2c, clean-up | Fill short holes and remove jitter | `stage2_reconstruct/smooth.py` | 3D points | cleaner 3D points |
 | 3 | Turn loose 3D points into a skeleton with fixed bone lengths, work out each joint's rotation, write the animation file | `mocap_pipeline/stage3_rig/` | 3D points | a `.bvh` file |
 
-**Four ways to start a run.** All four end up calling the same function,
+**Five ways to start a run.** All five end up calling the same function,
 `run()` in `run_pipeline.py`:
 
 - the command line: `python -m mocap_pipeline.run_pipeline cam0.MOV cam1.MOV --height-m 1.75`
@@ -44,6 +44,8 @@ re-run on its own.
 - the Django backend in `backend/motionboxpro`, which stores projects, performers and
   recordings in a database and runs the pipeline for one "motion version" at a time
   (section 11, second half)
+- the live-stream recorder in `backend/live_stream/live_recorder.py`, whose `process_take`
+  runs a recorded take with two or more cameras
 
 **Five data shapes.** Steps hand each other five kinds of object, defined in
 `schemas.py` and described in section 1. Everything else is internal to a step.
@@ -57,9 +59,9 @@ strict a check is, you change it there.
 | File | Made by step | Contents |
 |---|---|---|
 | `out3d.keypoints.<camera>.npz` | 1 | that camera's raw 2D landmarks, confidences and frame times, plus a fingerprint of the video |
-| `out3d.sync.json` | 2a | the clap time in each video and the shared timeline |
+| `out3d.sync.json` | 2a | the clap time in each video, the shared timeline and a fingerprint of each video |
 | `calibration.json` | 2b | the camera rig, reused on the next run |
-| `out3d.pose.npz` | 2c | the 3D points before clean-up |
+| `out3d.pose.npz` | 2c | the 3D points before clean-up, plus a checksum of each file they were made from |
 | `out3d.json` | 2c | the cleaned 3D points, one record per frame, for the web viewer |
 | `out3d.bvh` | 3 | the skeleton animation |
 | `out3d.metrics.json` | all | quality numbers from every step, and timings |
@@ -176,20 +178,25 @@ No functions, only named lists and dictionaries that every step imports.
 - **`CALIBRATION_JOINTS`**: the 12 landmarks stable enough to calibrate from:
   shoulders, elbows, wrists, hips, knees, ankles. Face and finger points jitter
   too much.
-- **`RIG_JOINT_SOURCES`**: how each of the 17 skeleton joints is built from the
+- **`RIG_JOINT_SOURCES`**: how each of the 18 skeleton joints is built from the
   33 landmarks. A list means "average these landmarks". A dictionary means "a
   weighted sum with these weights". The skeleton is the 17-joint one from the
-  Human3.6M research dataset, as used by the video2bvh project. Three joints
-  the detector does not have are approximated: Spine is halfway between the
-  hip centre and the shoulder centre, Neck is halfway between the shoulder
-  centre and the ear centre, and Head is the ear centre raised along the
-  shoulders-to-ears line by two thirds of that distance.
+  Human3.6M research dataset, as used by the video2bvh project, with the head
+  made a rotating joint. Joints the detector does not have are approximated:
+  Spine is halfway between the hip centre and the shoulder centre, Neck is
+  halfway between the shoulder centre and the ear centre, Head is the ear
+  centre (where the head turns), and HeadTop is the ear centre raised along
+  the shoulders-to-ears line by two thirds of that distance.
+- **`RIG_DETAIL_SOURCES`**: landmarks stage 3 reads beyond the skeleton joints
+  to rotate the feet (heel, toe), hands (index, pinky, their centre as the
+  knuckles) and head (nose, ears). Unlike skeleton joints they are not filled
+  where missing; such frames copy the bone above.
 - **`RIG_PARENTS`**: each skeleton joint's parent. Hip is the root with no
   parent. The order matters: a parent always comes before its children, which
   is what the animation file format needs.
-- **`RIG_JOINTS`**: the 17 names in that order.
+- **`RIG_JOINTS`**: the 18 names in that order.
 - **`RIG_END_SITES`**: skeleton joints written as an "end site" in the file, a
-  position with no rotation of its own. Only Head.
+  position with no rotation of its own. Only HeadTop, the top of the skull.
 
 ### `mocap_pipeline/config.py`: every tunable number
 
@@ -200,10 +207,10 @@ groups:
 
 | Group | Constants |
 |---|---|
-| step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, and the score, joint count and box growth used to follow the performer between detector frames |
+| step 1 | the path to the pose model file; RTMPose's default mode, how often its person detector runs, the score, joint count and box growth used to follow the performer between detector frames; whether its ONNX Runtime threads may busy-wait |
 | cameras | the minimum number of cameras, 2 |
 | step 2a, sync | how many seconds of audio to search for the clap; the shared clock rate; the audio sample rate and the window, smoothing, loudness and rise-time thresholds that define a clap; the cross-check window; the longest hole the resampler bridges; the chirp's frequencies, length and fades, and the match score, second-match and echo limits for finding it |
-| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which the board fallback is used |
+| step 2b, calibration | the minimum confidence for a landmark to count; the pixel tolerance for the camera-pair estimate; the default field of view; the minimum number of shared points; the minimum points to place a further camera; the error above which a calibration is flagged with a warning |
 | step 2b, scale and floor | the skull-above-ears and heel-above-floor offsets; the upright test tolerance; the minimum upright frames; the fraction of lowest foot points used for the floor |
 | step 2c, triangulation | the minimum confidence per camera; the minimum cameras per landmark; the longest gap filled; the reprojection error that drops a camera's view |
 | step 2c, smoothing | the Savitzky-Golay window and polynomial order; which smoother is the default; the Butterworth cutoff and order |
@@ -232,12 +239,34 @@ one at a time and teammates can hand each other sample data.
   zero-dimensional arrays. The fingerprint of the source video is stored
   alongside as a JSON string, and the pipeline also stores which detector made
   the file, so a changed video or a different detector triggers re-detection.
-- **`save_sync(sync, path)`** and **`load_sync(path)`**. The `SyncResult` as
-  JSON, since it is small and people will want to open it.
+- **`file_checksum(path)`**. The SHA-256 of a file's bytes: the same for the
+  same contents, whatever the file's date.
+- **`StageFileDamaged`**. Raised by every `load_*` function below for a file
+  that exists but cannot be read (cut short, or not a file the pipeline
+  wrote), naming it. It is a `ValueError`. A file that cannot be read from
+  disk at all (missing, no permission, a folder in its place, a disk error)
+  raises its own error instead, since redoing the stage would not help. Every `save_*` function writes a
+  temporary file next to the target and renames it over the old one, so a
+  save that is cut off leaves the previous file, never half of one.
+- **`save_sync(sync, path, video_fingerprints, settings, typed_by_hand)`** and **`load_sync(path, with_videos, with_info)`**. The `SyncResult` as
+  JSON, since it is small and people will want to open it, with each
+  camera's video fingerprint, the sync signal and clap threshold, and which
+  cameras' times were typed with `--sync` alongside (none of them in files
+  saved before they were recorded).
+- **`sync_checksum(sync)`**. The checksum of the clap times and the shared
+  timeline only, the part of the sync file the 3D points depend on.
+- **`write_atomically(path, write)`** and **`write_text_atomically(path, text)`**. The
+  safe save every `save_*` function, the `.bvh` writer and the metrics file
+  use; they return the checksum of what was written. The loaders can also
+  return the checksum of the bytes they read (`with_checksum`), so the 3D
+  points record exactly the files this run used.
 - **`save_rig(rig, path)`** and **`load_rig(path)`**. The `CameraRig` as JSON,
   each camera's three arrays written as nested lists.
-- **`save_pose3d(pose, path)`** and **`load_pose3d(path)`**. The `Pose3D` as a
-  compressed numpy archive.
+- **`save_pose3d(pose, path, inputs)`** and **`load_pose3d(path, with_inputs)`**. The `Pose3D` as a
+  compressed numpy archive, with a checksum of each input stored alongside:
+  the calibration file and each camera's landmarks file as the run read them,
+  and the clap times and timeline from the sync file (`sync_checksum`), not
+  the sync file's bytes.
 - **`save_pose3d_json(pose, path, timestamps)`**. The cleaned 3D points in the
   form the web viewer reads: a list with one record per frame, each holding
   the time in seconds from the clap and a dictionary from landmark name to x,
@@ -393,6 +422,26 @@ produce stay NaN with confidence 0.
 - **`check_rtmpose_device(device)`**. Raises, saying what to install, if
   RTMPose cannot run on the device: for "cuda", if ONNX Runtime does not
   offer its CUDA provider. Called before any video is read.
+- **`rtmpose_cache_dir()`**. The folder rtmlib keeps its downloaded models in:
+  `~/.cache/rtmlib/hub/checkpoints`, unless `TORCH_HOME` or `XDG_CACHE_HOME`
+  moves it, by the same rule as rtmlib 0.0.16.
+- **`rtmpose_model_files(mode)`**. The four files rtmlib keeps there for a
+  mode: the person detector's and the pose model's `.onnx`, and each one's
+  `.zip`, there only while a download is unpacked or after one was cut off.
+- **`rtmpose_damaged_model_advice(mode)`**. The sentence that says which files
+  to delete when a cached model is damaged: the mode's own files and rtmlib's
+  `tmp` folder, never the whole cache folder.
+- **`RTMPOSE_LOCK_FILE`**: `mocap-model-download.lock`, the file in the cache
+  folder that a run locks while it fetches models.
+- **`rtmpose_cache_lock()`**. A context manager that holds that file locked,
+  waiting (and saying so) while another process holds it, so only one process
+  on the machine fetches models at a time.
+- **`prefetch_rtmpose_models(mode)`**. Downloads the mode's person detector
+  and pose model in the calling process, before detection processes start,
+  so they do not all download the same files at once. Models already in place
+  are not fetched again and take no lock; otherwise it holds the lock, first
+  deletes a `tmp` folder left by a killed run, then fetches. Returns the two
+  model files.
 - **`RTMPoseBackend`** (class). The RTMPose model through the rtmlib package,
   which downloads its own files on first use. Built with a `mode`, a `device`
   and `detect_every`. A person detector finds everyone, `pick_person`
@@ -403,6 +452,13 @@ produce stay NaN with confidence 0.
   frame, because running the pose model on the whole image would always
   "find" someone. After loading it checks both models really run on the
   device asked for, since ONNX Runtime falls back to the processor silently.
+  On the processor it then calls `stop_spinning`, unless
+  `config.RTMPOSE_THREAD_SPINNING` is set.
+- **`stop_spinning(model)`**. Rebuilds rtmlib's two ONNX Runtime sessions
+  (person detector and pose model) from the same model files, on the
+  processor, with idle threads that sleep instead of busy-waiting, so several
+  detection processes do not starve each other. The thread count stays ONNX
+  Runtime's default.
 - **`BACKENDS`**: dictionary from name to class. Adding a model means writing
   one class here and adding it to this dictionary.
 - **`joints_provided(name)`**. The landmarks detector `name` can find, in
@@ -542,7 +598,7 @@ refinement. The result has no real-world scale and uses camera 0's frame of
 reference; the next module fixes both.
 
 - **`CalibrationError`** (class). Raised when the performer did not move enough
-  or a camera saw too little; the caller falls back to the board.
+  or a camera saw too little; the run then stops (there is no fallback).
 - **`rig_to_group(rig)`** and **`group_to_rig(cgroup, camera_ids, errors, is_metric)`**.
   Convert between our `CameraRig` and aniposelib's camera group, in both
   directions. The only difference is how rotations are stored: we keep a 3 by
@@ -586,16 +642,6 @@ reference; the next module fixes both.
      cameras.
   The translation comes out with length 1: the scale is unknown at this stage
   by design.
-- **`refine_intrinsics(...)`**. Not used. A placeholder for a published method
-  that also adjusts the lens numbers; the team's calibration keeps them fixed.
-- **`reprojection_error(pts_2d, pts_3d, K, R, t)`**. Project 3D points into a
-  camera and measure the mean pixel distance to the detected 2D points.
-- **`calibrate_pair(a, b, K_a_fixed, K_b_fixed)`**. Two-camera calibration:
-  lens numbers from the given values or the first guess, correspondences,
-  relative pose, then one refinement of both cameras together with
-  aniposelib's bundle adjustment (adjusting the camera positions to minimise
-  reprojection error over all points at once), with camera a moved to the
-  origin.
 - **`_place_camera(placed_group, flat_placed, flat_new, K_new, name)`**. Add
   one more camera to cameras already placed. Triangulate the 3D positions of
   the calibration landmarks from the placed cameras, keep the ones the new
@@ -615,9 +661,6 @@ reference; the next module fixes both.
   5. With three or more cameras, refine all of them together once more.
   6. Move camera 0 to the origin and compute each camera's error.
   Gives back the `CameraRig`, not yet in metres.
-- **`add_camera(rig, existing, new, K_new)`**. Add one phone to an already
-  calibrated rig without redoing everything: place it from the landmarks the
-  existing cameras see, refine the whole rig once, re-centre on camera 0.
 
 ### `mocap_pipeline/stage2_reconstruct/iphone_camera.py`: real lens numbers from an iPhone file
 
@@ -661,24 +704,6 @@ library.
   version in the message when Apple's make tag is there.
 - Run as a script, it prints the model, lens, focal length and whether the
   Cinematic mode key is there, for each video given.
-
-### `mocap_pipeline/stage2_reconstruct/board_calibration.py`: the printed-board fallback
-
-Used only when calibration from the performer fails or is too inaccurate. A
-ChArUco board is a chessboard with small square markers in the white squares,
-so each corner can be identified even when part of the board is hidden.
-
-- Constants: 7 by 5 squares, 30 mm squares, 22 mm markers. Printers rescale,
-  so measure the printed squares and pass the real size.
-- **`make_board(square_length, marker_length)`**. The board definition for the
-  aniposelib library.
-- **`save_board_image(path, dpi)`**. A printable image of the board at 300
-  dots per inch so each square comes out the intended size.
-- **`calibrate_from_board(videos, square_length, marker_length)`**. One board
-  video per camera; aniposelib detects the board in every frame and
-  calibrates the group, returning it with the overall reprojection error.
-- Run as a script: `make-board` saves the image, `calibrate` calibrates from
-  videos and saves the result.
 
 ---
 
@@ -728,8 +753,8 @@ middle of where the performer's feet were.
      3 cm heel offset.
 - **`make_metric(rig, pose, performer_height_m, rescale)`**. Apply all of it
   to the rig.
-  1. Scale every camera's translation by the scale factor (skipped when the
-     rig came from the board, which is already in metres).
+  1. Scale every camera's translation by the scale factor (skipped with
+     `rescale=False`, for a rig already in metres; the pipeline never does).
   2. Find the floor normal and point on the scaled pose.
   3. Build the new world axes: Y is the floor normal; Z points from the floor
      point towards camera 0, flattened onto the floor; X is their cross
@@ -766,6 +791,81 @@ once.
      points that failed, and the count seen by fewer than two cameras.
   6. The number of contributing cameras per point goes into `num_views`, with
      failed points set to 0.
+
+### `mocap_pipeline/stage2_reconstruct/weighted_triangulation.py`
+
+Not used by the pipeline. It exists for the decision D-004 experiment
+(`tests/evaluate_triangulation_weighting.py`): should a camera's view count
+more when the detector is more confident? `triangulate.py` keeps the method
+above until that is decided. numpy only, no aniposelib.
+
+- **`Options`**. Switches: weights from confidence (none, the score, or the
+  score squared), the drop-the-worst-view loop from step 3 above, robust
+  reweighting (Huber or Cauchy, a few rounds, with a separate weight for
+  each camera's x and y equation; threshold 1.345 times each camera's noise
+  estimate or a fixed number of pixels), and the depth correction that
+  compares cameras in pixels (Hartley and Sturm). The noise estimate uses
+  only joints seen by 3 or more cameras, and divides each residual of a
+  first fit in pixels by sqrt(1 - its leverage), which corrects for what the
+  fit absorbed of it, phone by phone; with no such joints (two phones)
+  robust reweighting is skipped, the `Result` says so and the report marks
+  C and D "not reweighted". Joints whose sight lines are under 5 degrees
+  apart (phones almost in one place) are left out of the estimate. When a
+  joint's views have uneven noise, the estimate reads high (it follows the
+  average noise across the joint's views), so the report prints it next to
+  each phone's true noise and reruns C and D with the true noise
+  (`noise_px`, a given noise per camera). Every option keeps the 0.5 confidence gate (a view with no score
+  is kept, as in step 3), the two-camera rule and the final 15-pixel
+  check.
+- **`ARMS`**: the four versions compared. A is today's method, B weights by
+  confidence, C reweights robustly instead of dropping views, D does both.
+  **`SIDE_CHECKS`**: settings checks for the report.
+- **`dlt(points, cameras, weights)`**. The direct linear transform in
+  normalised image coordinates, as aniposelib does it, with each camera's
+  two equations multiplied by its weight.
+- **`triangulate_points(points, confidence, cameras, options)`**. One whole
+  take at once. Returns a `Result`: the 3D points, views used, the gate,
+  each view's weights (per axis too) and pixel error, the noise estimate and
+  threshold per camera, whether robust reweighting was skipped, and the
+  views dropped.
+- **`triangulate_sequence_weighted(keypoints, rig, options)`**. The same call
+  shape as `triangulate_sequence`, returning the `Pose3D` and the `Result`.
+  With option A it gives `triangulate_sequence`'s points to well under a
+  micrometre (checked in `tests/test_weighted_triangulation.py`).
+
+### `mocap_pipeline/compare_triangulation.py`: today's method against C on a real take
+
+Not used by the pipeline either. The desktop tester's "Compare triangulation
+methods" button runs it on a finished take (D-004), as
+`python -m mocap_pipeline.compare_triangulation --out <run>/out3d.json
+--calibration <run>/calibration.json --smoother <the run's>`. It reads the
+run's saved joints, clap times and calibration, lines the joints up as step
+2a does, triangulates with A and C from `weighted_triangulation.py`, and
+writes `out3d.triangulation_comparison.json` next to the output; nothing the
+run wrote changes.
+
+- **`compare(out_path, calibration_path, smoother)`**. A real take has no
+  true 3D, so it scores consistency, lower being better: the pixel error
+  when one phone at a time is hidden and the 3D from the others is drawn
+  into it (only where both methods have a point; needs 3 or more phones;
+  with 3 it tests only C's depth correction, since two phones leave C
+  nothing to vote with); jitter before smoothing, on the joint-frames both
+  methods have; and bone length spread after the run's smoothing and rig
+  steps, on the frames where every joint the rig uses was measured by both
+  (frames drawn across a long gap are left out, because the fill itself
+  changes bone lengths). Joints missing is reported for information, with
+  how many joint-frames C adds and drops. Each scored row gets C minus A
+  with the middle 95% of a block bootstrap (1-second blocks, 1000 draws,
+  at least 10 blocks) and a verdict: better or worse only when the range is
+  on one side of zero and the difference is at least 3% (the experiment's
+  bar), "slightly" when it is one-sided but smaller, otherwise unclear.
+  `run_numbers` keeps A's numbers exactly as the run computes them.
+- **`load_run(out_path, calibration_path)`** and **`check_run_matches`**.
+  The saved files, checked: a missing, damaged or mismatched file, a last
+  run that did not finish, or a calibration whose cameras are not the
+  run's videos in the run's order stops it with a plain message (the last
+  two say to recalibrate). A record written on Windows reads the same on
+  Linux and macOS; a record that is not the pipeline's is skipped.
 
 ---
 
@@ -812,22 +912,31 @@ landmark names, and the maths vectorised over all frames at once.
   from its parent in the rest pose, a T-pose: spine and head up, arms out
   sideways, legs down. **`END_SITE_DIRECTIONS`**: the stub added after each
   ankle and wrist (the foot pointing forward, the hand along the forearm),
-  0.4 times the joint's own bone length.
+  0.4 times the joint's own bone length unless measured. **`END_SITE_POINTS`**:
+  the two points whose median distance measures each stub (ankle to toe,
+  wrist to knuckles); `rotations.solve_rig` then aims the foot's stub at the
+  toe in the ankle's own frame (`end_site_in_joint_frame`).
 - **`_fill_missing(positions)`**. Frames where a skeleton joint is missing are
   filled by a straight line from the nearest frames that have it, or copied
   from the nearest frame at the start or end. A joint never seen in the whole
   take raises an error, because no skeleton can be built.
 - **`rig_joint_positions(pose)`**. Build the 17 skeleton joints from the 33
   landmarks using the sources table in `joints.py` (average or weighted sum),
-  then fill missing frames. Returns an array with no NaN, shape (frames, 17, 3).
-- **`bone_lengths(rig_positions)`**. For each joint with a parent, the median
-  over all frames of its distance to the parent. Left and right versions of a
-  bone are averaged so the skeleton is symmetric. Returns a dictionary from
-  joint name to length in metres.
+  then fill missing frames. Returns an array with no NaN, shape (frames, 18, 3).
+- **`detail_points(pose)`**. The detail landmarks, not filled: NaN where missing.
+- **`bone_lengths(rig_positions, details=None)`**. For each joint with a
+  parent, the median over all frames of its distance to the parent. Left and
+  right versions of a bone are averaged so the skeleton is symmetric. With
+  details, also the measured foot and hand stubs as `<joint>EndSite`. Returns
+  a dictionary from name to length in metres.
 - **`rest_pose_offsets(lengths)`**. The T-pose the file declares: each joint's
   offset from its parent is its rest direction times its bone length. End
   sites after the ankles and wrists are added under the name
   `<joint>EndSite`.
+- **`end_site_in_joint_frame(joint_world, vectors, length, frames)`**. An end
+  site fixed to its joint but not along its rest direction: the average
+  direction of the vectors seen from the joint's own frame, times the length.
+  Used for the top of the skull, which turns with the head.
 
 ### `mocap_pipeline/stage3_rig/rotations.py`: positions into joint rotations
 
@@ -836,10 +945,31 @@ parent, plus where the root is. Positions alone do not say how a limb is
 twisted, so each joint's orientation is built from two directions measured in
 the pose.
 
-- **`FRAME_RULES`**: for each rotating joint, which measured direction is its
+- **`FRAME_RULES`**: for each torso joint, which measured direction is its
   primary axis and which is its secondary. For example the hips' x axis is
   the line from the right hip to the left hip and their y axis is the line up
   the spine.
+- **`LIMB_RULES`**: for the upper arms, forearms, thighs and shins, the axis
+  that follows the bone. Their twist comes from the roll method
+  (`ROLL_METHODS`, `config.ROLL`): "smooth" carries the previous frame's twist
+  forward in world coordinates and eases it 15% a frame toward the natural
+  twist; "per-frame" uses the natural twist, the smallest turn from the T-pose
+  direction in the parent's frame. Carrying the smooth twist in the world keeps
+  the torso's jittery measured orientation out of the arms; the cost is that a
+  limb held still on a spinning body trails the spin and catches up after it
+  stops (decision of 2026-11-26). The old rule (twist from body up or the hip line) flipped by up to
+  180 degrees as an arm passed straight down (issue #88).
+- **`DETAIL_RULES`**: the ankles (heel to toe, shin up), wrists (wrist to
+  knuckles, pinky to index) and head (ear line, nose forward), from the detail
+  landmarks; a frame without them copies the parent, faded in and out over
+  `config.DETAIL_FADE_FRAMES` (**`_fade_to_parent`**). The wrists (**`HAND_RULES`**)
+  are solved like limbs: the hand's direction exactly, its twist from the palm.
+  **`PALM_RULES`**: the forearm takes its twist from the palm where it is
+  seen ("smooth" eases toward it by `config.PALM_PULL` a frame and keeps it
+  through frames without a usable palm, since MediaPipe's hand points are
+  noisy); palm readings narrower than `config.PALM_MIN_WIDTH` of the median
+  are ignored, and so are readings under `config.PALM_MIN_WIDTH_M` (**`palm_mask`**;
+  **`fade_weights`** gives the fade, also used for the metrics).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the
@@ -854,15 +984,16 @@ the pose.
   taking one unit vector onto another, by Rodrigues' formula: the axis is
   their cross product, the angle comes from their dot product. Handles the
   parallel and opposite cases.
-- **`solve_rotations(rig_positions, rest_offsets)`**. The whole step.
+- **`solve_rotations(rig_positions, rest_offsets, roll, pull, details)`**. The whole step.
   1. Measure the body's up (thorax to neck), left (right shoulder to left
      shoulder) and forward (their cross product) directions per frame.
   2. For every joint with a rule, build its world orientation from the rule's
      two directions, using the body forward or up direction as the fallback,
      except the Spine and the Neck, whose fallback is the shoulder line or the
      hip line (`FALLBACK_SECONDARY`) because their own primary direction is
-     the body's up. Ankles and wrists, whose only child is an end site, copy
-     their parent's.
+     the body's up. Limbs follow `LIMB_RULES` and the roll method; ankles,
+     wrists and the head follow `DETAIL_RULES`, copying their parent where the
+     detail landmarks are missing.
   3. Each joint's local rotation is its parent's world orientation transposed
      times its own world orientation. The root's local rotation is its world
      orientation.
@@ -871,15 +1002,24 @@ the pose.
      degrees of the primary, `PARALLEL_SIN`) keeps that joint's previous local
      rotation, or the rest pose before its first solvable frame (`_hold`).
   Returns the root position per frame (the hip position), the local rotation
-  matrices, shape (frames, 16, 3, 3), for the rotating joints in skeleton
-  order, and a (frames, 16) mask of where step 4 was used. `export_bvh`
-  prints how many frames were held and records them as `rig.unsolved_frames`
-  and `rig.unsolved_frames_per_joint` in the metrics. The T-pose has every joint's orientation equal to the
+  matrices, shape (frames, 17, 3, 3), for the rotating joints in skeleton
+  order, a (frames, 17) mask of where step 4 was used, and a (frames, 17) mask
+  of where a detail joint copied its parent. `export_bvh` prints how many
+  frames were held or copied and records them as `rig.unsolved_frames`,
+  `rig.unsolved_frames_per_joint`, `rig.feet_and_hands` and `rig.head` in the
+  metrics. The T-pose has every joint's orientation equal to the
   identity, which is why a measured orientation can be used directly.
 - **`to_euler_degrees(local_rotations, order)`**. Convert the rotation
   matrices to three Euler angles each, in the channel order the file declares
-  (Z, X, Y), using scipy's rotation class, then unwrap them over time so a
-  joint does not jump by 360 degrees between frames.
+  (Z, X, Y), using scipy's rotation class. Every rotation has two angle
+  sets; each frame takes the one closest to the previous frame, each angle
+  moved by whole turns, so a joint does not jump by 180 or 360 degrees
+  between frames (issue #123 part 2).
+- **`world_rotations(local_rotations)`**. Local rotations to world ones,
+  parents first.
+- **`solve_rig(pose, roll, pull)`**. Stage 3 from a pose to the numbers the
+  file needs: skeleton, detail landmarks, bone lengths, rest offsets,
+  rotations, and the skull top's end site. `export_bvh` uses it.
 
 ### `mocap_pipeline/stage3_rig/bvh_writer.py`: writing the file
 
@@ -924,18 +1064,23 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   per camera: from the metadata for iPhones, printing the model and focal
   length, falling back to the field of view if the metadata is missing; from
   the field of view for everything else.
-- **`calibrate_cameras(keypoints, video_paths, types, fovs, max_error_px, charuco_videos)`**.
-  Try calibration from the performer. If it raises, or its mean error is
-  above the limit, fall back to the board: if no board videos were given,
-  stop with a message saying which to record; otherwise calibrate from the
-  board, re-centre on camera 0, and return that rig flagged as from the
-  board.
+- **`calibrate_cameras(keypoints, video_paths, types, fovs)`**. Calibrate
+  from the performer and print each camera's error. If no calibration can be
+  made (`CalibrationError`), stop with one line: what failed, and that the
+  calibration walk has to be filmed again (filming.md section 11). There is
+  no fallback method.
+- **`calibration_warning(rig, max_error_px)`**. The warning line when the
+  rig's mean error is above the limit, else nothing. Such a rig is kept, since
+  a rough animation is more use than none (D-128); the line names the likely
+  causes (a phone moved, the lens switched, a wrong field of view).
 - **`camera_ids_for(video_paths)`**. A stable id per video: the file name
   stem, prefixed with `camN_` when two videos share a stem, which happens
   when two phones both save `IMG_0001.MOV`. Decided before detection so a
   resumed run can find a camera's file without re-running it.
-- **`_mtime(path)`**, **`_up_to_date(path, *inputs)`**. A file is up to date
-  if it exists and is at least as new as every existing input file.
+- **`_model_record(detector, model_path)`**. The MediaPipe model file's name
+  and size, stored with the landmarks so a different `--model` is noticed.
+- **`_describe_inputs(names)`**. Those names in words for the log, such as
+  "the calibration, cam1's joints".
 - **`_stop(stage, stop_after)`**. True, with a printed note, if the run should
   end after this stage.
 - **`detector_options(detector, rtmpose_mode, rtmpose_device, rtmpose_detect_every)`**.
@@ -945,7 +1090,7 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   the defaults, stored in the fingerprint and compared on resume.
 - **`run(video_paths, out_path, ...)`**. The public entry point. Options:
   performer height, model path, camera types, fields of view, clap times,
-  calibration path, recalibrate, the error limit, board videos, whether to
+  calibration path, recalibrate, the error limit, whether to
   smooth, whether to write the animation, resume, stop-after, detector,
   smoother, clap threshold, jobs (how many videos step 1 detects at
   once; 0 means pick automatically), RTMPose's mode, device and
@@ -954,34 +1099,55 @@ The one file that knows the order of the steps. Everything else calls `run()`.
   `_run_stages` inside a total timer, and closes the run as done, stopped
   early, or failed with the error text. The metrics and log files are written
   even when the run fails.
+- **`_looks_like_broken_model(error)`**. True if an error text reads like a
+  damaged or wrong cached model: ONNX Runtime's words for a file it cannot
+  parse or find, or a model with the wrong input size, or a zip that is not one.
+- **`_prefetch_advice(e, mode)`**. The last line of the message when RTMPose's
+  models cannot be fetched, the line the desktop tester shows: by cause, it
+  says to install the requirements, delete the damaged files, try again later,
+  fix the certificates, check the connection, or free disk space.
 - **`_run_stages(...)`**. The steps in order.
   1. Decide the camera ids, file paths and camera types.
   2. Step 1. With resume, reuse a video's saved landmarks if the video's
      fingerprint still matches and the same detector made them with the
-     same settings (`detector_settings`; the device does not count). The videos
+     same settings (`detector_settings`; the device does not count); a
+     landmark file that cannot be read is detected again. The videos
      still to detect go to `_detect_videos`, several at a time, each in its
      own process when more than one is detected at once (`_detect_worker`,
      which also saves the landmark file and sends what it prints back through
-     a queue so it lands in the main log).
+     a queue so it lands in the main log). With RTMPose, the mode's models are
+     fetched first, once (`prefetch_rtmpose_models`); if that fails, the run
+     stops with a last line chosen by the cause (`_prefetch_advice`).
      Every video is attempted even if one fails; then each failure is
      printed with its file and reason, and the run stops with a summary
-     naming the failed files. The landmarks of the videos that worked stay
+     naming the failed files. With RTMPose, when every failure reads like a
+     damaged model file (`_looks_like_broken_model`), the summary names the
+     files to delete. The landmarks of the videos that worked stay
      saved, so a resumed run only redoes the bad ones. Record the time per
      video and the per-camera summary.
   3. Step 2a. With resume and a saved sync file for these cameras, take the
      clap times from it instead of searching the audio for the clap or the
-     chirp; resampling always
-     runs because it is cheap. Save the sync file unless it was reused. Print
+     chirp, as long as every video's fingerprint matches the one stored with
+     it and the sync signal and clap threshold are the same. If a setting
+     changed, search every video again. If a video changed, search again: every video for a clap (each is
+     cross-checked against camera 0's), only the changed ones for a chirp. A
+     file saved before fingerprints were stored is trusted once. A damaged
+     file means searching again. Resampling always
+     runs because it is cheap. Save the sync file every time, with the
+     videos' fingerprints. Print
      and record the clap times, where they came from and the sync signal. A missing clap stops
      the run with a message explaining how to give the times by hand.
   4. Step 2b. Reuse an existing calibration file unless told to recalibrate,
      checking it has the right number of cameras. Otherwise require the
      height, calibrate, triangulate a rough pose with the new rig, convert to
-     metres and find the floor (skipping the rescale for a board rig), and
-     save. Record the errors and camera types.
-  5. Step 2c. With resume, reuse the saved 3D points if the file is newer than
-     the calibration, sync and landmark files; otherwise triangulate and
-     save. Record the raw summary.
+     metres and find the floor, and save. Record the errors and camera
+     types. For a new or a reused calibration alike, if the mean error is
+     above the limit, print the warning and record
+     `calibrate.over_max_error`.
+  5. Step 2c. With resume, reuse the saved 3D points if the checksums stored
+     in the file match the calibration, sync and landmark files now;
+     otherwise (or if the file is damaged or has no checksums) say why,
+     triangulate and save with the new checksums. Record the raw summary.
   6. Clean-up, unless disabled: fill gaps and smooth with the chosen
      smoother. Record the final summary. Write the viewer JSON.
   7. Step 3, unless disabled: write the animation file next to the JSON.
@@ -1044,14 +1210,17 @@ dispatcher thread feeds the pool one at a time.
   the pose model can hang.
 - **`mark_interrupted()`**. On start-up, any take left queued or running by a
   previous server is marked failed.
-- **`dispatch(state)`**. The dispatcher thread's loop: take the next item,
-  skip it if it was cancelled while waiting, submit it to the pool, and pass
-  the result or error to its future. If the pool's worker died hard, that
-  take is marked failed and a new pool is made for the next one.
+- **`dispatch(state, jobs)`**. The dispatcher thread's loop: take the next
+  item, skip it if it was cancelled while waiting, submit it to the pool, and
+  pass the result or error to its future. If the pool's worker died hard, that
+  take is marked failed and a new pool is made for the next one. It reads
+  only the queue it was started with, so a dispatcher that outlives its
+  server (the tests start one server per test) never runs a later server's
+  takes.
 - **`lifespan(app)`**. What happens when the server starts (make the output
   folder, mark interrupted takes, create the pool, the job map, the queue and
-  the dispatcher thread) and stops (cancel waiting jobs, stop the dispatcher,
-  kill a running worker).
+  the dispatcher thread, start the live-stream broadcast) and stops (stop the
+  live stream, cancel waiting jobs, stop the dispatcher, kill a running worker).
 - **`stop_workers(executor)`**. Terminate the worker processes, with a path
   for newer Python versions and one for older.
 - **`submit(take_id, video_paths, height_m)`**. Put a take on the queue with a
@@ -1094,6 +1263,8 @@ limit.
 | GET `/takes/{id}/keypoints/{camera}.json` | `get_keypoints` | one camera's 2D landmarks per frame, for the per-camera view |
 | DELETE `/takes/{id}` | `delete_one` | delete a take; 409 if running |
 | POST `/takes/delete` | `delete_many` | delete several, returning each result |
+| WebSocket `/ws/live` | `websocket_live_endpoint` | checks the origin and the host, then hands the connection to the live-stream package's `handle_desktop_ws` |
+| WebSocket `/ws/live/ingest/{session_id}/{cam_id}` | `websocket_live_ingest_endpoint` | checks the origin, the host, the session id (and the `token` query parameter when `MOCAP_STREAM_TOKEN` is set) and the camera id, then passes a phone's or browser's frames to `handle_phone_ingest_ws` |
 
 Helpers for those: **`result_file`** serves a file from a finished take;
 **`finished_take`** is `get_take` plus the done-or-failed check;
@@ -1113,17 +1284,35 @@ framework. Where `api.py` only knows about takes, this one keeps a database of
 **motions** (a set of recordings of one performance) and **motion versions**
 (one processing of a motion, with its settings and outputs). The frontend's
 sign-in, project, motion and recording pages talk to it, and the viewer loads
-each version's `.bvh` from it. No routed page calls `api.py` any more (its
-client code is still in the tree). Both servers default to port 8000, so run
+each version's `.bvh` from it. Only the live-stream pages (`/streaming`,
+`/stream/cam`) call `api.py`. Both servers default to port 8000, so run
 `api.py` on another port when both are needed.
 
 The part that touches the pipeline is `apps/motions/rendering.py`:
 
+- **`start_next_renders()`**. A new render waits in line
+  (`waiting_for_slot`). This starts the oldest waiting renders for as long as
+  the machine has memory for the next one: its expected use
+  (`render_memory`, by pose model and camera count), after 1 GB of headroom
+  and after the memory of renders started in the last minute, which are
+  still loading their models. It also stops at a hard limit of one render
+  per 4 cores (`MAX_RENDERS_RUNNING`), and with no render running it starts
+  one whatever the memory. A render that doesn't fit holds back the ones
+  behind it. It runs when a render is asked for, when a render process
+  exits, and on every motion list or detail request, which also picks the
+  line up again after the server restarts or once memory frees up.
+- **`fail_stale_renders(queryset)`**. A running render writes a heartbeat
+  every 10 s; one with no sign of life for a minute is marked failed, so it
+  gives its slot back. A render waiting in line has no process yet and is
+  left alone.
 - **`start_render(version_pk)`**. Starts `render_version` in a new process, so
   the web server keeps answering while the pipeline runs and the pipeline's
-  memory is freed when it ends.
+  memory is freed when it ends. A thread in the web server waits for the
+  process to exit, marks the version failed if it is still queued or running
+  then, and starts the next render in line.
 - **`render_version(version_pk)`**. Sets Django up in the fresh process, marks
-  the version running, makes a temporary folder for the outputs, calls
+  the version running, starts its heartbeat thread, makes a temporary folder
+  for the outputs, calls
   `_run_pipeline` with the recordings' stored video files, keeps the outputs
   and the captured log, and marks the version done or failed with the error
   text.
@@ -1142,7 +1331,7 @@ The database layout is in `apps/*/models.py`; the URL routes in
 The deployment described in the top-level `README.md` (PostgreSQL, nginx,
 gunicorn) is for this server.
 
-The models: `accounts.User` (the email is the login), `projects.Project` and
+The models: `accounts.User` (the email is the login; on the Silver or Gold plan), `projects.Project` and
 `ProjectMotion` (a motion placed in a project), `motions.Motion`,
 `MotionVersion` (one render: status, height, pose model, and the outputs
 stored in the row) and `MotionRecording` (a recording in a camera slot of a
@@ -1159,14 +1348,16 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `auth/register/`, `auth/login/`, `auth/logout/` | POST | make an account, start a session, end it |
 | `auth/me/` | GET | the logged-in user |
 | `auth/password/reset/`, `auth/password/reset/confirm/` | POST | password reset by emailed token |
+| `auth/plan/`; `auth/plan/gold/`, `auth/plan/silver/` | GET; POST | the user's plan, its limits and the storage used; switch plan (Gold checks a card, charges nothing, stores nothing) |
 | `projects/` | GET, POST | the user's projects; make one |
 | `motions/` | GET, POST | the user's motions; make one |
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
 | `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
-| `motions/<uuid>/versions/` | POST | start a render; one at a time across the whole server |
+| `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
-| `recordings/` | GET, POST | the user's recordings; upload one video |
+| `motions/<uuid>/versions/<n>/export/<format>/` | GET | one finished version as a file to download: `bvh`, `json` or `csv` |
+| `recordings/` | GET, POST | the user's recordings; upload one video, within the plan's size and storage limits |
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
 | `performers/`, `performers/<id>/` | GET, POST; GET, PATCH | performers |
@@ -1265,7 +1456,24 @@ synthetic videos in which it finds nobody).
 - `conftest.py`: helpers that build small `Keypoints2D`, `SyncResult`,
   `CameraRig` and `Pose3D` objects, and two fake video files.
 - `synthetic_scene.py`: a synthetic performer, cameras and routine with known
-  truth, used to measure the whole of step 2 against the right answer.
+  truth, used to measure the whole of step 2 against the right answer. Its
+  `Noise` can also make the pixel error uneven, give fake detector scores
+  that behave like MediaPipe's or RTMPose's, and swap left and right joints
+  (all off by default), for the D-004 experiment.
+- `test_weighted_triangulation.py`, `evaluate_triangulation_weighting.py`:
+  the D-004 experiment's tests and its script, which compares the four
+  versions in `weighted_triangulation.py` on the synthetic scene, first on
+  the true cameras, then after calibration, and writes a JSON file and a
+  table to `backend/output/d004/`. The table splits the error into clean
+  joints and joints with an outlier or swapped view, and shows how many
+  calibrated scenes each row really used.
+- `test_compare_triangulation.py`: the desktop tester's comparison on a
+  real pipeline run of the synthetic scene (the kept run numbers must equal
+  the run's own), hide-one-phone cases with a known answer, a phone with
+  moderate errors where C must come out ahead, the verdict rule and its 3%
+  bar (including how rarely data with no real difference gets a verdict),
+  frames left out of the bone score, RTMPose's joint set, and the messages
+  for missing, unfinished or mismatched runs.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that
@@ -1291,6 +1499,13 @@ synthetic videos in which it finds nobody).
 - `test_api.py` and `test_api_upload.py`: the web API's queue, cancellation,
   restart recovery and streaming upload parser, and `check_upload` on its
   own.
+- `test_live_security.py`: the live-stream endpoints' origin, host, session and
+  camera id checks, form-post rejection, path checks and camera sources, and
+  the live recorder from start to processed take.
+- `test_auto_tpose.py`, `test_root_tracker.py`,
+  `test_live_triangulation_and_global_tracking.py`, `test_multicamera_rtmpose.py`:
+  the live stream's T-pose calibration, root tracking, triangulation, filter,
+  and several cameras switching pose models at once.
 - `bvh_reader.py`: reads a BVH file back and recomputes joint positions, to
   check what step 3 wrote.
 
@@ -1354,8 +1569,6 @@ synthetic videos in which it finds nobody).
 - **Human3.6M skeleton.** A 17-joint skeleton layout from a research dataset,
   widely used in pose work; our step 3 uses it.
 - **MediaPipe, RTMPose.** The two pose detectors available in step 1.
-- **ChArUco board.** A chessboard with small coded markers in the white
-  squares, used as a fallback calibration target.
 - **QuickTime atoms.** The nested boxes an Apple `.MOV` file is made of; the
   lens metadata lives in one of them.
 - **Dataclass.** A Python class that is only a container of named fields.

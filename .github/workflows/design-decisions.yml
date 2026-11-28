@@ -68,7 +68,7 @@ jobs:
       - name: Continue the pending review branch, if there is one
         run: |
           git config user.name "design-decisions workflow"
-          git config user.email "workflow@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin design-decisions/pending >/dev/null 2>&1; then
             git fetch origin design-decisions/pending
             if ! git merge --no-edit origin/design-decisions/pending; then
@@ -136,7 +136,8 @@ jobs:
             Add any new design decisions to docs/decisions/DECISIONS.md. Do not commit.
             Write your final report (the shape given in the agent file) to
             ${{ runner.temp }}/design-report.md. If nothing counted as a decision, still write the
-            report, with "New rows: none", and leave DECISIONS.md untouched.
+            report, with "New rows: none", and leave DECISIONS.md untouched except for any
+            Feature corrections the agent file allows (list them in the report).
           show_full_output: true
           claude_args: >-
             --allowedTools "Read,Grep,Glob,Edit,Write,WebSearch,WebFetch,Bash(git log *),Bash(git diff *),Bash(git show *),Bash(git rev-parse *)"

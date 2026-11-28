@@ -25,6 +25,8 @@ export interface Motion {
   source: Source
   accent: Accent
   pose: Pose
+  /** The server's status: draft until rendered, then its latest render's (queued, running, done, failed) */
+  status: string
   // Where to download the BVH file
   fileUrl?: string
 }
@@ -33,7 +35,8 @@ export interface Motion {
 export interface Recording {
   id: string
   name: string
-  motionId: string | null
+  /** The motions this recording is a camera of, oldest first; empty when it is in none */
+  motions: { id: string; name: string }[]
   duration: string
   camera: string
   origin: 'upload' | 'stream'
@@ -43,28 +46,11 @@ export interface Recording {
   performerHeight?: number | null
   /** True when the server has a preview image for this recording */
   hasThumbnail?: boolean
-}
-
-/** An uploaded clip kept in Supabase. Not used by the Django app; kept with the Supabase code (lib/clips.ts). */
-export interface Clip {
-  id: string
-  name: string
-  projectId: string
-  projectName: string
-  duration: string
-  source: Source
-  accent: Accent
-  pose: Pose
-  // Where to download the BVH file
-  fileUrl?: string
-}
-
-export interface Camera {
-  id: number
-  label: string
-  status: 'streaming' | 'offline'
-  resolution: string
-  fps: number
+  /** The video's width and height in pixels, as the server measured them; null when it could not */
+  width?: number | null
+  height?: number | null
+  /** The video's frame rate as the server measured it (it can be fractional, like 59.94); null when unknown */
+  fps?: number | null
 }
 
 export type RigStatus = Source
