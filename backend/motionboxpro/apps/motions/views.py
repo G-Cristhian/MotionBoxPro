@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import math
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -15,6 +16,7 @@ from rest_framework.views import APIView
 
 from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 
+from . import quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
 from .serializers import (
@@ -131,10 +133,228 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
 
     def get(self, request, motion_uuid, number):
         version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        if version.status == MotionVersion.Status.CANCELLED:
+            raise NotFound("This render was cancelled, so it has no skeleton.")
         if version.status != MotionVersion.Status.DONE:
             raise NotFound("This version has no skeleton yet.")
 
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
+
+
+class MotionVersionLogView(OneMotionMixin, APIView):
+    """
+    GET: what one version's render printed, for the log panel at the bottom of the motion page (desktop port
+    SPEC done check 6): the lines so far while it runs, all of them once it has ended. Without the server's
+    folder names or Python tracebacks, as the failure details are (rendering.log_lines). `running` says
+    whether more is coming.
+    """
+
+    def get(self, request, motion_uuid, number):
+        from .rendering import log_lines, path_replacements
+
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        running = version.status in (MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING)
+        return Response({
+            "number": version.number,
+            "status": version.status,
+            "running": running,
+            "lines": log_lines(version.log or "", path_replacements(version)),
+        })
+
+
+class MotionCheckVideosView(OneMotionMixin, APIView):
+    """
+    POST: the pre-flight check on the motion's recordings ("Check videos", desktop port SPEC done checks 1
+    and 2): per video its size, frame rate, length, lens and clap, the warnings across cameras and a verdict,
+    in plain words with what to do (video_check.py). 409 while the same motion is being checked.
+    """
+
+    def post(self, request, motion_uuid):
+        from .video_check import AlreadyChecking, check_motion
+
+        motion = self.get_motion()
+        if motion.motion_recordings.count() == 0:
+            return Response({"detail": "Add recordings to this motion first."}, status=400)
+        try:
+            return Response(check_motion(motion))
+        except AlreadyChecking:
+            return Response({"detail": "These videos are being checked already. Wait a moment."}, status=409)
+
+
+class MotionVersionCancelView(OneMotionMixin, APIView):
+    """
+    POST: stop a waiting or running render of the user's motion (desktop port SPEC done check 5). A waiting
+    one is cancelled at once; a running one within a few seconds, when its heartbeat sees the request
+    (rendering.cancel_render). Answers the motion, as starting a render does, so the page shows it at once.
+    409 when the version has already ended.
+    """
+
+    def post(self, request, motion_uuid, number):
+        from .rendering import cancel_render
+
+        motion = self.get_motion()
+        version = get_object_or_404(MotionVersion, motion=motion, number=number)
+        if cancel_render(version) == "ended":
+            return Response({"detail": "This render has already ended, so there is nothing to cancel."}, status=409)
+        motion.refresh_from_db()
+        return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
+
+
+def camera_labels(motion, count: int) -> list[str]:
+    """
+    "Camera 1 · Front phone": calibration lists cameras in camera-slot order (rendering.py), so
+    camera i is the recording in slot i. If the motion's recordings no longer match the render
+    (a different count, or a slot missing), the names could be wrong, so only numbers are given.
+    """
+    links = list(motion.motion_recordings.select_related("recording").order_by("camera_slot"))
+    if len(links) != count or [link.camera_slot for link in links] != list(range(count)):
+        return [f"Camera {i + 1}" for i in range(count)]
+    return [f"Camera {i + 1} · {link.recording.name}" if link.recording.name else f"Camera {i + 1}"
+            for i, link in enumerate(links)]
+
+
+def _quality_metrics(version) -> dict:
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    quality = metrics.get("quality")
+    return quality if isinstance(quality, dict) else {}
+
+
+def quality_summary(version) -> dict | None:
+    summary = _quality_metrics(version).get("summary")
+    return summary if isinstance(summary, dict) else None
+
+
+def quality_reason(version) -> str | None:
+    """Why a version has no per-frame quality file, in words for the page; None while it is not finished."""
+    if version.status != MotionVersion.Status.DONE:
+        return None
+    if version.source == MotionVersion.Source.MANUAL:
+        return "This version is a manual edit, which has no measurement of its own."
+    quality = _quality_metrics(version)
+    if quality.get("stored") is False:
+        return f"The quality data was not stored: {quality.get('stored_reason') or 'no reason was recorded'}."
+    if quality.get("stored") is True:
+        return "The quality file could not be found or read in storage."
+    return "This version was rendered before quality data was stored."
+
+
+def _metric(metrics: dict, path: str):
+    """The number at a dotted path in a version's metrics, or None when it is missing or not a finite number."""
+    node = metrics
+    for key in path.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    if isinstance(node, bool) or not isinstance(node, (int, float)) or not math.isfinite(node):
+        return None
+    return node
+
+
+def glance(version) -> dict | None:
+    """
+    The desktop tester's "at a glance" numbers for a version (desktop/src/shared/metrics.ts, summarise), taken
+    from the metrics the pipeline wrote. Only these numbers go to the page: the metrics also hold file names.
+    None when the version has no metrics; each number is None when the run did not record it.
+    """
+    metrics = version.metrics
+    if not isinstance(metrics, dict):
+        return None
+    calibration = metrics.get("calibrate", {}).get("reprojection_error_px") if isinstance(
+        metrics.get("calibrate"), dict) else None
+    errors = [v for v in calibration.values()
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)] if isinstance(
+        calibration, dict) else []
+    bone = _metric(metrics, "rig.bone_lengths.mean_std_m")
+    missing = _metric(metrics, "pose_final.missing_fraction")
+    upright = _metric(metrics, "scale.upright_frames")
+    return {
+        "calibration_worst_px": max(errors) if errors else None,
+        "triangulation_mean_px": _metric(metrics, "triangulate.mean_reprojection_px"),
+        "bone_spread_mm": None if bone is None else bone * 1000,
+        "missing_percent": None if missing is None else missing * 100,
+        "upright_frames": None if upright is None else int(upright),
+        "total_s": _metric(metrics, "timing.total_s"),
+    }
+
+
+class MotionVersionResultsView(OneMotionMixin, APIView):
+    """
+    GET: what the take results view needs about one version besides its skeleton: status and
+    progress, the cameras (where each stood, which way it faced, how good its calibration was),
+    and the table of skeleton joints to the measured joints they are made from. Answers 200 for
+    any version of the user's motion, whatever its status, so the page reads every state from
+    one call; 404 for an unknown version or someone else's motion.
+    """
+
+    def get(self, request, motion_uuid, number):
+        # imported here, like rendering.py: the pipeline is only needed for this answer
+        from mocap_pipeline import config
+        from mocap_pipeline.joints import RIG_JOINT_SOURCES
+        from mocap_pipeline.view_cameras import cameras_for_view
+
+        motion = self.get_motion()
+        version = get_object_or_404(MotionVersion, motion=motion, number=number)
+
+        cameras, problem = None, None
+        if version.status == MotionVersion.Status.DONE:
+            # a manual edit keeps no calibration of its own and reads its parent's (models.py)
+            calibration = version.calibration
+            if calibration is None and version.parent is not None:
+                calibration = version.parent.calibration
+            view = cameras_for_view(calibration)
+            cameras, problem = view["cameras"], view["problem"]
+            if cameras is not None:
+                for camera, label in zip(cameras, camera_labels(motion, len(cameras))):
+                    camera["label"] = label
+
+        # a render that recorded "not stored" never shows a file, even one that somehow remained
+        has_quality = (version.status == MotionVersion.Status.DONE
+                       and _quality_metrics(version).get("stored") is not False
+                       and quality_files.exists(version))
+
+        return Response({
+            "number": version.number,
+            "status": version.status,
+            "stage": version.stage,
+            "stage_label": version.get_stage_display() if version.stage else None,
+            "error": version.error,
+            "fps": version.fps,
+            "frame_count": version.frame_count,
+            "duration_s": version.duration_s,
+            "cameras": cameras,
+            "cameras_problem": problem,
+            "calibration_good_px": config.CALIB_GOOD_PX,
+            # the joint colour cut-offs (good under, bad over), the same numbers the quality file carries
+            "thresholds_px": {"good": config.QUALITY_GOOD_PX, "bad": config.QUALITY_BAD_PX},
+            # per-frame quality is a file beside the version, not a database field (quality_files.py)
+            "has_quality": has_quality,
+            "quality_reason": None if has_quality else quality_reason(version),
+            # the whole-take table's numbers, which the pipeline keeps in metrics (quality.summary)
+            "quality_summary": quality_summary(version),
+            # the desktop's "at a glance" numbers; the page grades them with the desktop's thresholds
+            "glance": glance(version) if version.status == MotionVersion.Status.DONE else None,
+            "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
+        })
+
+
+class MotionVersionQualityView(OneMotionMixin, APIView):
+    """
+    GET: the per-frame quality file of one finished version (quality_files.py), as JSON. The
+    stored bytes are already gzip-compressed, so they are sent as they are with
+    Content-Encoding: gzip and the browser unpacks them. 404 when the version has none.
+    """
+
+    def get(self, request, motion_uuid, number):
+        version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+        servable = (version.status == MotionVersion.Status.DONE
+                    and _quality_metrics(version).get("stored") is not False)
+        body = quality_files.read(version) if servable else None
+        if body is None:
+            raise NotFound("This version has no quality file.")
+
+        response = HttpResponse(body, content_type="application/json")
+        response["Content-Encoding"] = "gzip"
+        return response
 
 
 # format -> (file extension, content type)
@@ -206,6 +426,8 @@ class MotionVersionExportView(OneMotionMixin, APIView):
         version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
         if version.status == MotionVersion.Status.FAILED:
             raise NotFound("This version failed, so it has nothing to export.")
+        if version.status == MotionVersion.Status.CANCELLED:
+            raise NotFound("This render was cancelled, so it has nothing to export.")
         if version.status != MotionVersion.Status.DONE:
             raise NotFound("This version is still processing; it can be exported once it is done.")
 

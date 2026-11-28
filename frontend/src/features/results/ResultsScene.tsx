@@ -1,0 +1,381 @@
+import { useEffect, useMemo, useRef } from 'react'
+import type { MutableRefObject } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Html, OrbitControls } from '@react-three/drei'
+import {
+  BufferGeometry,
+  CircleGeometry,
+  CylinderGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  MeshBasicMaterial,
+  RingGeometry,
+  LineBasicMaterial,
+  LineDashedMaterial,
+  Mesh,
+  PerspectiveCamera,
+  Quaternion,
+  Vector3,
+} from 'three'
+import { motionBounds, samplePositions } from '@/features/viewer/motion'
+import type { Motion } from '@/features/viewer/motion'
+import { cameraMark, cameraNote, cameraPyramid, sceneBox } from './cameras'
+import type { ViewCamera } from './cameras'
+import { frameBox, orbitAround, zoomBy } from './framing'
+import type { Vec3 } from './framing'
+import { QUALITY_LOOK, SCENE_BACKGROUND, sideOf, SIDE_STYLE } from './appearance'
+import type { Marker } from './appearance'
+import { frameAt } from './playback'
+import type { Playback } from './playback'
+import { Q } from './quality'
+import type { QualityClass, QualityTable } from './quality'
+import type { SceneTarget } from './panel'
+import type { ViewControls } from './sceneSupport'
+
+/** The desktop preview's look (desktop/src/renderer/viewer.ts): dark background, 6 m grid, 0.5 m cells, axes. */
+const BACKGROUND = SCENE_BACKGROUND
+const GRID_MAIN = 0x3a4250
+const GRID_CELL = 0x242a33
+/** Cameras: light grey; a camera to check: vermillion, dashed, with its number in words (3.9:1 or more on the background). */
+const CAMERA_OK = '#b8bfcc'
+const CAMERA_CHECK = '#d55e00'
+/** How far the view pyramid reaches in front of each camera, metres. */
+const PYRAMID_DEPTH = 0.5
+const MIN_DISTANCE = 0.5
+const MAX_DISTANCE = 60
+const FOV = 45
+
+/**
+ * The results view's 3D scene: the take's skeleton (from out3d.bvh) on the desktop preview's floor
+ * grid, drag to rotate, wheel or pinch to zoom. The clock lives in `playback`; this moves it on each
+ * animation frame while playing and draws the pose at its time.
+ */
+export function ResultsScene({
+  motion,
+  playback,
+  controlsRef,
+  cameras,
+  calibrationGoodPx,
+  table,
+  selectedJoint,
+  onPoint,
+}: {
+  motion: Motion
+  playback: Playback
+  controlsRef: MutableRefObject<ViewControls | null>
+  /** where each camera stood; null when there are none to draw */
+  cameras: ViewCamera[] | null
+  calibrationGoodPx: number
+  /** quality class of every joint and bone on every frame; null shows the neutral colour */
+  table: QualityTable | null
+  /** the joint picked in the panel, drawn larger; null for none */
+  selectedJoint: number | null
+  /** the joint or bone under the pointer, or null when it leaves */
+  onPoint: (target: SceneTarget | null) => void
+}) {
+  return (
+    // flat: no tone mapping, so every colour on screen is exactly its hex in appearance.ts and the
+    // legend (react-three-fiber otherwise applies ACES filmic tone mapping to every material)
+    <Canvas className="results__canvas" flat camera={{ fov: FOV, near: 0.05, far: 200 }}>
+      <color attach="background" args={[BACKGROUND]} />
+      <hemisphereLight args={[0xffffff, 0x222233, 1.0]} />
+      <directionalLight position={[3, 6, 4]} intensity={0.8} />
+      <gridHelper args={[6, 12, GRID_MAIN, GRID_CELL]} />
+      <axesHelper args={[0.5]} />
+      <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
+      <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
+      <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} />
+      {cameras?.map((camera) => (
+        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
+      ))}
+    </Canvas>
+  )
+}
+
+interface OrbitLike {
+  target: Vector3
+  update(): void
+}
+
+/** Frames the take when it loads and gives the view buttons their handles on the camera. */
+function ViewRig({
+  motion,
+  cameras,
+  controlsRef,
+}: {
+  motion: Motion
+  cameras: ViewCamera[] | null
+  controlsRef: MutableRefObject<ViewControls | null>
+}) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera
+  const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
+  // the skeleton over the whole take, every camera, and the floor under them
+  const box = useMemo(() => {
+    const { min, max } = sceneBox(motionBounds(motion), cameras)
+    return { min: [min[0], Math.min(min[1], 0), min[2]] as Vec3, max: max as Vec3 }
+  }, [motion, cameras])
+  // the take the start view was last applied for: applied once per take, so a later answer from
+  // the cameras call (a Try again) does not throw away the user's view (round 3, 3.7)
+  const framedFor = useRef<Motion | null>(null)
+
+  useEffect(() => {
+    const apply = (position: Vec3, target: Vec3) => {
+      camera.position.set(...position)
+      if (controls) {
+        controls.target.set(...target)
+        controls.update()
+      } else {
+        camera.lookAt(...target)
+      }
+    }
+    // framed for the view's shape now, so Reset view still fits after the window changes (3.7)
+    const startView = () => frameBox(box.min, box.max, FOV, camera.aspect || 1)
+    const target = (): Vec3 => (controls ? [controls.target.x, controls.target.y, controls.target.z] : startView().target)
+    const position = (): Vec3 => [camera.position.x, camera.position.y, camera.position.z]
+
+    if (framedFor.current !== motion) {
+      const start = startView()
+      apply(start.position, start.target)
+      // only counts once the orbit controls exist, since they keep their own target
+      if (controls) framedFor.current = motion
+    }
+    controlsRef.current = {
+      turn: (angle) => apply(orbitAround(position(), target(), angle), target()),
+      zoom: (factor) => apply(zoomBy(position(), target(), factor, MIN_DISTANCE, MAX_DISTANCE), target()),
+      reset: () => {
+        const start = startView()
+        apply(start.position, start.target)
+      },
+    }
+
+    return () => {
+      controlsRef.current = null
+    }
+  }, [camera, controls, box, motion, controlsRef])
+
+  return null
+}
+
+const UP = new Vector3(0, 1, 0)
+const CLASSES = [Q.Unknown, Q.Good, Q.SoSo, Q.Bad, Q.Filled, Q.Untracked] as const
+/** Joint dot radius, metres. */
+const DOT = 0.032
+
+/** The flat shape for each side marker (appearance.ts SIDE_STYLE), and a larger dark one behind it as an outline. */
+function markerGeometry(marker: Marker, outline: boolean): BufferGeometry {
+  const k = outline ? 1.4 : 1
+  if (marker === 'ring') return new RingGeometry(DOT * (outline ? 0.38 : 0.55), DOT * k, 28)
+  if (marker === 'diamond') return new CircleGeometry(DOT * 1.2 * k, 4)
+  return new CircleGeometry(DOT * k, 28)
+}
+
+/**
+ * The skeleton: a cylinder per bone and a flat, camera-facing marker per joint, coloured on every
+ * frame from the quality table (appearance.ts decides how each class looks). Without a table every
+ * part is "quality unknown", a neutral grey (SPEC done check 10).
+ */
+function Skeleton({
+  motion,
+  playback,
+  table,
+  selectedJoint,
+  onPoint,
+}: {
+  motion: Motion
+  playback: Playback
+  table: QualityTable | null
+  selectedJoint: number | null
+  onPoint: (target: SceneTarget | null) => void
+}) {
+  const point = (target: SceneTarget) => (e: { stopPropagation: () => void }) => {
+    e.stopPropagation()
+    document.body.style.cursor = 'help'
+    onPoint(target)
+  }
+  const leave = () => {
+    document.body.style.cursor = ''
+    onPoint(null)
+  }
+  useEffect(() => () => {
+    document.body.style.cursor = ''
+  }, [])
+  const jointRefs = useRef<(Group | null)[]>([])
+  const boneRefs = useRef<(Mesh | null)[]>([])
+  const frame = useMemo(() => new Float32Array(motion.joints.length * 3), [motion])
+  const camera = useThree((st) => st.camera)
+
+  // one material per class, shared and swapped by reference (no material made during playback)
+  const boneMaterials = useMemo(
+    () =>
+      Object.fromEntries(
+        CLASSES.map((q) => {
+          const look = QUALITY_LOOK[q]
+          // unlit (and the Canvas is flat), so a bone shows exactly the legend's colour
+          return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity })]
+        }),
+      ) as Record<QualityClass, MeshBasicMaterial>,
+    [],
+  )
+  const dotMaterials = useMemo(
+    () =>
+      Object.fromEntries(
+        CLASSES.map((q) => {
+          const look = QUALITY_LOOK[q]
+          return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity, side: DoubleSide })]
+        }),
+      ) as Record<QualityClass, MeshBasicMaterial>,
+    [],
+  )
+  const outlineMaterial = useMemo(() => new MeshBasicMaterial({ color: SCENE_BACKGROUND, side: DoubleSide }), [])
+  const markers = useMemo(() => motion.joints.map((name) => SIDE_STYLE[sideOf(name)]), [motion])
+  const geometries = useMemo(() => {
+    const kinds: Marker[] = ['filled', 'ring', 'diamond']
+    return Object.fromEntries(kinds.map((m) => [m, { fill: markerGeometry(m, false), outline: markerGeometry(m, true) }])) as Record<
+      Marker,
+      { fill: BufferGeometry; outline: BufferGeometry }
+    >
+  }, [])
+  const boneGeometry = useMemo(() => new CylinderGeometry(1, 1, 1, 10), [])
+  useEffect(
+    () => () => {
+      Object.values(boneMaterials).forEach((m) => m.dispose())
+      Object.values(dotMaterials).forEach((m) => m.dispose())
+      outlineMaterial.dispose()
+      Object.values(geometries).forEach((g) => {
+        g.fill.dispose()
+        g.outline.dispose()
+      })
+      boneGeometry.dispose()
+    },
+    [boneMaterials, dotMaterials, outlineMaterial, geometries, boneGeometry],
+  )
+
+  const a = useMemo(() => new Vector3(), [])
+  const b = useMemo(() => new Vector3(), [])
+  const dir = useMemo(() => new Vector3(), [])
+  const quat = useMemo(() => new Quaternion(), [])
+
+  useFrame(() => {
+    // the page's loop moves the clock (playbackLoop.ts); the scene only draws the pose at its time
+    const { time } = playback.get()
+    samplePositions(motion, time, frame)
+    const f = frameAt(time, playback.fps, playback.frames)
+
+    jointRefs.current.forEach((group, j) => {
+      if (!group) return
+      const x = frame[j * 3]
+      group.visible = Number.isFinite(x)
+      if (!group.visible) return
+      group.position.set(x, frame[j * 3 + 1], frame[j * 3 + 2])
+      // flat markers always face the viewer
+      group.quaternion.copy(camera.quaternion)
+      group.scale.setScalar(j === selectedJoint ? 2 : 1)
+      const fill = group.children[1] as Mesh
+      fill.material = dotMaterials[table ? table.jointClass(f, j) : Q.Unknown]
+    })
+    boneRefs.current.forEach((mesh, k) => {
+      if (!mesh) return
+      const [i, j] = motion.bones[k]
+      a.set(frame[i * 3], frame[i * 3 + 1], frame[i * 3 + 2])
+      b.set(frame[j * 3], frame[j * 3 + 1], frame[j * 3 + 2])
+      const length = a.distanceTo(b)
+      mesh.visible = Number.isFinite(length) && length > 1e-4
+      if (!mesh.visible) return
+      const cls = table ? table.boneClass(f, k) : Q.Unknown
+      const radius = QUALITY_LOOK[cls].boneRadius
+      dir.subVectors(b, a).divideScalar(length)
+      mesh.position.addVectors(a, b).multiplyScalar(0.5)
+      mesh.quaternion.copy(quat.setFromUnitVectors(UP, dir))
+      mesh.scale.set(radius, length, radius)
+      mesh.material = boneMaterials[cls]
+    })
+  })
+
+  return (
+    <group>
+      {motion.bones.map((_, k) => (
+        <mesh
+          key={`bone-${k}`}
+          ref={(m) => {
+            boneRefs.current[k] = m
+          }}
+          geometry={boneGeometry}
+          material={boneMaterials[Q.Unknown]}
+          onPointerOver={point({ kind: 'bone', index: k })}
+          onPointerOut={leave}
+        />
+      ))}
+      {motion.joints.map((name, j) => (
+        <group
+          key={`joint-${j}`}
+          ref={(g) => {
+            jointRefs.current[j] = g
+          }}
+          name={name}
+        >
+          {/* dark outline just behind the marker, so it reads on any colour */}
+          <mesh geometry={geometries[markers[j]].outline} material={outlineMaterial} position={[0, 0, -0.004]} />
+          <mesh
+            geometry={geometries[markers[j]].fill}
+            material={dotMaterials[Q.Unknown]}
+            onPointerOver={point({ kind: 'joint', index: j })}
+            onPointerOut={leave}
+          />
+        </group>
+      ))}
+    </group>
+  )
+}
+
+/** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
+function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }) {
+  const mark = cameraMark(camera)
+  const check = mark === 'check'
+  const pyramid = useMemo(() => cameraPyramid(camera, PYRAMID_DEPTH), [camera])
+  const geometry = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(pyramid.segments.flat(2), 3))
+    return g
+  }, [pyramid])
+  const material = useMemo(
+    () =>
+      check
+        ? new LineDashedMaterial({ color: CAMERA_CHECK, dashSize: 0.05, gapSize: 0.03 })
+        : new LineBasicMaterial({ color: CAMERA_OK }),
+    [check],
+  )
+  useEffect(() => () => geometry.dispose(), [geometry])
+  useEffect(() => () => material.dispose(), [material])
+
+  return (
+    <group>
+      <lineSegments
+        geometry={geometry}
+        material={material}
+        onUpdate={(line) => {
+          if (check) line.computeLineDistances()
+        }}
+      />
+      <mesh position={camera.position}>
+        <boxGeometry args={[0.06, 0.06, 0.06]} />
+        <meshBasicMaterial color={check ? CAMERA_CHECK : CAMERA_OK} />
+      </mesh>
+      <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+        <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>
+          {check && <span aria-hidden="true">⚠ </span>}
+          {/* on a phone only "Camera 1" shows; the camera list below has the rest */}
+          <span>
+            {camera.label.split(' · ')[0]}
+            {camera.label.includes(' · ') && (
+              <span className="results__camlabel-long"> · {camera.label.split(' · ').slice(1).join(' · ')}</span>
+            )}
+          </span>
+          {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
+          {/* never measured is not the same as good, so it says so */}
+          {mark === 'unknown' && <span className="results__camlabel-note">calibration error not recorded</span>}
+        </div>
+      </Html>
+    </group>
+  )
+}

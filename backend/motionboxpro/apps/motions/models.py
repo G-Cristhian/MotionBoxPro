@@ -84,9 +84,12 @@ class MotionVersion(models.Model):
         RUNNING = "running", "Running"
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
+        # stopped by its owner (Cancel on the motion page); like failed, it frees the render slot
+        CANCELLED = "cancelled", "Cancelled"
 
     class Stage(models.TextChoices):
         DETECTING = "detecting", "Detecting joints"
+        SYNCING = "syncing", "Syncing cameras"
         CALIBRATING = "calibrating", "Calibrating cameras"
         TRIANGULATING = "triangulating", "Triangulating"
         WRITING = "writing", "Writing files"
@@ -140,6 +143,11 @@ class MotionVersion(models.Model):
     pose_model = models.CharField(max_length=20, choices=PoseModel.choices, default=PoseModel.MEDIAPIPE)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
     stage = models.CharField(max_length=20, choices=Stage.choices, null=True, blank=True)
+    # how far the render has got: the stage and, per camera, its detection frame count and state
+    # (progress.ProgressReader.snapshot). Saved by the render's heartbeat while it runs, and kept after
+    progress = models.JSONField(null=True, blank=True)
+    # when the owner pressed Cancel on a running render; its process sees it on the next beat and stops
+    cancel_requested_at = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True)
 
     # Outputs of the run, kept in the database (the pipeline writes them to a temporary folder, which is then deleted)

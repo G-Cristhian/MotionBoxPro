@@ -1,5 +1,8 @@
-import { DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
+import { ApiError, DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
+import type { ApiGlance } from '@/features/results/glance'
+import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
+import type { ViewCamera } from '@/features/results/cameras'
 
 /** A performer, as a motion lists them. */
 export interface ApiPerformerRef {
@@ -31,6 +34,13 @@ export interface ApiMotionVersion {
   label: string
   pose_model: string
   status: string
+  /** the pipeline stage a render is in or ended in ("detecting"), and its label; null before it starts */
+  stage: string | null
+  stage_label: string | null
+  /** how far the render has got: per camera, its detection count and state (backend progress.py) */
+  progress: RenderProgressData | null
+  /** Cancel was pressed; a running render stops within a few seconds */
+  cancel_requested: boolean
   /** why the render failed, when it did, with server paths taken out */
   error: string
   /** a failed render's last printed lines, without server paths or tracebacks; empty otherwise */
@@ -45,6 +55,33 @@ export interface ApiMotionVersion {
    * 1 = next to start. null once it has a slot (or never needed one)
    */
   queue_position: number | null
+}
+
+/** One camera's detection, as the render reports it. */
+export interface CameraProgress {
+  slot: number
+  /** the video's file name */
+  name: string
+  state: 'waiting' | 'detecting' | 'done' | 'reused' | 'failed' | 'cancelled'
+  /** frames done so far and in all; null until known */
+  frame: number | null
+  total: number | null
+  /** the reason a camera failed, without server paths */
+  detail: string
+}
+
+export interface RenderProgressData {
+  stage: string | null
+  cameras: CameraProgress[]
+}
+
+/** A version's log for the log panel (GET .../versions/<n>/log/). */
+export interface ApiVersionLog {
+  number: number
+  status: string
+  /** true while the render waits or runs: more lines are coming */
+  running: boolean
+  lines: string[]
 }
 
 /** A motion as the Django API returns it. */
@@ -74,6 +111,7 @@ export const MOTION_STATUS_LABEL: Record<string, string> = {
   running: 'Running',
   done: 'Done',
   failed: 'Failed',
+  cancelled: 'Cancelled',
 }
 
 /**
@@ -164,6 +202,133 @@ export async function loadVersionBvh(motionUuid: string, number: number): Promis
   if (!response.ok) throw new Error(`Could not load the skeleton (HTTP ${response.status})`)
 
   return URL.createObjectURL(await response.blob())
+}
+
+/**
+ * The skeleton (.bvh) of one finished version, as text. Throws an ApiError whose status is undefined
+ * when the server did not answer, so the page can tell "unreachable" from "missing".
+ */
+export async function loadVersionBvhText(motionUuid: string, number: number, signal?: AbortSignal): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/bvh/`, { credentials: 'include', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError(SOMETHING_WENT_WRONG)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`Could not load the skeleton (HTTP ${response.status})`, response.status)
+  }
+
+  return response.text()
+}
+
+/** What the take results view needs about one version besides its skeleton (GET .../versions/<n>/results/). */
+export interface ApiVersionResults {
+  number: number
+  status: string
+  /** the pipeline step a running version is on, and its label ("Triangulating") */
+  stage: string | null
+  stage_label: string | null
+  error: string
+  fps: number | null
+  frame_count: number | null
+  duration_s: number | null
+  /** where each camera stood; null when the version has none to show, with the reason in cameras_problem */
+  cameras: ViewCamera[] | null
+  cameras_problem: string | null
+  /** a camera's calibration error at or over this (px) is marked "check" */
+  calibration_good_px: number
+  /** joint colour cut-offs, px: good under `good`, bad over `bad` */
+  thresholds_px: { good: number; bad: number }
+  /** true when the version has a stored per-frame quality file (GET .../quality/) */
+  has_quality: boolean
+  /** why it has none, in words for the page; null when it has one or is not finished */
+  quality_reason: string | null
+  /** the pipeline's whole-take summary (metrics quality.summary); null for versions without one */
+  quality_summary: QualitySummary | null
+  /** skeleton joint -> the measured (MediaPipe) joints it is made from */
+  rig_sources: Record<string, string[]>
+  /** the desktop tester's at-a-glance numbers (backend views.glance); null unless the version is done with metrics */
+  glance: ApiGlance | null
+}
+
+/**
+ * The per-frame quality file of one finished version, parsed but not yet checked (the page checks it
+ * against the skeleton with checkQualityFile). The server sends it gzip-encoded; the browser unpacks
+ * it. Throws an ApiError whose status is undefined when the server did not answer.
+ */
+export async function getVersionQuality(motionUuid: string, number: number, signal?: AbortSignal): Promise<unknown> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${motionUuid}/versions/${number}/quality/`, { credentials: 'include', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError(SOMETHING_WENT_WRONG)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`HTTP ${response.status}`, response.status)
+  }
+  try {
+    return await response.json()
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError('the file the server sent is not valid JSON', response.status)
+  }
+}
+
+/**
+ * Stops a waiting or running render (POST .../versions/<n>/cancel/). A waiting one is cancelled at once; a
+ * running one within a few seconds. Answers the motion as it is now.
+ */
+export async function cancelRender(motionUuid: string, number: number): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${motionUuid}/versions/${number}/cancel/`, { method: 'POST' })
+}
+
+/** One remark of the video check: a problem stops the render, a warning is worth fixing, info is only said. */
+export interface CheckNote {
+  level: 'problem' | 'warning' | 'info'
+  text: string
+}
+
+/** The video check's answer (POST /motions/<uuid>/check/, backend video_check.py). */
+export interface ApiVideoCheck {
+  verdict: 'ok' | 'warnings' | 'problems'
+  summary: string
+  videos: {
+    slot: number
+    name: string
+    file: string
+    readable: boolean
+    width: number | null
+    height: number | null
+    fps: number | null
+    duration_s: number | null
+    clap_s: number | null
+    /** "iPhone 16 Pro Max, 25 mm lens", when the file says */
+    lens: string | null
+    notes: CheckNote[]
+  }[]
+  across: CheckNote[]
+  /** how long the check took on the server */
+  seconds: number
+}
+
+/** Checks the motion's videos before a render: sizes, frame rates, lengths, lens and clap. Takes seconds. */
+export async function checkVideos(motionUuid: string): Promise<ApiVideoCheck> {
+  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, { method: 'POST' })
+}
+
+/** What one version's render printed so far, without server paths or tracebacks. */
+export async function getVersionLog(motionUuid: string, number: number, signal?: AbortSignal): Promise<ApiVersionLog> {
+  return djangoJson<ApiVersionLog>(`${BASE}${motionUuid}/versions/${number}/log/`, { signal })
+}
+
+/** The results view's data for one version, whatever its status. Fails (404) for an unknown version or someone else's motion. */
+export async function getVersionResults(motionUuid: string, number: number): Promise<ApiVersionResults> {
+  return djangoJson<ApiVersionResults>(`${BASE}${motionUuid}/versions/${number}/results/`)
 }
 
 /** Puts the motion into a project. A motion can be in several. */

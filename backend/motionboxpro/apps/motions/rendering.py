@@ -1,6 +1,7 @@
 """
 Renders one motion version: runs the mocap pipeline (backend/mocap_pipeline) on the motion's
-recordings and keeps every output in the MotionVersion row. The pipeline writes its files to a
+recordings and keeps every output in the MotionVersion row, except the per-frame quality file,
+which is kept beside it in file storage (quality_files.py). The pipeline writes its files to a
 folder it is given; here that folder is temporary, and it is deleted once the outputs are saved.
 
 The render runs in its own process, so the web server stays responsive and the pipeline's
@@ -41,8 +42,26 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# in a render process: version pk -> (LiveLog, ProgressReader, path replacements, temporary folder), for its
+# heartbeat to save. A render process renders one version, so this holds at most one entry
+_live: dict = {}
+# in a render process: set by the heartbeat once the render is being cancelled, so the main thread, which then
+# meets the stopped workers' errors, saves no result over "cancelled"; and set by the main thread when it is done
+_cancelling = threading.Event()
+_main_done = threading.Event()
+# set by the main thread once it is saving its result: from then on a cancel is too late. _decision decides
+# between the two, so exactly one of "cancelled" (heartbeat) and the render's own result is ever saved
+_finishing = threading.Event()
+_decision = threading.Lock()
+# how long a cancelled render's main thread gets to unwind (removing its temporary folder) before its process is
+# ended from the heartbeat thread; long enough for an error from the stopped workers to travel back
+CANCEL_GRACE_SECONDS = 3
+
 # how often a running render writes its heartbeat
 HEARTBEAT_SECONDS = 10
+# how often a running render also saves its stage, per-camera progress and log so far, so the motion page can
+# follow it (desktop port SPEC done checks 3 and 6). The heartbeat thread does both, at the shorter of the two
+PROGRESS_SECONDS = 2
 # a queued or running render with no sign of life for this long counts as dead. Matches the
 # frontend's one-minute lost-connection window
 STALE_AFTER_SECONDS = 60
@@ -295,7 +314,14 @@ def render_version(version_pk: int, report=None) -> None:
             with contextlib.suppress(Exception):
                 report.close()
 
-    log = io.StringIO()
+    from .progress import LiveLog, ProgressReader
+
+    # what the pipeline prints: kept whole for the version's log, and read line by line for its progress
+    reader: ProgressReader | None = None
+    log = LiveLog()
+    _cancelling.clear()
+    _main_done.clear()
+    _finishing.clear()
     # each server path a message may hold, and what the person sees instead; filled once the version is read
     replacements: dict[str, str] = {}
     version = None
@@ -305,10 +331,19 @@ def render_version(version_pk: int, report=None) -> None:
         # inside the protection too: a database failure here is saved as the reason, not shown later as
         # "stopped unexpectedly (exit code 1)"
         version = MotionVersion.objects.get(pk=version_pk)
+        if version.status == MotionVersion.Status.CANCELLED:
+            # cancelled while its process was starting: nothing to do (cancel_render)
+            return
         version.status = MotionVersion.Status.RUNNING
         version.error = ""
         version.started_at = version.heartbeat_at = timezone.now()
         version.save(update_fields=["status", "error", "started_at", "heartbeat_at", "updated_at"])
+
+        # detection prints "progress: detect <video> <frame>/<total>" with this set (detect.py); the detection
+        # workers inherit it. This process renders this one version, so setting it here touches nothing else
+        os.environ["MOCAP_PROGRESS"] = "1"
+        reader = ProgressReader(_video_paths(version))
+        log.reader = reader
 
         # only once the version is saved running: the beat keeps alive a render that has really started
         heartbeat = threading.Thread(
@@ -319,45 +354,119 @@ def render_version(version_pk: int, report=None) -> None:
         with tempfile.TemporaryDirectory(prefix="motion-version-") as name:
             folder = Path(name)
             replacements = path_replacements(version, folder)
+            # the heartbeat saves the progress and the log so far from here on, and on a cancel removes the folder
+            _live[version_pk] = (log, reader, replacements, folder)
             try:
                 _run_pipeline(version, folder, log)
-                _keep_outputs(version, folder)
             finally:
-                # the pipeline writes its metrics also when it fails, and they help explain why (#99)
+                # the pipeline writes its metrics also when it fails, and they help explain why (#99). Read
+                # before the outputs: keeping the quality file adds its notes to them (_keep_quality_file)
                 _keep_metrics(version, folder, log)
+            _keep_outputs(version, folder)
+        if not _claim_result():
+            return  # cancelled while it finished: the heartbeat has saved "cancelled"
         version.log = log.getvalue()
+        _keep_progress(version, reader, replacements)
         _finish(version, MotionVersion.Status.DONE)
     except SystemExit as error:
         # the pipeline stops this way when it knows what is wrong; its message is the reason, and goes in the
         # log too, so the web's "Details" ends with it
+        if not _claim_result():
+            return  # the stopped workers' error, not a failure: the heartbeat has saved "cancelled"
         log.write(f"\n{describe_error(error)}\n")
+        _keep_progress(version, reader, replacements)
         _save_failure(version_pk, version, _reason(error, replacements), log.getvalue())
     except BaseException as error:
         # anything else, a bug or an interrupt included: keep the traceback in the log, which stays on the
         # server; on its own line, so the web's "Details" can leave it out
+        if isinstance(error, Exception) and not _claim_result():
+            return  # the stopped workers' error, not a failure: the heartbeat has saved "cancelled"
         log.write("\n" + traceback.format_exc())
+        _keep_progress(version, reader, replacements)
         _save_failure(version_pk, version, _reason(error, replacements), log.getvalue())
         if not isinstance(error, Exception):
             raise  # an interrupt still ends the process, now with the reason saved
     finally:
+        # first: a heartbeat stopping a cancelled render waits for this, and is joined just below
+        _main_done.set()
         stop.set()
         if heartbeat is not None:
             heartbeat.join()
+        _live.pop(version_pk, None)
+
+
+def _claim_result() -> bool:
+    """
+    The main thread, about to save its result (done or failed): True if it may, after which a cancel is too late
+    and the heartbeat leaves the version alone; False if the render is being cancelled (scan A-F2).
+    """
+    with _decision:
+        if _cancelling.is_set():
+            return False
+        _finishing.set()
+        return True
+
+
+def _keep_progress(version, reader, replacements: dict[str, str]) -> None:
+    """
+    Puts the render's last progress on the version before it is saved whole: the final save writes every
+    field, so without this it would put back the empty progress and stage read at the start. Never raises.
+    """
+    if version is None or reader is None:
+        return
+    try:
+        snapshot = reader.snapshot(clean=lambda text: remove_paths(text, replacements))
+        version.progress = snapshot
+        if snapshot["stage"]:
+            version.stage = snapshot["stage"]
+    except Exception:
+        logger.exception("Render %s: its progress could not be kept", getattr(version, "pk", None))
 
 
 def _beat(version_pk: int, stop: threading.Event) -> None:
-    """The heartbeat thread of the render process: stamps the version every HEARTBEAT_SECONDS until stopped."""
+    """
+    The heartbeat thread of the render process: stamps the version every HEARTBEAT_SECONDS until stopped, and
+    every PROGRESS_SECONDS also saves what changed of its stage, per-camera progress and log so far (_live).
+    """
     from django.db import connection
     from django.utils import timezone
 
     from motionboxpro.apps.motions.models import MotionVersion
 
+    # read here, not at import, so a test can shorten either
+    tick = min(HEARTBEAT_SECONDS, PROGRESS_SECONDS)
+    saved_log = -1
     try:
-        while not stop.wait(HEARTBEAT_SECONDS):
+        while not stop.wait(tick):
+            fields = {"heartbeat_at": timezone.now()}
+            live = _live.get(version_pk)
+            had_change = False
             try:
-                # update(), never save(): the beat must not write over anything the render saves
-                MotionVersion.objects.filter(pk=version_pk).update(heartbeat_at=timezone.now())
+                if live is not None:
+                    log, reader, replacements = live[:3]
+                    if reader is not None and reader.changed:
+                        had_change, reader.changed = True, False
+                        snapshot = reader.snapshot(clean=lambda text: remove_paths(text, replacements))
+                        fields["progress"] = snapshot
+                        if snapshot["stage"]:
+                            fields["stage"] = snapshot["stage"]
+                    text = log.getvalue()
+                    if len(text) != saved_log:
+                        # Postgres refuses the NUL character in text (as _finish)
+                        fields["log"] = text.replace("\x00", "")
+                # update(), never save(): the beat must not write over anything the render saves. Only while it
+                # runs: once the render has saved its result, a late beat must not put an older log back
+                beats = MotionVersion.objects.filter(pk=version_pk, status=MotionVersion.Status.RUNNING,
+                                                     cancel_requested_at__isnull=True).update(**fields)
+                if "log" in fields and beats:
+                    saved_log = len(text)
+                if not beats and MotionVersion.objects.filter(
+                        pk=version_pk, status=MotionVersion.Status.RUNNING, cancel_requested_at__isnull=False).exists():
+                    _stop_for_cancel(version_pk)
+                    return
             except Exception:
+                if had_change:
+                    live[1].changed = True  # saved on the next beat instead
                 # a missed beat (e.g. the database was briefly unreachable) is retried on the next one, on a new
                 # connection: outside a web request Django does not replace a broken one by itself, so every
                 # later beat would fail too and the render would be taken for dead while it runs
@@ -366,6 +475,107 @@ def _beat(version_pk: int, stop: threading.Event) -> None:
     finally:
         # the thread has its own database connection; close it rather than leave it to the process exit
         connection.close()
+
+
+CANCELLED_LINE = "Cancelled by its owner."
+
+
+def cancel_render(version) -> str:
+    """
+    Cancel on the motion page (desktop port SPEC done check 5). A render waiting for a slot has no process
+    yet, so it is cancelled at once and its place in line freed: "cancelled". A running render (or one whose
+    process is starting) is asked to stop: "requested"; its heartbeat sees the request within PROGRESS_SECONDS
+    and stops it (_stop_for_cancel). A render that has already ended is left alone: "ended".
+    """
+    from django.utils import timezone
+
+    from motionboxpro.apps.motions.models import MotionVersion
+
+    now = timezone.now()
+    waiting = MotionVersion.objects.filter(
+        pk=version.pk, status=MotionVersion.Status.QUEUED, waiting_for_slot=True
+    ).update(status=MotionVersion.Status.CANCELLED, waiting_for_slot=False, cancel_requested_at=now,
+             finished_at=now, updated_at=now)
+    if waiting:
+        start_next_renders()
+        return "cancelled"
+    # queued without waiting: its process has been started and will set it running; it checks first
+    starting = MotionVersion.objects.filter(pk=version.pk, status=MotionVersion.Status.QUEUED).update(
+        status=MotionVersion.Status.CANCELLED, cancel_requested_at=now, finished_at=now, updated_at=now)
+    if starting:
+        return "cancelled"
+    running = MotionVersion.objects.filter(pk=version.pk, status=MotionVersion.Status.RUNNING).update(
+        cancel_requested_at=now, updated_at=now)
+    return "requested" if running else "ended"
+
+
+def _stop_for_cancel(version_pk: int) -> None:
+    """
+    In the render process, from the heartbeat thread, once its owner has asked to cancel: saves the version
+    as cancelled with its log and progress so far and stops every process the render started (the detection
+    workers and their manager). The main thread then unwinds and the process ends; if it has not within
+    CANCEL_GRACE_SECONDS, this removes the temporary folder and ends the process. The web server's watcher
+    then sees the process end and starts the next render waiting for a slot.
+    """
+    import shutil
+
+    from django.db import connection
+    from django.utils import timezone
+
+    from motionboxpro.apps.motions.models import MotionVersion
+
+    # from now on the main thread saves no result (render_version); unless it is already saving one, in which case
+    # the cancel came too late and the render's own result stands (the page then shows it)
+    with _decision:
+        if _finishing.is_set():
+            return
+        _cancelling.set()
+    now = timezone.now()
+    fields = {"status": MotionVersion.Status.CANCELLED, "error": "", "finished_at": now, "updated_at": now}
+    live = _live.get(version_pk)
+    folder = None
+    if live is not None:
+        log, reader, replacements = live[:3]
+        folder = live[3] if len(live) > 3 else None
+        fields["log"] = (log.getvalue() + f"\n{CANCELLED_LINE}\n").replace("\x00", "")
+        if reader is not None:
+            reader.cancel()
+            fields["progress"] = reader.snapshot(clean=lambda text: remove_paths(text, replacements))
+    try:
+        MotionVersion.objects.filter(pk=version_pk, status=MotionVersion.Status.RUNNING).update(**fields)
+    except Exception:
+        # the process still stops: the watcher then marks it failed, which also frees its slot
+        logger.exception("Render %s: saving its cancel did not work", version_pk)
+    _stop_children()
+    with contextlib.suppress(Exception):
+        connection.close()
+    # the main thread now meets the stopped workers' error and unwinds, which removes its temporary folder;
+    # one busy in work that has no workers (triangulating, say) is not waited for
+    if _main_done.wait(CANCEL_GRACE_SECONDS):
+        return
+    if folder is not None:
+        shutil.rmtree(folder, ignore_errors=True)
+    _exit_process()
+
+
+def _stop_children() -> None:
+    """Kills every process this one started, and theirs (the detection pool's workers and its manager)."""
+    import psutil
+
+    try:
+        children = psutil.Process().children(recursive=True)
+    except Exception:
+        return
+    for child in children:
+        with contextlib.suppress(Exception):
+            child.kill()
+    with contextlib.suppress(Exception):
+        psutil.wait_procs(children, timeout=5)
+
+
+def _exit_process() -> None:
+    """Ends the render process at once, from any thread (the main thread is inside the pipeline)."""
+    os._exit(0)
 
 
 def mark_failed_if_active(version_pk: int, message: str) -> None:
@@ -410,13 +620,17 @@ def fail_stale_renders(queryset) -> None:
     )
 
 
-def _run_pipeline(version, folder: Path, log: io.StringIO) -> None:
+def _video_paths(version) -> list[str]:
+    """The motion's videos in camera order: the order of the links, slot 0 being the reference camera."""
+    links = version.motion.motion_recordings.select_related("recording").order_by("camera_slot")
+    return [link.recording.video.path for link in links]
+
+
+def _run_pipeline(version, folder: Path, log) -> None:
     # imported here: the pipeline pulls in mediapipe, which only a render needs
     from mocap_pipeline.run_pipeline import run
 
-    links = version.motion.motion_recordings.select_related("recording").order_by("camera_slot")
-    # camera order is the order of the links: slot 0 is the reference camera
-    videos = [link.recording.video.path for link in links]
+    videos = _video_paths(version)
 
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         run(
@@ -443,8 +657,31 @@ def _keep_outputs(version, folder: Path) -> None:
         version.duration_s = duration
         version.fps = (len(frames) - 1) / duration if duration > 0 else None
 
+    _keep_quality_file(version, folder, len(frames))
 
-def _keep_metrics(version, folder: Path, log: io.StringIO) -> None:
+
+def _keep_quality_file(version, folder: Path, frames: int) -> None:
+    """
+    Stores the per-frame quality file beside the version (quality_files.py) and notes in metrics
+    whether it was stored and why not. Optional: a missing or broken file never fails the render.
+    """
+    from .quality_files import save
+
+    reason = save(version, folder / "out3d.quality.json", frames)
+    metrics = version.metrics if isinstance(version.metrics, dict) else {}
+    quality = metrics.get("quality") if isinstance(metrics.get("quality"), dict) else {}
+    skipped = quality.get("skipped")
+    if reason and skipped:
+        # the pipeline's own reasons are words, except a failed write, which carries the error text
+        # (a type and possibly a server path); that stays in metrics, the page gets words
+        shown = "it could not write the file" if "could not be written (" in skipped else skipped
+        reason = f"{reason}: {shown}"
+    quality.update({"stored": reason is None, "stored_reason": reason})
+    metrics["quality"] = quality
+    version.metrics = metrics
+
+
+def _keep_metrics(version, folder: Path, log) -> None:
     """
     Keeps the metrics the pipeline wrote, done or failed. Never raises: on a failed render it runs while
     the real error is on its way out, and must not replace it. A file that cannot be read is noted in the log.
@@ -727,7 +964,8 @@ def _traceback_starts(line: str) -> bool:
     return bare.startswith(_TRACEBACK_START) or bare.startswith("Exception Group Traceback") or line.strip() in _TRACEBACK_JOINS
 
 
-def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = LOG_TAIL_LINES) -> list[str]:
+def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = LOG_TAIL_LINES,
+             window: int | None = None) -> list[str]:
     """
     The last lines the pipeline printed, for a failed version's details on the web. Python tracebacks are
     left out (they show the server's code and folders, and stay in the full log on the server); the error
@@ -736,9 +974,10 @@ def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = 
     at LINE_LIMIT characters. Only the last LOG_TAIL_WINDOW characters are read.
     """
     # a window that starts mid-way may start inside a traceback: its indented lines are skipped as if it had
-    cut = len(log) > LOG_TAIL_WINDOW
+    window = LOG_TAIL_WINDOW if window is None else window
+    cut = len(log) > window
     if cut:
-        log = log[-LOG_TAIL_WINDOW:]
+        log = log[-window:]
         log = log[log.find("\n") + 1:] if "\n" in log else ""
 
     kept: list[str] = []
@@ -767,6 +1006,22 @@ def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = 
 
     kept = kept[-limit:] if limit > 0 else []
     return [cap(remove_paths(line, replacements), LINE_LIMIT, " … (line cut short)") for line in kept]
+
+
+# the log panel (desktop port SPEC done check 6) reads this much of a log at most, from the end, and shows at
+# most this many lines: a long take prints a few hundred
+LOG_PANEL_WINDOW = 500_000
+LOG_PANEL_LINES = 5000
+
+
+def log_lines(log: str, replacements: dict[str, str] | None = None) -> list[str]:
+    """
+    The whole log for the log panel, cleaned as log_tail cleans the failure details: no tracebacks, no paths.
+    The per-frame "progress: detect" counters are left out: the progress panel shows them, and a long take
+    prints hundreds, which would bury every other line. The stored log keeps them.
+    """
+    kept = "\n".join(line for line in log.split("\n") if not line.startswith("progress: "))
+    return log_tail(kept, replacements, limit=LOG_PANEL_LINES, window=LOG_PANEL_WINDOW)
 
 
 def _fresh_connection() -> None:

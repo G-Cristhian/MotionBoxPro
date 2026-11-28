@@ -1,0 +1,700 @@
+/* Take results view (TakeResultsPage). The 3D area follows the desktop preview's look
+   (desktop/src/renderer/styles.css, .viewer): dark #0e1116 background, transport underneath. */
+
+.results {
+  padding: 18px 32px 40px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+.results__sep {
+  color: var(--muted-2);
+}
+.results__title {
+  font-size: calc(22px * var(--font-scale));
+  font-weight: 800;
+  margin: 0 0 14px;
+}
+
+/* waiting and problem messages */
+.results__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 720px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-lg);
+  color: var(--ink-2);
+  background: var(--surface-2);
+}
+.results__notice p + p,
+.results__notice p + button {
+  margin-top: 8px;
+}
+.results__notice--problem {
+  background: var(--pink-50);
+  border-color: #f8cfe0;
+}
+.results__notice--problem svg {
+  color: var(--pink-strong);
+  flex: none;
+}
+
+.results__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 22px;
+  align-items: start;
+}
+
+.results__viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.results__scene {
+  position: relative;
+  height: min(62vh, 620px);
+  min-height: 260px;
+  background: #0e1116;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.results__canvaswrap {
+  position: absolute;
+  inset: 0;
+}
+.results__canvaswrap:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: -3px;
+}
+.results__canvas {
+  width: 100%;
+  height: 100%;
+  /* the 3D view handles drag and pinch itself */
+  touch-action: none;
+}
+.results__scene-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: #f2f3f6;
+  font-size: calc(15px * var(--font-scale));
+}
+
+/* turn, zoom and reset, over the top right of the 3D view */
+.results__viewbtns {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+.results__vbtn {
+  min-width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 700;
+  cursor: pointer;
+}
+.results__vbtn:hover {
+  background: #fff;
+}
+.results__vbtn:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 5px var(--purple);
+}
+
+/* the transport: play, frame steps, time bar, clock */
+.results__transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.results__tbtn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(22px * var(--font-scale));
+  line-height: 1;
+  cursor: pointer;
+}
+.results__tbtn:hover {
+  background: var(--surface-2);
+}
+.results__tbtn--play {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.results__tbtn--play:hover {
+  background: var(--ink-2);
+}
+.results__time {
+  flex: 1 1 200px;
+  min-width: 140px;
+  height: 32px;
+  accent-color: var(--purple);
+}
+.results__clock,
+.results__frame {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.results__keys {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+
+/* the side column */
+.results__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.results__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  font-size: calc(14px * var(--font-scale));
+}
+.results__facts dt {
+  color: var(--ink-2);
+  font-weight: 700;
+}
+.results__back {
+  font-size: calc(14px * var(--font-scale));
+}
+/* at least 24 px tall to tap (WCAG 2.2, 2.5.8) */
+.results__back a {
+  display: inline-block;
+  min-height: 24px;
+  padding: 3px 0;
+}
+
+/* phone width: everything in one column, the 3D view first */
+@media (max-width: 720px) {
+  .results {
+    padding: 14px 14px 32px;
+  }
+  .results__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .results__scene {
+    height: auto;
+    aspect-ratio: 16 / 10;
+  }
+  .results__clock {
+    flex: 1;
+  }
+}
+
+/* camera names in the 3D view (drawn by three.js's HTML overlay, so they never take the pointer) */
+.results__camlabel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.86);
+  color: #f2f3f6;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+  transform: translateY(-60%);
+}
+.results__camlabel--check {
+  border: 2px solid #d55e00;
+}
+.results__camlabel-note {
+  font-weight: 600;
+  color: #ffd9c2;
+}
+/* why no cameras are drawn */
+.results__scene-notice {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.9);
+  color: #f2f3f6;
+  font-size: calc(13px * var(--font-scale));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* the camera list beside the view */
+.results__muted {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.results__cameras {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.results__camera {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+}
+.results__camera--check {
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  border: 2px solid #b34f00;
+  background: #fff4ec;
+}
+.results__camera--check svg {
+  grid-row: span 2;
+  color: #b34f00;
+  margin-top: 2px;
+}
+.results__camera-name {
+  font-weight: 700;
+}
+.results__camera-note {
+  color: var(--ink-2);
+}
+.results__camera--check .results__camera-note {
+  color: #8a3c00;
+  font-weight: 700;
+}
+
+/* marks quality data that comes from the development sample file, not from the take */
+.results__sample {
+  font-weight: 700;
+}
+
+/* the legend (QualityLegend) */
+.qlegend {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  font-size: calc(14px * var(--font-scale));
+}
+.qlegend summary {
+  cursor: pointer;
+  font-weight: 800;
+  min-height: 24px;
+}
+.qlegend__lead {
+  color: var(--ink-2);
+  margin: 8px 0;
+}
+.qlegend__list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qlegend__list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qlegend__swatch {
+  flex: none;
+}
+
+/* the left column: player, then the per-joint panel */
+.results__main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* the per-joint quality panel (QualityPanel) */
+.qpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qpanel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.qpanel__title {
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+  margin: 0;
+}
+.qpanel__pick {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qpanel__scroll {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-x: auto;
+  border-radius: var(--r-sm);
+}
+.qpanel__labels {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 0 0;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink-2);
+}
+.qpanel__labels li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.qpanel__labels li.is-current {
+  font-weight: 800;
+  color: var(--ink);
+}
+.qpanel__chart {
+  position: relative;
+  cursor: crosshair;
+  background: #0e1116;
+  min-width: 0;
+}
+.qpanel__chart:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.qpanel__canvas {
+  display: block;
+  width: 100%;
+}
+.qpanel__now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  /* placed by QualityPanel with a percentage left */
+  width: 2px;
+  margin-left: -1px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #0e1116;
+  pointer-events: none;
+}
+.qpanel__cursor {
+  position: absolute;
+  outline: 2px solid #ffffff;
+  box-shadow: 0 0 0 3px #0e1116;
+  pointer-events: none;
+}
+.qpanel__key {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+.qpanel__readout {
+  min-height: 1.6em;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  /* camera labels stay short on a phone so they do not cover the skeleton; the list below has the rest */
+  .results__camlabel {
+    font-size: calc(11px * var(--font-scale));
+    padding: 2px 6px;
+  }
+  .results__camlabel-long,
+  .results__camlabel-note {
+    display: none;
+  }
+  /* on a phone the chart keeps a usable width and scrolls sideways under the sticky labels */
+  .qpanel__chart {
+    min-width: 520px;
+  }
+}
+
+/* what the pointer is over in the 3D view, with its number */
+.results__pointed {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  max-width: calc(100% - 260px);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(14, 17, 22, 0.92);
+  color: #f2f3f6;
+  font-size: calc(14px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  /* on a phone the pointer readout spans the view, under the view buttons (round 3, 3.8) */
+  .results__pointed {
+    top: 54px;
+    max-width: calc(100% - 20px);
+  }
+}
+
+/* the whole-take table under the panel (JointSummary.tsx, SPEC done check 14) */
+.jsummary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+}
+.jsummary .results__muted {
+  margin: 0;
+}
+.jsummary__scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+}
+.jsummary__scroll:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.jsummary__table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+}
+.jsummary__table th,
+.jsummary__table td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line-control);
+}
+.jsummary__table tbody tr:last-child th,
+.jsummary__table tbody tr:last-child td {
+  border-bottom: none;
+}
+.jsummary__table thead th {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+  font-weight: 700;
+  background: var(--surface-2);
+}
+.jsummary__table tbody th {
+  font-weight: 700;
+}
+.jsummary__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.jsummary__table .jsummary__num {
+  text-align: right;
+}
+.jsummary__table .jsummary__jumpcell {
+  /* the jump links may wrap, so the table fits a desktop panel without scrolling */
+  white-space: normal;
+  min-width: 9em;
+}
+.jsummary__status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 1.6em;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink);
+}
+.jsummary__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  border: 1px solid var(--line-control);
+  vertical-align: -1px;
+}
+.jsummary__jump {
+  background: none;
+  border: none;
+  padding: 4px 0;
+  text-align: left;
+  min-height: 24px;
+  font: inherit;
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.jsummary__jump:hover {
+  text-decoration-thickness: 2px;
+}
+.jsummary__jump:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* the quality timeline (QualityTimeline): a spike graph of the worst joint, opening into the per-joint panel */
+.qtimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qtimeline__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.qtimeline__title {
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+  margin: 0;
+}
+.qtimeline__sub,
+.qtimeline__summary,
+.qtimeline__key {
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  margin: 0;
+}
+.qtimeline__graph {
+  position: relative;
+  height: 96px;
+  background: #0e1116;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  overflow: hidden;
+}
+.qtimeline__svg {
+  display: block;
+}
+.qtimeline__rule {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+.qtimeline__rulelabel {
+  fill: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  /* a dark outline, so the label reads over any spike colour */
+  paint-order: stroke;
+  stroke: #0e1116;
+  stroke-width: 3px;
+}
+.qtimeline__now {
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.qtimeline__unseen {
+  fill: #8a909c;
+}
+.qtimeline__hover {
+  position: absolute;
+  top: 4px;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.qtimeline__swatch {
+  display: inline-block;
+  width: 14px;
+  height: 6px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.qtimeline__swatch--unseen {
+  background: #8a909c;
+}
+
+/* the at-a-glance numbers (AtAGlance) */
+.glance__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: calc(14px * var(--font-scale));
+}
+.glance__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0 4px 8px;
+  border-left: 4px solid transparent;
+}
+.glance__row dt {
+  color: var(--ink-2);
+}
+.glance__row dd {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.glance__row--good {
+  border-left-color: #56b4e9;
+}
+.glance__row--bad {
+  border-left-color: #d55e00;
+}
+.glance__grade {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+
+/* the results inside the motion page's middle column (MotionPage, VersionResults): a canvas or a wide
+   table must not widen the grid column past the screen */
+.ws__center.results__inpage {
+  min-width: 0;
+  gap: 18px;
+}
+.ws__right.results__side {
+  gap: 14px;
+}

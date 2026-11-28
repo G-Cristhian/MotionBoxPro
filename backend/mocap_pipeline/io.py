@@ -139,6 +139,7 @@ def stage_paths(out_path: str, camera_ids: list[str] | None = None) -> dict:
         keypoints  out3d.keypoints.<camera_id>.npz   (one per camera)
         sync       out3d.sync.json
         pose       out3d.pose.npz                    (triangulated, before smoothing)
+        quality    out3d.quality.json                (per-frame joint quality, quality.py)
         metrics    out3d.metrics.json                (quality numbers, metrics.py)
         log        out3d.log                         (everything printed, time-stamped)
     Calibration has its own path (--calibration), not derived from --out.
@@ -148,6 +149,7 @@ def stage_paths(out_path: str, camera_ids: list[str] | None = None) -> dict:
     paths = {
         "sync": Path(f"{stem}.sync.json"),
         "pose": Path(f"{stem}.pose.npz"),
+        "quality": Path(f"{stem}.quality.json"),
         "metrics": Path(f"{stem}.metrics.json"),
         "log": Path(f"{stem}.log"),
     }
@@ -329,16 +331,22 @@ def load_rig(path: str, with_checksum: bool = False):
 
 def save_pose3d(pose: Pose3D, path: str, inputs: dict | None = None) -> None:
     """
-    Compressed .npz with the 3D joints, the per-joint camera count and fps.
+    Compressed .npz with the 3D joints, the per-joint camera count and fps, and each camera's
+    error and use when the pose has them.
     `inputs` (name -> file_checksum of each file the joints were made from) is
     stored alongside so --resume reuses the joints only while those files are unchanged.
     """
+    extra = {}
+    if pose.view_error_px is not None and pose.view_used is not None:
+        extra = {"view_error_px": np.asarray(pose.view_error_px, dtype=np.float32),
+                 "view_used": np.asarray(pose.view_used, dtype=bool)}
     write_atomically(path, lambda fp: np.savez_compressed(
         fp,
         fps=np.array(float(pose.fps)),
         points=np.asarray(pose.points, dtype=np.float32),
         num_views=np.asarray(pose.num_views, dtype=np.int16),
         inputs=np.array(json.dumps(inputs or {})),
+        **extra,
     ))
 
 
@@ -355,6 +363,9 @@ def load_pose3d(path: str, with_inputs: bool = False):
             fps=float(data["fps"].item()),
             points=data["points"].astype(np.float64),
             num_views=data["num_views"].astype(np.int64),
+            # files saved before these existed have neither
+            view_error_px=data["view_error_px"].astype(np.float64) if "view_error_px" in data else None,
+            view_used=data["view_used"].astype(bool) if "view_used" in data else None,
         )
         inputs = json.loads(str(data["inputs"].item())) if "inputs" in data else {}
     return (pose, inputs) if with_inputs else pose

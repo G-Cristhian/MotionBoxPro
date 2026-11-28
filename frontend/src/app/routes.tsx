@@ -8,6 +8,7 @@ import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { ProjectDetailPage } from '@/features/projects/ProjectDetailPage'
 import { MotionPage } from '@/features/motions/MotionPage'
 import { MotionsPage } from '@/features/motions/MotionsPage'
+import { TakeResultsPage } from '@/features/results/TakeResultsPage'
 import { RecordingsPage } from '@/features/library/RecordingsPage'
 import { RecordingPage } from '@/features/recordings/RecordingPage'
 import { StreamingPage } from '@/features/streaming/StreamingPage'
@@ -44,6 +45,8 @@ export const router = createBrowserRouter([
           { path: 'projects/:projectId', element: <ProjectDetailPage /> },
           { path: 'motions', element: <MotionsPage /> },
           { path: 'motions/:motionId', element: <MotionPage /> },
+          // one take's results view: skeleton, cameras and per-joint quality (docs/specs/take-results/SPEC.md)
+          { path: 'motions/:motionId/versions/:number/results', element: <TakeResultsPage /> },
           { path: 'recordings', element: <RecordingsPage /> },
           // recording from the browser isn't built yet: the old timer-only page sends people to the list,
           // where recordings are uploaded

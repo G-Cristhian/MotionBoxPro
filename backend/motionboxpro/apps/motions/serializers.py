@@ -165,6 +165,12 @@ class MotionSerializer(serializers.ModelSerializer):
                     "label": v.label,
                     "pose_model": v.pose_model,
                     "status": v.status,
+                    # how far a render has got, live while it runs and kept after (rendering._beat)
+                    "stage": v.stage,
+                    "stage_label": v.get_stage_display() if v.stage else None,
+                    "progress": v.progress,
+                    # Cancel was pressed; a running render stops within a few seconds (rendering.cancel_render)
+                    "cancel_requested": v.cancel_requested_at is not None,
                     "error": error,
                     "log_tail": tail,
                     "fps": v.fps,
