@@ -124,6 +124,36 @@ class ResultsEndpointTests(TestCase):
         self.assertIn("before", body["quality_reason"])
         self.assertIsNone(body["quality_summary"])
 
+    def test_the_at_a_glance_numbers_come_from_metrics_without_the_rest(self):
+        metrics = {
+            "calibrate": {"reprojection_error_px": {"IMG_1": 7.3, "IMG_2": 10.3}},
+            "triangulate": {"mean_reprojection_px": 5.07},
+            "rig": {"bone_lengths": {"mean_std_m": 0.0359}},
+            "pose_final": {"missing_fraction": 0.0647},
+            "scale": {"upright_frames": 177},
+            "timing": {"total_s": 380.9},
+            "run": {"video_paths": ["/srv/media/recordings/secret/IMG_1.mov"]},
+        }
+        self.version(status="done", calibration=calibration({}), metrics=metrics)
+        body = self.results().json()
+        glance = body["glance"]
+        self.assertEqual(glance["calibration_worst_px"], 10.3)
+        self.assertEqual(glance["triangulation_mean_px"], 5.07)
+        self.assertAlmostEqual(glance["bone_spread_mm"], 35.9)
+        self.assertAlmostEqual(glance["missing_percent"], 6.47)
+        self.assertEqual(glance["upright_frames"], 177)
+        self.assertEqual(glance["total_s"], 380.9)
+        # only the numbers reach the page: nothing else from the metrics, so no server folder names
+        self.assertNotIn("/srv/", json.dumps(body))
+
+    def test_at_a_glance_is_empty_where_the_run_recorded_nothing(self):
+        self.version(status="done", calibration=calibration({}), metrics={"triangulate": {"mean_reprojection_px": "x"}})
+        self.version(number=2, status="done", calibration=calibration({}))
+        self.version(number=3, status="running")
+        self.assertEqual(set(self.results().json()["glance"].values()), {None})
+        self.assertIsNone(self.results(2).json()["glance"])
+        self.assertIsNone(self.results(3).json()["glance"])
+
     def test_the_colour_cut_offs_come_from_the_pipeline_config(self):
         self.version(status="done", calibration=calibration({}))
         self.assertEqual(self.results().json()["thresholds_px"], {"good": 3.0, "bad": 10.0})

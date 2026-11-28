@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import math
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -176,6 +177,45 @@ def quality_reason(version) -> str | None:
     return "This version was rendered before quality data was stored."
 
 
+def _metric(metrics: dict, path: str):
+    """The number at a dotted path in a version's metrics, or None when it is missing or not a finite number."""
+    node = metrics
+    for key in path.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    if isinstance(node, bool) or not isinstance(node, (int, float)) or not math.isfinite(node):
+        return None
+    return node
+
+
+def glance(version) -> dict | None:
+    """
+    The desktop tester's "at a glance" numbers for a version (desktop/src/shared/metrics.ts, summarise), taken
+    from the metrics the pipeline wrote. Only these numbers go to the page: the metrics also hold file names.
+    None when the version has no metrics; each number is None when the run did not record it.
+    """
+    metrics = version.metrics
+    if not isinstance(metrics, dict):
+        return None
+    calibration = metrics.get("calibrate", {}).get("reprojection_error_px") if isinstance(
+        metrics.get("calibrate"), dict) else None
+    errors = [v for v in calibration.values()
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)] if isinstance(
+        calibration, dict) else []
+    bone = _metric(metrics, "rig.bone_lengths.mean_std_m")
+    missing = _metric(metrics, "pose_final.missing_fraction")
+    upright = _metric(metrics, "scale.upright_frames")
+    return {
+        "calibration_worst_px": max(errors) if errors else None,
+        "triangulation_mean_px": _metric(metrics, "triangulate.mean_reprojection_px"),
+        "bone_spread_mm": None if bone is None else bone * 1000,
+        "missing_percent": None if missing is None else missing * 100,
+        "upright_frames": None if upright is None else int(upright),
+        "total_s": _metric(metrics, "timing.total_s"),
+    }
+
+
 class MotionVersionResultsView(OneMotionMixin, APIView):
     """
     GET: what the take results view needs about one version besides its skeleton: status and
@@ -230,6 +270,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "quality_reason": None if has_quality else quality_reason(version),
             # the whole-take table's numbers, which the pipeline keeps in metrics (quality.summary)
             "quality_summary": quality_summary(version),
+            # the desktop's "at a glance" numbers; the page grades them with the desktop's thresholds
+            "glance": glance(version) if version.status == MotionVersion.Status.DONE else None,
             "rig_sources": {joint: list(sources) for joint, sources in RIG_JOINT_SOURCES.items()},
         })
 
