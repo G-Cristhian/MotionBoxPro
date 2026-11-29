@@ -91,13 +91,13 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
     if measurable < config.MIN_UPRIGHT_FRAMES:
         ears, heels = _both_sides_seen(pose.points, "EAR"), _both_sides_seen(pose.points, "HEEL")
         if ears < config.MIN_UPRIGHT_FRAMES <= heels:
-            what, count = "both ears were", ears
+            what, count = "the left and right ears were", ears
         elif heels < config.MIN_UPRIGHT_FRAMES <= ears:
-            what, count = "both heels were", heels
+            what, count = "the left and right heels were", heels
         else:
-            what, count = "both ears and both heels were", measurable
+            what, count = "the ears and heels were all", measurable
         raise ValueError(
-            f"{what} seen by two cameras in only {_frames(count)}, need {config.MIN_UPRIGHT_FRAMES} to measure the "
+            f"{what} seen together by two cameras in only {_frames(count)}, need {config.MIN_UPRIGHT_FRAMES} to measure the "
             f"performer's height (keep the whole body, head to feet, in view of at least two cameras while standing "
             f"still; {_CALIBRATION_CHECK})")
     upright_frames = int(upright.sum())
@@ -110,7 +110,7 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
         raise ValueError(
             f"{message}: either the performer did not stand still, upright and facing the cameras, for long enough, "
             f"or the cameras did not see the whole body (both ears, heels, knees, hips and shoulders) in at least two "
-            f"views while they did (stand still for a moment, facing the cameras, with the whole body, head to feet, "
+            f"views while the performer stood still (stand still for a moment, facing the cameras, with the whole body, head to feet, "
             f"in view of at least two cameras; {_CALIBRATION_CHECK})")
 
     heel_to_ear_m = performer_height_m - config.HEAD_TOP_ABOVE_EARS_M - config.HEEL_ABOVE_FLOOR_M
