@@ -8,10 +8,13 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]'
  * again usually swaps the message for a loading line, which takes the focused button off the page and drops focus
  * to the top of the document, so a keyboard or screen-reader user has to find their way back.
  *
- * `pressed()` notes whether the button had focus when it was pressed. Once the reload has finished, `settle(target)`
- * puts focus on `target` (what replaced the message), or, when there is none or the reload failed and the caller
- * passes null, back on the Try again. Nothing moves if the button did not have focus, or if the user has moved focus
- * somewhere else in the meantime: only focus that dropped to the page, or still sits on the Try again, is moved.
+ * `pressed()` notes whether the button had focus when it was pressed (call it too just before an automatic reload
+ * takes the button away). Once the reload has finished, `settle(target)` puts focus on `target` (what replaced the
+ * message), or, when there is none or the reload failed and the caller passes null, back on the Try again, or, when
+ * the answer took the button away too ("not found", "login ended"), on the page's main heading or main region.
+ * Nothing moves if the button did not have focus, or if the user has moved focus somewhere else in the meantime: only
+ * focus that dropped to the page, or still sits on the Try again, is moved. Focus moves without scrolling: the target
+ * stands where the button was, and a mouse user who scrolled away while it loaded keeps their place.
  */
 export function useRetryFocus() {
   const button = useRef<HTMLButtonElement>(null)
@@ -27,11 +30,15 @@ export function useRetryFocus() {
     const active = document.activeElement
     const dropped = !active || active === document.body || !active.isConnected
     if (!dropped && active !== button.current) return // the user went somewhere else meanwhile
-    const destination = target?.isConnected ? target : button.current?.isConnected ? button.current : null
+    const destination = target?.isConnected
+      ? target
+      : button.current?.isConnected
+        ? button.current
+        : (document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main'))
     if (!destination) return
     // a heading or a box of text can take focus from a script without joining the Tab order
     if (!destination.matches(FOCUSABLE)) destination.setAttribute('tabindex', '-1')
-    destination.focus()
+    destination.focus({ preventScroll: true })
   }, [])
 
   return { button, pressed, settle }
@@ -50,11 +57,14 @@ export function RetryButton({
   focus,
   busy = false,
   className = 'btn btn--ghost btn--sm',
+  label = 'Try again',
 }: {
   onRetry: () => void
   focus?: RetryFocus
   busy?: boolean
   className?: string
+  /** The words on the button when it is not busy. */
+  label?: string
 }) {
   return (
     <button
@@ -68,7 +78,7 @@ export function RetryButton({
         onRetry()
       }}
     >
-      {busy ? 'Trying…' : 'Try again'}
+      {busy ? 'Trying…' : label}
     </button>
   )
 }

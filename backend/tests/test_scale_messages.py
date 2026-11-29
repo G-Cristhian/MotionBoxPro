@@ -69,3 +69,45 @@ def test_a_performer_who_never_stands_upright_still_gets_the_upright_advice():
 
 def test_a_standing_performer_is_measured():
     assert scale_factor_from_height(_pose(_standing()), 1.75) > 0
+
+
+def test_ears_missed_only_while_standing_still_are_named_even_when_seen_later_in_the_take():
+    """The scan's case: the performer stood still facing the cameras, but the ears were not triangulated then; later,
+    while moving, every joint was seen. The whole-take ear count is high, yet the message must still name the ears."""
+    still = _standing(40)
+    still[:, JOINT_INDEX["LEFT_EAR"]] = np.nan
+    still[:, JOINT_INDEX["RIGHT_EAR"]] = np.nan
+    moving = _standing(260)
+    moving[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # knees off the line: not upright
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(np.concatenate([still, moving])), 1.75)
+
+    message = str(caught.value)
+    assert "ears" in message and "40" in message
+    assert "two cameras" in message
+
+
+def test_knees_not_seen_while_standing_still_are_named_instead_of_only_blaming_the_stance():
+    points = _standing()
+    points[:, JOINT_INDEX["LEFT_KNEE"]] = np.nan   # ears and heels seen, one knee never triangulated
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "knees" in message
+    assert "two cameras" in message
+
+
+def test_a_few_unseen_frames_do_not_hide_that_the_performer_never_stood_upright():
+    points = _standing()
+    points[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # crouching in every frame
+    points[:3, JOINT_INDEX["LEFT_SHOULDER"]] = np.nan   # 3 unseen frames could not have made up the 10 needed
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "standing upright" in message
+    assert "shoulders" not in message

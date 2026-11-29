@@ -25,6 +25,18 @@ def _mid(points, *names):
     return np.mean([points[:, JOINT_INDEX[n]] for n in names], axis=0)
 
 
+_STANCE_PARTS = ("ears", "heels", "knees", "hips", "shoulders")
+
+
+def _unseen_stance_parts(points):
+    """(F, 5) booleans: which joint pairs the stance test needs (in _STANCE_PARTS order) were not triangulated,
+    left or right side, in each frame."""
+    def pair_unseen(name):
+        sides = points[:, [JOINT_INDEX[f"LEFT_{name}"], JOINT_INDEX[f"RIGHT_{name}"]]]
+        return ~np.isfinite(sides).all(axis=(1, 2))
+    return np.stack([pair_unseen(name) for name in ("EAR", "HEEL", "KNEE", "HIP", "SHOULDER")], axis=1)
+
+
 def _body_axis(points):
     """Heel-to-ear vectors and which frames are standing upright."""
     heel = _mid(points, "LEFT_HEEL", "RIGHT_HEEL")
@@ -61,20 +73,35 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
     """
     _, length, upright = _body_axis(pose.points)
     metrics.record("scale.upright_frames", int(upright.sum()))
-    # A frame needs both ears and both heels triangulated before its stance can be judged (_mid averages left and
-    # right, so one missing side leaves no heel-to-ear line). When that is what is short, say so: telling a performer
-    # who stood still to "stand upright" sends them to fix the wrong thing (issue #121).
+    # A frame's stance can only be judged when both ears and both heels (the heel-to-ear line) and both knees, hips
+    # and shoulders (checked against that line) were triangulated: _mid averages left and right, so one missing side
+    # leaves nothing to measure. When unseen joints may be what is short, say so: telling a performer who stood still
+    # to "stand upright" sends them to fix the wrong thing (issue #121).
     measurable = int((np.isfinite(length) & (length > 0)).sum())
     if measurable < config.MIN_UPRIGHT_FRAMES:
         raise ValueError(
             f"the ears and heels were seen by two cameras in only {measurable} frames, need "
             f"{config.MIN_UPRIGHT_FRAMES} to measure the performer's height (keep the whole body, head to feet, in "
             f"view of at least two cameras while standing still)")
-    if upright.sum() < config.MIN_UPRIGHT_FRAMES:
-        raise ValueError(
-            f"only {int(upright.sum())} frames with the performer standing upright, need "
-            f"{config.MIN_UPRIGHT_FRAMES} to measure their height (stand still for a moment, facing the cameras)")
-    
+    upright_frames = int(upright.sum())
+    if upright_frames < config.MIN_UPRIGHT_FRAMES:
+        message = (f"only {upright_frames} frames with the performer standing upright, need "
+                   f"{config.MIN_UPRIGHT_FRAMES} to measure their height")
+        unseen = _unseen_stance_parts(pose.points)
+        unjudged = int(unseen.any(axis=1).sum())
+        # Name the unseen joints only when those frames could have made up the shortfall; otherwise the stance is
+        # the cause whatever the cameras missed.
+        if upright_frames + unjudged >= config.MIN_UPRIGHT_FRAMES:
+            counts = sorted(((int(n), part) for part, n in zip(_STANCE_PARTS, unseen.sum(axis=0)) if n),
+                            reverse=True)
+            named = [f"{part} ({n} frame{'s' if n != 1 else ''})" for n, part in counts]
+            missing = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+            raise ValueError(
+                f"{message}; in {unjudged} other frames the stance could not be judged because the {missing} were not "
+                f"seen by two cameras (stand still for a moment, facing the cameras, with the whole body, head to "
+                f"feet, in view of at least two cameras)")
+        raise ValueError(f"{message} (stand still for a moment, facing the cameras)")
+
     heel_to_ear_m = performer_height_m - config.HEAD_TOP_ABOVE_EARS_M - config.HEEL_ABOVE_FLOOR_M
 
     return heel_to_ear_m / float(np.median(length[upright]))

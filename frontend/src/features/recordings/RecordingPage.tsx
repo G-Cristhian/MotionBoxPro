@@ -117,15 +117,31 @@ export function RecordingPage() {
     return () => window.clearInterval(id)
   }, [live])
 
+  // "Retry recordings" keeps its message and button ("Trying…") until the answer, so keyboard focus stays (issue #247):
+  // the studio clears its error the moment a reload starts, so the message is kept here while it runs
+  const [recordingsRetry, setRecordingsRetry] = useState<string | null>(null)
+  const recordingsFocus = useRetryFocus()
+  useEffect(() => {
+    if (recordingsRetry === null) recordingsFocus.settle(recordingsError ? null : undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordingsRetry])
+  const recordingsProblem = recordingsError ?? recordingsRetry
+
   const recordingsStatus = (
     <>
-      {recordingsLoading && <p className="page-sub" role="status">Loading recordings…</p>}
-      {recordingsError && (
+      {recordingsLoading && !recordingsProblem && <p className="page-sub" role="status">Loading recordings…</p>}
+      {recordingsProblem && (
         <p className="page-sub" role="alert">
-          {recordingsError}{' '}
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => void refreshRecordings()}>
-            Retry recordings
-          </button>
+          {recordingsProblem}{' '}
+          <RetryButton
+            label="Retry recordings"
+            focus={recordingsFocus}
+            busy={recordingsRetry !== null}
+            onRetry={() => {
+              setRecordingsRetry(recordingsProblem)
+              void refreshRecordings().finally(() => setRecordingsRetry(null))
+            }}
+          />
         </p>
       )}
     </>

@@ -42,6 +42,9 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
         if (controller.signal.aborted) return
         setLines(log.lines)
         setRunning(log.running)
+        // a poll that works takes the message and its Try again away even when nobody pressed it: note whether the
+        // button has focus, so the effect below can move it to the log
+        retryFocus.pressed()
         setProblem(null)
         setRetrying(false)
         if (log.running) timer = window.setTimeout(load, LOG_POLL_MS)
@@ -68,6 +71,13 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
     retryFocus.settle(problem ? null : body?.querySelector<HTMLElement>('.logpanel__text, .logpanel__empty'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrying])
+
+  // after a running render's automatic poll worked and took a focused Try again away: the log
+  useEffect(() => {
+    if (problem) return
+    retryFocus.settle(document.getElementById('logpanel-body')?.querySelector<HTMLElement>('.logpanel__text, .logpanel__empty'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [problem])
 
   useLayoutEffect(() => {
     const el = box.current
