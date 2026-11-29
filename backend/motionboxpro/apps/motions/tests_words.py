@@ -51,6 +51,17 @@ class WebsiteWordsTests(SimpleTestCase):
                 shown = website_words(line)
                 self.assertIsNone(OPTION.search(shown), shown)
 
+    def test_a_faint_chirp_is_told_to_choose_the_loudness_by_the_names_on_screen(self):
+        # the choices read "Normal", "Quiet", "Very quiet" under "Chirp loudness" or "Clap loudness"
+        # (Gianni, 2026-11-29: "chirp should be named "chirp" not quiet chirp"), so the advice must not quote
+        # "Quiet clap" to someone listening for the chirp
+        for line in (PIPELINE_ADVICE[10], PIPELINE_ADVICE[9], PIPELINE_ADVICE[8]):
+            with self.subTest(line=line[:40]):
+                shown = website_words(line)
+                self.assertIn('"Quiet" or "Very quiet"', shown)
+                self.assertNotIn("Quiet clap", shown)
+        self.assertNotIn("clap", website_words(PIPELINE_ADVICE[10]).lower())
+
     def test_the_advice_says_what_to_do_on_the_website_instead(self):
         self.assertIn("More settings", website_words(PIPELINE_ADVICE[8]))  # a quiet clap: the loudness choice
         self.assertIn("clap time", website_words(PIPELINE_ADVICE[9]))  # typed clap times

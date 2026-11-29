@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { POSE_LABEL, type ApiReusableCalibrations, type ApiVideoCheck } from '@/lib/motions'
 import {
   CLAP_LOUDNESS,
+  loudnessLabel,
   DEFAULT_FOV_DEG,
   MAX_FOV_DEG,
   MIN_FOV_DEG,
@@ -114,7 +115,7 @@ export function RenderSettingsForm({
             >
               {CLAP_LOUDNESS.map((c) => (
                 <option key={c.value} value={String(c.value)}>
-                  {c.label}
+                  {loudnessLabel(c.value)}
                 </option>
               ))}
             </select>

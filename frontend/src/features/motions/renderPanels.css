@@ -312,9 +312,10 @@
   flex-direction: column;
   gap: 8px;
 }
+/* --pink-strong for text: 5.8:1 on white (--pink is 4.46:1, under AA); --pink stays for borders and marks */
 .compare__problem {
   margin: 0;
-  color: var(--pink);
+  color: var(--pink-strong);
   font-size: calc(13px * var(--font-scale));
 }
 .compare__scroll {
@@ -358,6 +359,15 @@
   color: var(--purple);
   text-decoration: underline;
   cursor: pointer;
+}
+/* the row shown below: the darker purple keeps the button's text readable on the row's tint (4.4:1 before, AA needs 4.5) */
+.compare__row--current .compare__open {
+  color: var(--purple-strong);
+}
+.compare__scroll--loading th,
+.compare__scroll--loading td {
+  color: var(--ink-2);
+  font-weight: 400;
 }
 .compare__showing {
   color: var(--ink-2);

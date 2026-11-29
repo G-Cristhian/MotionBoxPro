@@ -15,23 +15,24 @@ import re
 
 _SETTINGS = 'under "More settings" on the motion page'
 
-# (pattern, replacement), applied in order; the longer, more specific advice first
+# (pattern, replacement), applied in order; the longer, more specific advice first. The loudness choices are named
+# as on screen, "Quiet" and "Very quiet", without the sound: the field above them says clap or chirp
 _RULES: list[tuple[re.Pattern[str], str]] = [
     # "--sync takes one clap time per video in seconds, e.g. --sync 1.25 0.80 1.10; a video player shows the time."
     (re.compile(r"--sync takes one (\w+) time per video in seconds, e\.g\. --sync[\d. ]+;\s*a video player shows the time\."),
      rf"You can type each camera's \1 time in seconds {_SETTINGS}; a video player shows the time."),
     # "--clap-threshold 0.5 accepts weaker claps."
     (re.compile(r"--clap-threshold [\d.]+ accepts weaker (\w+)\."),
-     r'Choosing "Quiet clap" or "Very quiet clap" for the clap loudness accepts weaker \1.'),
+     r'Choosing "Quiet" or "Very quiet" for the loudness accepts weaker \1.'),
     # "If it is faint, rerun with --clap-threshold 0.5; otherwise give the clap times with --sync."
     (re.compile(r"rerun with --clap-threshold [\d.]+"),
-     rf'render again with "Quiet clap" or "Very quiet clap" chosen for the clap loudness {_SETTINGS}'),
+     rf'render again with "Quiet" or "Very quiet" chosen for the loudness {_SETTINGS}'),
     (re.compile(r"give (?:the|every video's) (\w+) times? with --sync"),
      rf"type each camera's \1 time {_SETTINGS}"),
     # "to keep yours, give every video's time with --sync"
     (re.compile(r"give every video's time with --sync"), f"type every camera's time {_SETTINGS}"),
     # "(check it, or give --sync)"
-    (re.compile(r"give --sync"), f"type the clap times {_SETTINGS}"),
+    (re.compile(r"give --sync"), f"type each camera's time {_SETTINGS}"),
     # "Run again (with --resume only the changed video is detected again)."
     (re.compile(r"\s*\(with --resume only the changed video is detected again\)"), ""),
     # "fix or leave out the failed ones and rerun with --resume.": the recordings stay locked while a render

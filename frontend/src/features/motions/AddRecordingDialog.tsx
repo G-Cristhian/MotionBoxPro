@@ -134,7 +134,7 @@ export function AddRecordingDialog({
         </p>
 
         {error && (
-          <p role="alert" style={{ color: 'var(--pink)', fontSize: 14, marginTop: 14 }}>
+          <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14, marginTop: 14 }}>
             {error}
           </p>
         )}
