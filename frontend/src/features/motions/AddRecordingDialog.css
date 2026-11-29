@@ -53,3 +53,16 @@
   color: var(--muted);
   font-size: 14px;
 }
+
+/* "Upload a video" above the grid, with what it is doing beside it */
+.pick-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.pick-upload__status {
+  color: var(--muted);
+  font-size: calc(13px * var(--font-scale));
+}

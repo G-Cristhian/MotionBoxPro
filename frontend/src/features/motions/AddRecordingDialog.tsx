@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { CheckIcon } from '@/components/ui/Icons'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useStudio } from '@/app/StudioProvider'
+import { CheckIcon, PlusIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 import { setMotionRecordings } from '@/lib/motions'
-import { listRecordings, recordingThumbnailUrl } from '@/lib/recordings'
+import { fetchPlan, uploadProblem } from '@/lib/plans'
+import { listRecordings, recordingThumbnailUrl, uploadRecording } from '@/lib/recordings'
 import type { Recording } from '@/types'
 import './AddRecordingDialog.css'
 
@@ -31,6 +33,8 @@ function Preview({ recording }: { recording: Recording }) {
 /**
  * Chooses which of the user's recordings the motion uses: tap a preview to select or unselect it.
  * Two to four must be selected to save. Saving sets the motion's recordings as a whole; the parent reloads.
+ * "Upload a video" adds a new recording without going to the Recordings page; it arrives selected while
+ * there is room (Gianni, 2026-11-29: "I should be able to upload recordings from the motions button").
  */
 export function AddRecordingDialog({
   motionId,
@@ -48,6 +52,34 @@ export function AddRecordingDialog({
   const [chosen, setChosen] = useState<string[]>(inMotion)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const { refreshRecordings } = useStudio()
+
+  // the same checks and upload as the Recordings page (RecordingsPage.tsx)
+  async function onFileChosen(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = '' // so choosing the same file again still fires onChange
+    if (!file) return
+    setUploading(file.name)
+    setError(null)
+    try {
+      const problem = uploadProblem(file, await fetchPlan())
+      if (problem) {
+        setError(problem)
+        return
+      }
+      const uploaded = await uploadRecording(file)
+      setRecordings((list) => [uploaded, ...(list ?? [])])
+      setChosen((list) => (list.length >= MAX ? list : [...list, uploaded.id]))
+      // the Recordings page and cards read the app's cached list
+      void refreshRecordings()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed. Try again.')
+    } finally {
+      setUploading(null)
+    }
+  }
 
   useEffect(() => {
     listRecordings()
@@ -90,11 +122,27 @@ export function AddRecordingDialog({
       wide
     >
       <form onSubmit={onSubmit}>
+        <div className="pick-upload">
+          <input ref={fileInput} type="file" accept="video/*" hidden onChange={(e) => void onFileChosen(e)} />
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            disabled={uploading !== null || saving}
+            onClick={() => fileInput.current?.click()}
+          >
+            <PlusIcon />
+            {uploading ? 'Uploading…' : 'Upload a video'}
+          </button>
+          <span className="pick-upload__status" role="status">
+            {uploading ? `Uploading ${uploading}. It is added here when it finishes.` : ''}
+          </span>
+        </div>
+
         {recordings === null && !error && <p style={{ color: 'var(--muted)' }}>Loading your recordings…</p>}
 
-        {recordings !== null && recordings.length === 0 && (
+        {recordings !== null && recordings.length === 0 && !uploading && (
           <p style={{ color: 'var(--muted)', fontSize: 14 }}>
-            You have no recordings yet. Upload one or record a new one first.
+            You have no recordings yet. Upload one with the button above.
           </p>
         )}
 
