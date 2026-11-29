@@ -94,7 +94,7 @@ export function SyncSound() {
         distance from each camera.
       </p>
       {problem && (
-        <p role="alert" style={{ color: 'var(--pink)', margin: 0 }}>
+        <p role="alert" style={{ color: 'var(--pink-strong)', margin: 0 }}>
           {problem}
         </p>
       )}

@@ -115,7 +115,7 @@ export function RenderSettingsForm({
             >
               {CLAP_LOUDNESS.map((c) => (
                 <option key={c.value} value={String(c.value)}>
-                  {loudnessLabel(c.value, sound)}
+                  {loudnessLabel(c.value)}
                 </option>
               ))}
             </select>

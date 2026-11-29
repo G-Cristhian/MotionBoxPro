@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { glanceRows, GRADE_WORD } from '@/features/results/glance'
 import { listCompareRows, POSE_LABEL, type ApiCompareRow } from '@/lib/motions'
-import { loudnessLabel, normalise, SMOOTHER_LABEL } from './renderSettings'
+import { normalise, settingsWords, SMOOTHER_LABEL } from './renderSettings'
 import './renderPanels.css'
 
 // rows by motion and finished count, so choosing a row (which redraws the results around this table) shows them at
@@ -11,21 +11,6 @@ let focusAfterSelect: string | null = null
 
 /** the at-a-glance columns when a row has no numbers to name them (glanceRows' labels, in order) */
 const GLANCE_HEADS = ['Calibration error, worst camera', 'Triangulation error, mean', 'Bone length spread', 'Joints missing', 'Upright frames for height', 'Total time']
-
-/** The settings that differ from the defaults, in a few words ("Quiet clap, typed clap times"). */
-function settingsWords(row: ApiCompareRow): string {
-  const s = normalise(row.settings)
-  const words: string[] = []
-  if (s.sync_signal === 'chirp') words.push('chirp')
-  if (s.clap_loudness !== 1) {
-    const said = loudnessLabel(s.clap_loudness, s.sync_signal)
-    words.push(said === String(s.clap_loudness) ? `loudness ${s.clap_loudness}` : said)
-  }
-  if (s.clap_times) words.push('typed clap times')
-  if (s.fov && s.fov.some((v) => v !== null)) words.push('field of view set')
-  if (s.calibration_from) words.push(`calibration from ${s.calibration_from_label ?? 'an earlier render'}`)
-  return words.length ? words.join(', ') : 'defaults'
-}
 
 /**
  * "Compare versions" (SPEC-wave2.md item 8, issue #240; Gianni, 2026-11-28: "6a", on the motion page above the
@@ -50,6 +35,13 @@ export function CompareVersions({
 }) {
   const key = `${motionId}:${doneKey}`
   const [rows, setRows] = useState<ApiCompareRow[] | null>(() => cache.get(key) ?? null)
+  // another render finished or was deleted while this stays on screen: the old rows go at once (a deleted
+  // render's row could still be clicked), replaced by the new set's cached rows or the held room until they load
+  const [shownKey, setShownKey] = useState(key)
+  if (shownKey !== key) {
+    setShownKey(key)
+    setRows(cache.get(key) ?? null)
+  }
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
@@ -160,7 +152,7 @@ export function CompareVersions({
                     </th>
                     <td>{POSE_LABEL[row.pose_model] ?? row.pose_model}</td>
                     <td>{SMOOTHER_LABEL[s.smoother] ?? s.smoother}</td>
-                    <td>{settingsWords(row)}</td>
+                    <td>{settingsWords(row.settings)}</td>
                     {row.glance
                       ? glanceRows(row.glance).map((g) => (
                           <td key={g.label} className={g.grade ? `compare__cell--${g.grade}` : ''} title={g.rule || undefined}>

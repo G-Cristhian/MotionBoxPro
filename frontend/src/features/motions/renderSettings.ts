@@ -31,17 +31,19 @@ export const DEFAULT_SETTINGS: RenderSettings = {
 }
 
 export const SMOOTHER_LABEL: Record<Smoother, string> = { savgol: 'Savitzky-Golay', butterworth: 'Butterworth' }
-/** the loudness choices; their words name the sync sound, so show them with loudnessLabel */
+/**
+ * The loudness choices. Their names leave out the sound: the field says which ("Clap loudness", "Chirp loudness"),
+ * so the same choice never reads "Quiet clap" while the chirp is chosen (Gianni, 2026-11-29: "chirp should be named
+ * "chirp" not quiet chirp").
+ */
 export const CLAP_LOUDNESS: { value: number; label: string }[] = [
   { value: 1, label: 'Normal' },
   { value: 0.7, label: 'Quiet' },
   { value: 0.5, label: 'Very quiet' },
 ]
-/** A loudness in words for the chosen sync signal: "Normal", "Quiet clap", "Very quiet chirp"; the number if unknown. */
-export function loudnessLabel(value: number, signal: SyncSignal): string {
-  const found = CLAP_LOUDNESS.find((c) => c.value === value)
-  if (!found) return String(value)
-  return value === 1 ? found.label : `${found.label} ${signal === 'chirp' ? 'chirp' : 'clap'}`
+/** A loudness in words: "Normal", "Quiet", "Very quiet"; the number if it is not one of the choices. */
+export function loudnessLabel(value: number): string {
+  return CLAP_LOUDNESS.find((c) => c.value === value)?.label ?? String(value)
 }
 export const SYNC_LABEL: Record<SyncSignal, string> = { clap: 'Clap', chirp: 'Chirp (the sync sound)' }
 /** the pipeline's field of view for a camera without lens data (mocap_pipeline config.DEFAULT_HFOV_DEG) */
@@ -222,12 +224,25 @@ export function isDefault(settings: RenderSettings): boolean {
   )
 }
 
+/** The settings that differ from the defaults, in a few words ("chirp, loudness Quiet, typed chirp times"). */
+export function settingsWords(stored: Partial<RenderSettings> | null | undefined): string {
+  const s = normalise(stored)
+  const sound = s.sync_signal === 'chirp' ? 'chirp' : 'clap'
+  const words: string[] = []
+  if (s.sync_signal === 'chirp') words.push('chirp')
+  if (s.clap_loudness !== 1) words.push(`loudness ${loudnessLabel(s.clap_loudness)}`)
+  if (s.clap_times) words.push(`typed ${sound} times`)
+  if (s.fov && s.fov.some((v) => v !== null)) words.push('field of view set')
+  if (s.calibration_from) words.push(`calibration from ${s.calibration_from_label ?? 'an earlier render'}`)
+  return words.length ? words.join(', ') : 'defaults'
+}
+
 const seconds = (t: number) => `${t.toFixed(2)} s`
 
 /** A render's settings as lines for its results: "Smoother: Butterworth", "Clap times: typed (Cam 1 1.25 s, …)". */
 export function describe(settings: RenderSettings, cameraNames: string[]): string[] {
   const s = normalise(settings)
-  const loud = loudnessLabel(s.clap_loudness, s.sync_signal)
+  const loud = loudnessLabel(s.clap_loudness)
   const sound = s.sync_signal === 'chirp' ? 'chirp' : 'clap'
   const lines = [
     `Smoother: ${SMOOTHER_LABEL[s.smoother] ?? s.smoother}`,

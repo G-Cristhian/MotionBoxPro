@@ -130,7 +130,7 @@ export function ExportPanel({
         </p>
       )}
       {error && (
-        <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+        <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
           The export failed: {error}
         </p>
       )}

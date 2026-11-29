@@ -69,7 +69,7 @@ export function VideoCheck({
       const answer = await checkVideos(motionId, used)
       if (asked === current.current) {
         setResult(answer)
-        const loud = loudnessLabel(used.clap_loudness, used.sync_signal)
+        const loud = loudnessLabel(used.clap_loudness)
         setCheckedWith(
           `Listened for the ${used.sync_signal === 'chirp' ? 'chirp' : 'clap'} (loudness ${loud})` +
             (used.clap_times ? ', with the typed times' : '') +
@@ -90,7 +90,8 @@ export function VideoCheck({
       </button>
       {checking && (
         <p className="vcheck__status" role="status">
-          Reading each video's size, frame rate, lens and clap. This takes a few seconds.
+          Reading each video's size, frame rate, lens and {settings.sync_signal === 'chirp' ? 'chirp' : 'clap'}. This takes a
+          few seconds.
         </p>
       )}
       {problem && (

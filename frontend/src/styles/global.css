@@ -137,6 +137,13 @@ textarea {
   transform: none;
   box-shadow: none;
 }
+/* ...and keeps its own colour under the pointer: the coloured buttons' hover rules below would darken it */
+.btn--primary:disabled:hover {
+  background: var(--purple);
+}
+.btn--pink:disabled:hover {
+  background: var(--pink-strong);
+}
 .btn--primary {
   background: var(--purple);
   color: #fff;

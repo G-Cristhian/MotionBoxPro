@@ -312,9 +312,10 @@
   flex-direction: column;
   gap: 8px;
 }
+/* --pink-strong for text: 5.8:1 on white (--pink is 4.46:1, under AA); --pink stays for borders and marks */
 .compare__problem {
   margin: 0;
-  color: var(--pink);
+  color: var(--pink-strong);
   font-size: calc(13px * var(--font-scale));
 }
 .compare__scroll {
