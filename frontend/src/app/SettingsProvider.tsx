@@ -14,10 +14,11 @@ export interface AppSettings {
   soundOnErrors: boolean
   cueVolume: number
   textSize: TextSize
-  letterSpacing: number
-  wordSpacing: number
-  lineHeight: number
-  underlineLinks: boolean
+  /**
+   * One-letter shortcuts that work anywhere on a page (R on Streaming). WCAG 2.2 SC 2.1.4 asks that they can be
+   * turned off; keys that only work while their control has focus (the take player) are not affected.
+   */
+  singleKeyShortcuts: boolean
 }
 
 export const defaultSettings: AppSettings = {
@@ -28,10 +29,7 @@ export const defaultSettings: AppSettings = {
   soundOnErrors: false,
   cueVolume: 70,
   textSize: 'default',
-  letterSpacing: 0,
-  wordSpacing: 0.05,
-  lineHeight: 1.6,
-  underlineLinks: false,
+  singleKeyShortcuts: true,
 }
 
 const FONT_SCALE: Record<TextSize, number> = {
@@ -45,12 +43,12 @@ const FONT_SCALE: Record<TextSize, number> = {
 const STORAGE_KEY = 'hybrid-mocap.settings'
 const STORAGE_VERSION = 1
 
-// The sliders in SettingsPage use these too, so they always match what validation accepts.
+// The slider in SettingsPage uses this too, so it always matches what validation accepts.
+// The letter, word and line spacing sliders and "Always underline links" were removed on 2026-11-29 (Gianni:
+// "These are strange accessibility settings"): WCAG 2.2 SC 1.4.12 asks only that pages survive a reader's own
+// spacing tools, and links in text are now always underlined. Saved values for them are dropped on load.
 export const SETTING_RANGES = {
   cueVolume: { min: 0, max: 100 },
-  letterSpacing: { min: 0, max: 0.2 },
-  wordSpacing: { min: 0, max: 0.4 },
-  lineHeight: { min: 1.2, max: 2.2 },
 } as const
 
 type Parser<T> = (value: unknown) => T | undefined
@@ -82,10 +80,7 @@ const PARSERS: { [K in keyof AppSettings]: Parser<AppSettings[K]> } = {
   soundOnErrors: bool,
   cueVolume: numberIn(SETTING_RANGES.cueVolume),
   textSize: oneOf('small', 'default', 'large', 'xlarge'),
-  letterSpacing: numberIn(SETTING_RANGES.letterSpacing),
-  wordSpacing: numberIn(SETTING_RANGES.wordSpacing),
-  lineHeight: numberIn(SETTING_RANGES.lineHeight),
-  underlineLinks: bool,
+  singleKeyShortcuts: bool,
 }
 
 const FIELDS = Object.keys(PARSERS) as (keyof AppSettings)[]
@@ -210,11 +205,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement
     root.style.setProperty('--font-scale', String(FONT_SCALE[settings.textSize]))
-    root.style.setProperty('--letter-spacing', `${settings.letterSpacing}em`)
-    root.style.setProperty('--word-spacing', `${settings.wordSpacing}em`)
-    root.style.setProperty('--line-height', String(settings.lineHeight))
     root.dataset.motion = settings.animation
-    root.dataset.underlineLinks = String(settings.underlineLinks)
   }, [settings])
 
   useEffect(() => {

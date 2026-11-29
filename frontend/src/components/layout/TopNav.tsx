@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { shortcutGroups } from './shortcuts'
 import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon } from '@/components/ui/Icons'
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
@@ -23,13 +24,29 @@ interface Layout {
   wordmark: boolean
 }
 
+/** Every shortcut, grouped, the group for the page you are on first (shortcuts.ts) */
 function ShortcutList() {
+  const { pathname } = useLocation()
   return (
-    <dl className="topnav__shortcuts">
-      {/* only shortcuts that exist: R is handled on the Streaming page (StreamingPage.tsx) */}
-      <dt>R</dt>
-      <dd>Start / stop a take on the Streaming page</dd>
-    </dl>
+    <div className="topnav__shortcutgroups">
+      {shortcutGroups(pathname).map((g) => (
+        <section key={g.id} className="topnav__shortcutgroup" aria-labelledby={`keys-${g.id}`}>
+          <h5 id={`keys-${g.id}`}>
+            {g.title}
+            {g.here && <span className="topnav__here"> (this page)</span>}
+          </h5>
+          {g.when && <p className="topnav__when">{g.when}</p>}
+          <dl className="topnav__shortcuts">
+            {g.shortcuts.map((k) => (
+              <Fragment key={k.keys}>
+                <dt>{k.keys}</dt>
+                <dd>{k.does}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </div>
   )
 }
 

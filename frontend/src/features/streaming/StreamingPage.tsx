@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
+import { useSettings } from '@/app/SettingsProvider'
 import { displayName } from '@/lib/auth'
 import { API_URL } from '@/lib/api'
 import { rangeFill } from '@/lib/rangeFill'
@@ -321,12 +322,15 @@ export function StreamingPage() {
   })
 
   // Keyboard shortcut: Press R to start/stop take
+  const { singleKeyShortcuts } = useSettings().settings
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return
       // a key pressed in an open dialog (Add Cameras, camera sync) belongs to the dialog, not the take
       if (isDialogOpen()) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
+      // a one-letter shortcut, so Settings can turn it off (WCAG 2.2 SC 2.1.4)
+      if (!singleKeyShortcuts) return
       if (e.key === 'r' || e.key === 'R') {
         e.preventDefault()
         toggleRecording()
@@ -334,7 +338,7 @@ export function StreamingPage() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [toggleRecording])
+  }, [toggleRecording, singleKeyShortcuts])
 
   // Add Camera handler
   const handleAddCamera = async (camId: string, source: string | number, name: string) => {

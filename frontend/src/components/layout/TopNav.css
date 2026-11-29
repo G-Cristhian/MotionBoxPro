@@ -435,3 +435,25 @@
     display: grid;
   }
 }
+
+/* the help popover's shortcut groups (shortcuts.ts) */
+.topnav__shortcutgroups {
+  display: grid;
+  gap: 14px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+.topnav__shortcutgroup h5 {
+  margin: 0 0 2px;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink);
+}
+.topnav__here {
+  color: var(--purple-strong);
+  font-weight: 600;
+}
+.topnav__when {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--muted);
+}
