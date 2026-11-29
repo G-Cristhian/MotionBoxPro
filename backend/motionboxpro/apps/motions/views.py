@@ -405,6 +405,88 @@ def _metric(metrics: dict, path: str):
     return node
 
 
+def calibration_warning(version) -> dict | None:
+    """
+    Issue #191: a render whose calibration error is over the limit is kept, not failed (D-128). The pipeline flags
+    it as metrics calibrate.over_max_error when the cameras' average error is over the limit. The page also warns
+    when a single camera is over the limit though the average is not (Gianni, 2026-11-29, "3 a"; website only, the
+    pipeline's rule is unchanged). None for a render that is not finished, one within the limit, and one whose
+    quality is unknown (a reused calibration file without saved errors). A manual edit, which has no run of its
+    own, takes its parent's.
+
+    kind: "mean" (the pipeline's flag) or "camera" (one camera over the limit); mean_px, worst_px: px, None when a
+    camera's error is not a number; worst_camera: the worst camera's name ("Camera 2 · Left phone"); limit_px: the
+    limit the render was judged by (older renders: today's); reused: the render reused an earlier calibration;
+    fov_used: a camera without iPhone lens data took its field of view from More settings (None: not recorded).
+    """
+    from mocap_pipeline import config
+
+    if version.status != MotionVersion.Status.DONE:
+        return None
+    source = version
+    if not _calibrate_metrics(version) and version.calibration is None and version.parent is not None:
+        source = version.parent
+    calibrate = _calibrate_metrics(source)
+    errors = calibrate.get("reprojection_error_px")
+    flag = calibrate.get("over_max_error")
+    limit = calibrate.get("max_error_px")
+    if not (_is_number(limit) and limit >= 0):
+        limit = config.CALIB_MAX_ERROR_PX
+    if not calibrate:
+        # no run metrics (a metrics file that could not be read): the calibration keeps the same errors
+        stored = source.calibration if isinstance(source.calibration, dict) else {}
+        errors = stored.get("reprojection_error_px")
+        flag = None
+    # in camera-slot order, as the calibration lists its cameras (the camera list does the same, view_cameras.py):
+    # the errors are a JSON object, and PostgreSQL's jsonb does not keep the order of an object's keys
+    order = _camera_order(version.calibration if isinstance(version.calibration, dict) else source.calibration)
+    if isinstance(errors, dict) and order and set(order) >= set(errors):
+        values = [errors.get(camera_id) for camera_id in order]
+    else:
+        values = list(errors.values()) if isinstance(errors, dict) else []
+    numbers = [e for e in values if _is_number(e)] if values and all(_is_number(e) for e in values) else []
+    if flag is None and numbers:
+        flag = sum(numbers) / len(numbers) > limit
+    one_camera = bool(numbers) and max(numbers) > limit
+    if flag is not True and not one_camera:
+        return None
+    worst_camera = None
+    if numbers:
+        labels = camera_labels(version.motion, len(numbers))
+        worst_camera = labels[numbers.index(max(numbers))]
+    types = calibrate.get("camera_types")
+    kinds = list(types.values()) if isinstance(types, dict) else []
+    settings = normalised(source.settings)
+    return {
+        "kind": "mean" if flag is True else "camera",
+        "mean_px": sum(numbers) / len(numbers) if numbers else None,
+        "worst_px": max(numbers) if numbers else None,
+        "worst_camera": worst_camera,
+        "limit_px": float(limit),
+        "reused": bool(settings.get("calibration_from")),
+        "fov_used": any(k != "iphone" for k in kinds) if kinds else None,
+    }
+
+
+def _camera_order(calibration) -> list[str]:
+    """The calibration's camera ids in camera-slot order (rendering.py saves them so), or [] when it has none."""
+    cameras = calibration.get("cameras") if isinstance(calibration, dict) else None
+    if not isinstance(cameras, list):
+        return []
+    return [str(c.get("camera_id")) for c in cameras if isinstance(c, dict) and c.get("camera_id") is not None]
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _calibrate_metrics(version) -> dict:
+    """The run's "calibrate" metrics, or an empty dict."""
+    metrics = version.metrics
+    calibrate = metrics.get("calibrate") if isinstance(metrics, dict) else None
+    return calibrate if isinstance(calibrate, dict) else {}
+
+
 def glance(version) -> dict | None:
     """
     The desktop tester's "at a glance" numbers for a version (desktop/src/shared/metrics.ts, summarise), taken
@@ -552,6 +634,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "quality_summary": quality_summary(version),
             # the desktop's "at a glance" numbers; the page grades them with the desktop's thresholds
             "glance": glance(version) if version.status == MotionVersion.Status.DONE else None,
+            # a finished render whose calibration error is over the limit (issue #191); None otherwise
+            "calibration_warning": calibration_warning(version),
             # the per-camera 2D view's points (points_files.py) and which recording each camera's video is
             "has_points2d": has_points2d,
             "points2d_reason": None if has_points2d else points2d_reason(version),

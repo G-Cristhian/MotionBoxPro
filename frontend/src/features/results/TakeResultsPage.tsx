@@ -26,7 +26,7 @@ function errorLoad(err: unknown): MotionLoad {
 }
 
 function camerasFailed(err: unknown) {
-  return `Camera positions could not be loaded (${err instanceof Error ? err.message : String(err)}).`
+  return `Camera positions and whether this animation may be inaccurate could not be loaded (${err instanceof Error ? err.message : String(err)}).`
 }
 
 /**

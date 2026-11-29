@@ -125,6 +125,7 @@ def test_a_calibration_above_the_error_limit_is_kept_and_flagged_also_when_reuse
     m = metrics.load(str(out))
     assert m["run"]["status"] == "done"
     assert m["calibrate"]["over_max_error"] is True
+    assert m["calibrate"]["max_error_px"] == 0.01  # the limit it was judged by, for the website's notice
     assert out.with_suffix(".bvh").exists()
     first = capsys.readouterr().out
     assert "Warning: calibration error" in first and "above --max-error 0.01" in first
