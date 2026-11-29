@@ -85,6 +85,7 @@ def matching_calibrations(motion, user) -> list[tuple]:
         .order_by("-created_at")
     )
     seen: dict[int, bool] = {}
+    names: dict[int, list[str]] = {}
     for version in candidates:
         if version.motion_id not in seen:
             theirs = _cameras(version.motion)
@@ -92,7 +93,9 @@ def matching_calibrations(motion, user) -> list[tuple]:
                      for l in theirs]
             same_places = all(place.get(l.recording_id, i) == i for i, l in enumerate(theirs))
             seen[version.motion_id] = sizes == want and same_places
-            version.motion._camera_names = [l.recording.name or f"Cam {l.camera_slot + 1}" for l in theirs]
+            names[version.motion_id] = [l.recording.name or f"Cam {l.camera_slot + 1}" for l in theirs]
+        # the source take's cameras in order, for the list (every version of that motion, not only the first)
+        version.motion._camera_names = names[version.motion_id]
         if not seen[version.motion_id]:
             continue
         why_not = None

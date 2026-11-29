@@ -200,3 +200,13 @@ class CameraIdsMatchThePipelineTests(ReuseTestCase):
 
         for paths in (["/m/a/IMG_1.MOV", "/m/b/IMG_2.MOV"], ["/m/a/IMG_1.MOV", "/m/b/IMG_1.MOV", "/m/c/x.mp4"]):
             self.assertEqual(rendering._camera_ids(paths), camera_ids_for(paths))
+
+
+class EveryOptionNamesItsCamerasTests(ReuseTestCase):
+    def test_each_render_of_a_take_lists_the_takes_cameras(self):
+        target = self.take("New take")
+        source = self.take("Earlier take")
+        self.finished(source, number=1)
+        self.finished(source, number=2)
+        rows = self.listed(target)["calibrations"]
+        self.assertEqual([r["cameras"] for r in rows], [["Earlier take cam0", "Earlier take cam1"]] * 2)
