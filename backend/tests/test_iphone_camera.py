@@ -6,7 +6,8 @@ track's 'meta' atom, make and model in the movie's.
 import numpy as np
 import pytest
 
-from mocap_pipeline import check_videos
+from mocap_pipeline import check_videos, run_pipeline
+from mocap_pipeline.stage2_reconstruct import calibrate
 from mocap_pipeline.stage2_reconstruct import iphone_camera as ic
 from tests.apple_metadata import add_apple_metadata, trak_box, write_mov
 from tests.synthetic_video import write_video
@@ -49,6 +50,44 @@ def test_only_the_video_track_is_read(tmp_path):
     decoy = trak_box(b"meta", {ic.FOCAL_35MM_KEY: "77"})     # a timed metadata track listed first
     path = iphone_file(tmp_path, tracks_before=[decoy])
     assert ic.focal_35mm(ic.read_metadata(path)) == 25.0
+
+
+def cut_inside_moov(tmp_path):
+    """Copies of an iPhone file cut at every length inside its moov atom (a copy that stopped early)."""
+    data = open(iphone_file(tmp_path), "rb").read()
+    moov_start = data.index(b"moov") - 4
+    path = tmp_path / "cut.MOV"
+    for length in range(moov_start + 1, len(data)):
+        path.write_bytes(data[:length])
+        yield str(path)
+
+
+def test_a_cut_file_never_escapes_as_struct_error(tmp_path):
+    damaged = 0
+    for path in cut_inside_moov(tmp_path):
+        try:
+            ic.read_metadata(path)
+        except ic.IPhoneMetadataError as e:
+            damaged += "damaged QuickTime metadata" in str(e)
+    assert damaged > 0     # the cuts do reach the parser's unpacks, not only the moov header check
+
+
+def test_a_cut_iphone_file_falls_back_to_fov(tmp_path, capsys):
+    """--camera iphone with a damaged file: the run goes on with --fov instead of stopping."""
+    for path in cut_inside_moov(tmp_path):
+        try:
+            ic.read_metadata(path)
+        except ic.IPhoneMetadataError as e:
+            if "damaged" in str(e):
+                break
+
+    class Keypoints:
+        width, height = 1920, 1080
+
+    (K,) = run_pipeline.camera_intrinsics([Keypoints()], [path], ["iphone"], [60.0])
+    np.testing.assert_array_equal(K, calibrate.initial_intrinsics(1920, 1080, 60.0))
+    out = capsys.readouterr().out
+    assert "has damaged QuickTime metadata" in out and "Falling back to --fov 60.0" in out
 
 
 @pytest.mark.parametrize("value, expected", [("25", 25.0), ("50.00mm", 50.0), (" 13.5 mm", 13.5), (26, 26.0),

@@ -134,18 +134,23 @@ def _video_track_meta(moov):
 
 # read the metadata of an iPhone video into a dict:
 #   the movie's meta atom, plus the video track's for keys the movie does not have
+# a file cut short or corrupted inside its metadata raises IPhoneMetadataError, like one without any
 def read_metadata(path):
-    moov = _read_moov(path)
-    metadata = {}
+    try:
+        moov = _read_moov(path)
+        metadata = {}
 
-    found = _find(moov, 0, len(moov), "meta")
-    if found is not None:
-        metadata.update(_read_meta(moov, *found))
+        found = _find(moov, 0, len(moov), "meta")
+        if found is not None:
+            metadata.update(_read_meta(moov, *found))
 
-    found = _video_track_meta(moov)
-    if found is not None:
-        for key, value in _read_meta(moov, *found).items():
-            metadata.setdefault(key, value)
+        found = _video_track_meta(moov)
+        if found is not None:
+            for key, value in _read_meta(moov, *found).items():
+                metadata.setdefault(key, value)
+    except struct.error as e:
+        # an atom ends before its stated size: too few bytes left to unpack
+        raise IPhoneMetadataError(f"{path} has damaged QuickTime metadata (cut short or corrupted?)") from e
 
     return metadata
 
