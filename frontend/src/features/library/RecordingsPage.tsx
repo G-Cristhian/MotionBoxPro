@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { RecordingCard } from '@/components/ui/RecordingCard'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
+import { isNotFound } from '@/lib/django'
 import { deleteRecording, listRecordings, uploadRecording } from '@/lib/recordings'
 import { fetchPlan, uploadProblem } from '@/lib/plans'
 import { PlusIcon, SearchIcon } from '@/components/ui/Icons'
@@ -21,7 +22,10 @@ export function RecordingsPage() {
   const [selected, setSelected] = useState<string[]>([])
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   // what the last delete did: how many went, and each one the server refused with its reason
-  const [deleteResult, setDeleteResult] = useState<{ deleted: number; refused: { name: string; why: string }[] } | null>(null)
+  const [deleteResult, setDeleteResult] = useState<{ deleted: number; refused: { id: string; name: string; why: string }[] } | null>(null)
+  // the result box: always in the page (so a screen reader hears it change) and focused after a delete, since
+  // the Delete button that opened the dialog is gone by then (scan 3, B-F2)
+  const resultRef = useRef<HTMLDivElement>(null)
   const stopSelecting = () => {
     setSelecting(false)
     setSelected([])
@@ -31,8 +35,11 @@ export function RecordingsPage() {
   useEffect(() => {
     if (!selecting) return
     const onKey = (e: KeyboardEvent) => {
-      // Escape leaves Select mode, unless a dialog has it
-      if (e.key === 'Escape' && !confirmingDelete) stopSelecting()
+      // Escape leaves Select mode, unless a dialog has it or it was meant for a text box (the search clears
+      // itself on Escape; scan 3, B-F4)
+      if (e.key !== 'Escape' || confirmingDelete) return
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      stopSelecting()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -42,13 +49,15 @@ export function RecordingsPage() {
   async function deleteSelected() {
     const byId = new Map((recordings ?? []).map((r) => [r.id, r]))
     const gone: string[] = []
-    const refused: { name: string; why: string }[] = []
+    const refused: { id: string; name: string; why: string }[] = []
     for (const id of selected) {
       try {
         await deleteRecording(id)
         gone.push(id)
       } catch (err) {
-        refused.push({ name: byId.get(id)?.name || 'Untitled recording', why: err instanceof Error ? err.message : 'Could not delete it.' })
+        // already deleted elsewhere: it is gone all the same (scan 3, B-F5)
+        if (isNotFound(err)) gone.push(id)
+        else refused.push({ id, name: byId.get(id)?.name || 'Untitled recording', why: err instanceof Error ? err.message : 'Could not delete it.' })
       }
     }
     setRecordings((list) => (list ?? []).filter((r) => !gone.includes(r.id)))
@@ -56,6 +65,7 @@ export function RecordingsPage() {
     setConfirmingDelete(false)
     stopSelecting()
     void refreshRecordings()
+    requestAnimationFrame(() => resultRef.current?.focus())
   }
 
   // for a search bar!
@@ -161,22 +171,24 @@ export function RecordingsPage() {
         </div>
       )}
 
-      {deleteResult && (
-        <div className="select-result" role="status">
+      <div className="select-result" role="status" ref={resultRef} tabIndex={-1}>
+        {deleteResult && (
+          <>
           <p>
             {deleteResult.deleted === 1 ? 'Deleted 1 recording.' : `Deleted ${deleteResult.deleted} recordings.`}
           </p>
           {deleteResult.refused.length > 0 && (
             <ul>
               {deleteResult.refused.map((r) => (
-                <li key={r.name}>
+                <li key={r.id}>
                   <b>{r.name}</b> was not deleted: {r.why}
                 </li>
               ))}
             </ul>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {error && (
         <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>

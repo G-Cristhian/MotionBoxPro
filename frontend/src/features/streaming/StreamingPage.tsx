@@ -331,6 +331,8 @@ export function StreamingPage() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       // a one-letter shortcut, so Settings can turn it off (WCAG 2.2 SC 2.1.4)
       if (!singleKeyShortcuts) return
+      // a held R repeats; only the first press counts, as with the player's K (scan 3, A-F7)
+      if (e.repeat) return
       if (e.key === 'r' || e.key === 'R') {
         e.preventDefault()
         toggleRecording()

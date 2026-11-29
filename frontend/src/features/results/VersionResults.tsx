@@ -506,7 +506,8 @@ export function VersionResults({
           </dl>
         )}
         {compactSide ? (
-          <details className="results__more">
+          // opened when the joint quality failed to load, so its Try again is in view (scan 3, A-F3)
+          <details className="results__more" open={quality.kind === 'missing' && quality.canRetry ? true : undefined}>
             <summary>Colours and cameras</summary>
             <div className="results__morebody">{sideDetails()}</div>
           </details>

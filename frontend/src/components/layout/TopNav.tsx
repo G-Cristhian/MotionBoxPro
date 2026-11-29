@@ -14,6 +14,12 @@ const LINKS: { to: string; label: string; also?: string }[] = [
   { to: '/streaming', label: 'Streaming' },
 ]
 
+/** Whether a top bar link is the page open now: its own pages, or the ones it stands for (`also`) */
+function linkIsCurrent(link: { to: string; also?: string }, pathname: string) {
+  const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
+  return under(link.to) || (link.also !== undefined && under(link.also))
+}
+
 const FINE_POINTER = '(any-pointer: fine)'
 
 // Leaving sheet mode needs this much spare width. The bar is shorter in sheet mode, so a page
@@ -250,18 +256,21 @@ export function TopNav() {
       </Link>
 
       <nav className="topnav__links" aria-label="Main">
-        {LINKS.map((link) => (
-          <NavLink
-            key={link.to}
-            to={link.to}
-            className={({ isActive }) =>
-              `topnav__link${isActive || (link.also && pathname.startsWith(link.also)) ? ' is-active' : ''}`
-            }
-            aria-current={link.also && pathname.startsWith(link.also) ? 'page' : undefined}
-          >
-            {link.label}
-          </NavLink>
-        ))}
+        {LINKS.map((link) => {
+          // a plain Link with its own marking: NavLink gives aria-current only on an exact match, so the Motions
+          // tab on a project page (/projects/<id>) looked current but was not announced as such (scan 3, B-F7)
+          const current = linkIsCurrent(link, pathname)
+          return (
+            <Link
+              key={link.to}
+              to={link.to}
+              className={`topnav__link${current ? ' is-active' : ''}`}
+              aria-current={current ? 'page' : undefined}
+            >
+              {link.label}
+            </Link>
+          )
+        })}
       </nav>
 
       <div className="topnav__actions">
@@ -353,23 +362,20 @@ export function TopNav() {
             <ul className="topnav__sheet-links">
               {LINKS.map((link, index) => (
                 <li key={link.to}>
-                  <NavLink
+                  <Link
                     ref={index === 0 ? firstSheetLinkRef : undefined}
                     to={link.to}
                     className="topnav__sheet-link"
+                    aria-current={linkIsCurrent(link, pathname) ? 'page' : undefined}
                     onClick={closeSheet}
                   >
-                    {({ isActive }) => (
-                      <>
-                        <span className="topnav__sheet-label">{link.label}</span>
-                        {isActive && (
-                          <span className="topnav__sheet-current" aria-hidden="true">
-                            Current page
-                          </span>
-                        )}
-                      </>
+                    <span className="topnav__sheet-label">{link.label}</span>
+                    {linkIsCurrent(link, pathname) && (
+                      <span className="topnav__sheet-current" aria-hidden="true">
+                        Current page
+                      </span>
                     )}
-                  </NavLink>
+                  </Link>
                 </li>
               ))}
             </ul>

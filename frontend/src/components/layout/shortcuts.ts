@@ -2,6 +2,7 @@
 // button ... has only one keyboard shortcut and it is meaningless. It is only for the streaming page even though
 // we aren't on the streaming page." The group for the page you are on comes first and is marked as such.
 // Keep this in step with the handlers: StreamingPage.tsx (R), results/playbackKeys.ts (the take player),
+// results/panel.ts moveCursor and QualityPanel.tsx (the joint quality chart),
 // components/ui/Modal.tsx and TopNav.tsx (Escape).
 
 export interface Shortcut {
@@ -10,7 +11,7 @@ export interface Shortcut {
 }
 
 export interface ShortcutGroup {
-  id: 'streaming' | 'player' | 'everywhere'
+  id: 'streaming' | 'player' | 'chart' | 'everywhere'
   title: string
   /** when the keys work, in a few words */
   when?: string
@@ -38,11 +39,23 @@ const GROUPS: Omit<ShortcutGroup, 'here'>[] = [
     ],
   },
   {
+    id: 'chart',
+    title: 'Joint quality chart',
+    when: 'on a motion page, "Show joints", while the chart has focus',
+    shortcuts: [
+      { keys: 'Left / Right arrow', does: 'Move the cursor one frame' },
+      { keys: 'Up / Down arrow', does: 'Move to the joint above or below' },
+      { keys: 'Page Up / Page Down', does: 'Move the cursor one second' },
+      { keys: 'Home / End', does: 'Start or end of the take' },
+      { keys: 'Enter', does: 'Jump the player to the cursor' },
+    ],
+  },
+  {
     id: 'everywhere',
     title: 'Everywhere',
     shortcuts: [
       { keys: 'Tab / Shift+Tab', does: 'Move to the next or previous control' },
-      { keys: 'Escape', does: 'Close a dialog or menu' },
+      { keys: 'Escape', does: 'Close a dialog or menu, or leave Select mode on Recordings' },
     ],
   },
 ]

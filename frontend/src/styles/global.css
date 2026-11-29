@@ -85,6 +85,8 @@ textarea {
 }
 .page-title {
   font-size: calc(40px * var(--font-scale));
+  /* a long unbroken name wraps instead of pushing the page sideways (scan 3, B-F6) */
+  overflow-wrap: anywhere;
 }
 .page-sub {
   margin-top: 8px;

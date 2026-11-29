@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 export type TextSize = 'small' | 'default' | 'large' | 'xlarge'
 export type Animation = 'full' | 'reduced' | 'none'
@@ -211,6 +211,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  // Every change is kept at once: a switch turned off (one-letter shortcuts, for someone using speech input)
+  // must stay off after a reload, not only after a Save press (scan 3, A-F1). The first run is the loaded value.
+  const loaded = useRef(true)
+  useEffect(() => {
+    if (loaded.current) {
+      loaded.current = false
+      return
+    }
+    write(validate(settings).settings)
+  }, [settings])
 
   const value = useMemo<Ctx>(
     () => ({

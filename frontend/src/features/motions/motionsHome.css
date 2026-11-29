@@ -74,10 +74,16 @@
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+  /* one row that scrolls sideways on its own, so many projects never push the motions down (scan 3, B-F8) */
   .mhome__projects {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .mhome__projects > li {
+    flex: none;
   }
   .mhome__project {
     min-height: 36px;

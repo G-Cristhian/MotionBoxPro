@@ -25,7 +25,7 @@ const THEMES: { id: Theme; label: string }[] = [
 
 export function SettingsPage() {
   const { section } = useParams()
-  const { settings, update, save, reset } = useSettings()
+  const { settings, update, reset } = useSettings()
   const active: SectionId = SECTIONS.some((s) => s.id === section)
     ? (section as SectionId)
     : 'accessibility'
@@ -202,8 +202,8 @@ export function SettingsPage() {
             <p className="note">
               <InfoIcon />
               <span>
-                <b>You can change this later:</b> every setting here can be adjusted at any time,
-                and nothing you have recorded is affected.
+                <b>Saved as you change it:</b> every setting applies at once, on every screen, and stays after a
+                reload. Nothing you have recorded is affected.
               </span>
             </p>
             <button
@@ -213,14 +213,6 @@ export function SettingsPage() {
               }}
             >
               Reset to defaults
-            </button>
-            <button
-              className="btn btn--primary"
-              onClick={() => {
-                save()
-              }}
-            >
-              Save changes
             </button>
           </div>
         </section>

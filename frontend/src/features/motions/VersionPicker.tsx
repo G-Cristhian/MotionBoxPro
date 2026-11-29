@@ -45,11 +45,13 @@ export function VersionPicker({
   const ref = useRef<HTMLDivElement>(null)
 
   // a whole click anywhere else (pressed and released outside) closes the list (outsidePress.ts)
-  useOutsideClick([ref], () => setOpen(false), open)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  useOutsideClick([ref], () => setOpen(false), open, buttonRef)
 
   return (
     <div className="version" ref={ref}>
       <button
+        ref={buttonRef}
         type="button"
         className="version__link"
         aria-haspopup="menu"

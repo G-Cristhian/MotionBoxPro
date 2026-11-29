@@ -10,8 +10,10 @@
 }
 .ws__crumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  overflow-wrap: anywhere;
   font-size: calc(15px * var(--font-scale));
 }
 .ws__crumbs b {

@@ -339,3 +339,12 @@
   margin: 6px 0 0;
   padding-left: 18px;
 }
+/* the bulk delete result stays in the page when empty, taking no room (it is the status region) */
+.select-result:empty {
+  margin: 0;
+  padding: 0;
+}
+.select-result:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}

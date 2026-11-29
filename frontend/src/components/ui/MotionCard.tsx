@@ -31,7 +31,7 @@ export function MotionCard({ motion }: { motion: Motion }) {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
 
   // a whole click anywhere else (pressed and released outside) closes the menu (outsidePress.ts)
-  useOutsideClick([menuRef], () => setMenuOpen(false), menuOpen)
+  useOutsideClick([menuRef], () => setMenuOpen(false), menuOpen, menuButtonRef)
 
   return (
     <div className="mcard-wrap">

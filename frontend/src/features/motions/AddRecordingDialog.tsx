@@ -70,7 +70,8 @@ export function AddRecordingDialog({
         return
       }
       const uploaded = await uploadRecording(file)
-      setRecordings((list) => [uploaded, ...(list ?? [])])
+      // merged by id, so a list that arrives later cannot drop it (scan 3, B-F10)
+      setRecordings((list) => [uploaded, ...(list ?? []).filter((r) => r.id !== uploaded.id)])
       setChosen((list) => (list.length >= MAX ? list : [...list, uploaded.id]))
       // the Recordings page and cards read the app's cached list
       void refreshRecordings()
@@ -83,7 +84,10 @@ export function AddRecordingDialog({
 
   useEffect(() => {
     listRecordings()
-      .then(setRecordings)
+      .then((list) =>
+        // keep any clip uploaded while the list was on its way
+        setRecordings((now) => [...(now ?? []).filter((r) => !list.some((l) => l.id === r.id)), ...list]),
+      )
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not load your recordings.'))
   }, [])
 
@@ -118,7 +122,9 @@ export function AddRecordingDialog({
     <Modal
       title="Recordings in this motion"
       subtitle={`Select the cameras of this motion: at least ${MIN}, at most ${MAX}.`}
-      onClose={onClose}
+      // while a video uploads the dialog stays: closing or saving then would leave the clip out and hide a
+      // refusal (scan 3, B-F1)
+      onClose={uploading ? () => {} : onClose}
       wide
     >
       <form onSubmit={onSubmit}>
@@ -127,7 +133,8 @@ export function AddRecordingDialog({
           <button
             type="button"
             className="btn btn--ghost btn--sm"
-            disabled={uploading !== null || saving}
+            // the list must have loaded first, so the new clip joins it rather than replacing it (scan 3, B-F10)
+            disabled={uploading !== null || saving || recordings === null}
             onClick={() => fileInput.current?.click()}
           >
             <PlusIcon />
@@ -188,10 +195,10 @@ export function AddRecordingDialog({
         )}
 
         <div className="modal__actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
+          <button type="button" className="btn btn--ghost" onClick={onClose} disabled={uploading !== null}>
             Cancel
           </button>
-          <button type="submit" className="btn btn--primary" disabled={!valid || saving}>
+          <button type="submit" className="btn btn--primary" disabled={!valid || saving || uploading !== null}>
             {saving ? 'Adding…' : 'Add recordings'}
           </button>
         </div>

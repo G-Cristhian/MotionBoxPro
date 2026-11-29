@@ -216,6 +216,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
   }
 
   function startEditing(p: Performer) {
+    setError(null)
     setDraft({
       full_name: p.full_name,
       height: p.height_m != null ? String(p.height_m) : '',
@@ -278,6 +279,8 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
             setChoice(e.target.value)
             setNewChecked(false)
             setEditing(false)
+            // an earlier save's error belongs to the earlier choice (scan 3, B-F9)
+            setError(null)
           }}
           // On a closed select, Chrome on Windows and Linux makes these keys pick the next option at once,
           // which switches the step below on every press. They open the list instead, where the arrows
@@ -365,6 +368,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               aria-required="true"
               aria-invalid={detailsChecked && detailsCheck.nameMissing}
               value={draft.full_name}
+              maxLength={150}
               onChange={(e) => setDraft({ ...draft, full_name: e.target.value })}
             />
           </label>
@@ -436,6 +440,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               aria-required="true"
               aria-invalid={newChecked && newCheck.nameMissing}
               value={name}
+              maxLength={150}
               onChange={(e) => setName(e.target.value)}
             />
           </label>

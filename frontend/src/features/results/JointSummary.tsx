@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { QUALITY_LOOK } from './appearance'
+import { useSettings } from '@/app/SettingsProvider'
+import { QUALITY_LOOK, qualityLook } from './appearance'
 import type { PanelRow } from './panel'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
@@ -19,7 +20,8 @@ const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} s`
 
 /** A small square in the state's colour, so a column reads with the legend and the panel. */
 function Swatch({ q }: { q: QualityClass }) {
-  const look = QUALITY_LOOK[q]
+  // the 3D view's colours in the site's theme, as the key shows them (scan 3, A-F8)
+  const look = qualityLook(q, useSettings().theme)
   return (
     <span
       className="jsummary__swatch"

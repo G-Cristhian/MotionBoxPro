@@ -655,9 +655,8 @@ export function MotionPage() {
               Choose recordings
             </button>
             {locked ? (
-              <p className="ws__note" title="Delete this motion's versions to change its recordings or their order.">
-                Locked: this motion has versions.
-              </p>
+              // the way to unlock it stays visible, not only in a hover title (scan 3, A-F6)
+              <p className="ws__note">Locked while this motion has versions: delete them to change its cameras.</p>
             ) : (
               detail.recordings.length > 1 && (
                 <p className="ws__note">Cam 1 is the reference the others are placed from. The arrows change the order.</p>

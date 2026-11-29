@@ -7,7 +7,8 @@ import './CrashScreen.css'
 const SETTINGS_KEY = 'hybrid-mocap.settings'
 
 const PAGE_NAMES = new Map([
-  ['projects', 'Projects'],
+  // projects live inside Motions now (scan 3, B-F11)
+  ['projects', 'Motions'],
   ['motions', 'Motions'],
   ['recordings', 'Recordings'],
   ['library', 'Recordings'],

@@ -13,29 +13,48 @@ export function isOutsideClick(down: EventTarget | null, up: EventTarget | null,
   return down !== null && up !== null && !within(down) && !within(up)
 }
 
+/** True for a press on the page's own scrollbar: it lands on <html>, outside the page's content box (scan 3, A-F5). */
+function onPageScrollbar(e: PointerEvent): boolean {
+  const root = document.documentElement
+  return e.target === root && (e.clientX >= root.clientWidth || e.clientY >= root.clientHeight)
+}
+
 /**
  * Calls `onOutside` after a press and release that both land outside the given elements (a menu and the
  * button that opens it), while `active`. A press inside that is dragged out, or a press outside dragged in,
- * does nothing.
+ * does nothing, and neither does a press on the page's scrollbar. With `escapeTo`, Escape also calls
+ * `onOutside` and puts focus back on that element (the menu's button), as the help list says (scan 3, A-F4).
  */
-export function useOutsideClick(refs: RefObject<Element | null>[], onOutside: () => void, active: boolean) {
+export function useOutsideClick(
+  refs: RefObject<Element | null>[],
+  onOutside: () => void,
+  active: boolean,
+  escapeTo?: RefObject<HTMLElement | null>,
+) {
   const latest = useRef(onOutside)
   latest.current = onOutside
   useEffect(() => {
     if (!active) return
     let down: EventTarget | null = null
     const onDown = (e: PointerEvent) => {
-      down = e.target
+      down = onPageScrollbar(e) ? null : e.target
     }
     const onUp = (e: PointerEvent) => {
       if (isOutsideClick(down, e.target, refs.map((r) => r.current))) latest.current()
       down = null
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !escapeTo) return
+      latest.current()
+      escapeTo.current?.focus()
+    }
     document.addEventListener('pointerdown', onDown, true)
     document.addEventListener('pointerup', onUp, true)
+    document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('pointerdown', onDown, true)
       document.removeEventListener('pointerup', onUp, true)
+      document.removeEventListener('keydown', onKey)
     }
     // the refs are stable objects; onOutside is read through `latest`
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -50,6 +50,8 @@ export function Modal({
   const dialogRef = useRef<HTMLDivElement>(null)
   // whether the current press started on the backdrop itself
   const backdropDown = useRef(false)
+  // and whether it was released there
+  const backdropUp = useRef(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -126,10 +128,16 @@ export function Modal({
       className="modal__backdrop"
       onPointerDown={(e) => {
         backdropDown.current = e.target === e.currentTarget
+        backdropUp.current = false
+      }}
+      // the release must land on the backdrop too: a press there dragged onto the dialog keeps it open (scan 3, A-F2)
+      onPointerUp={(e) => {
+        backdropUp.current = e.target === e.currentTarget
       }}
       onClick={(e) => {
-        const whole = backdropDown.current && e.target === e.currentTarget
+        const whole = backdropDown.current && backdropUp.current && e.target === e.currentTarget
         backdropDown.current = false
+        backdropUp.current = false
         if (whole) onClose()
       }}
     >

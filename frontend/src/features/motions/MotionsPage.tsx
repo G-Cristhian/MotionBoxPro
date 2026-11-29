@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { MotionCard } from '@/components/ui/MotionCard'
@@ -20,6 +20,14 @@ export function MotionsPage() {
   const { projectId } = useParams()
   const { projects, motions, refreshMotions, reloadStudio, studioStatus } = useStudio()
   const navigate = useNavigate()
+  const location = useLocation()
+  // after a project is deleted its page and the button are gone, so focus goes to this page's heading once it
+  // has loaded, rather than dropping to the top of the page (scan 3, B-F2)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusHeading = (location.state as { focusHeading?: boolean } | null)?.focusHeading === true
+  useEffect(() => {
+    if (focusHeading && studioStatus === 'ready') headingRef.current?.focus()
+  }, [focusHeading, studioStatus])
   // the cards show each motion's status, which may have changed since the list was loaded
   useEffect(() => {
     void refreshMotions()
@@ -87,7 +95,9 @@ export function MotionsPage() {
 
         <div className="page-head" style={{ marginTop: 12 }}>
           <div>
-            <h1 className="page-title">{project ? project.name : 'All motions'}</h1>
+            <h1 className="page-title" ref={headingRef} tabIndex={-1}>
+              {project ? project.name : 'All motions'}
+            </h1>
             {project?.description && <p className="project__desc">{project.description}</p>}
             <p className="page-sub">
               {project
@@ -164,7 +174,7 @@ export function MotionsPage() {
           onClose={() => setConfirmingDelete(false)}
           onConfirm={async () => {
             await deleteProject(project.id)
-            navigate('/motions', { replace: true })
+            navigate('/motions', { replace: true, state: { focusHeading: true } })
             reloadStudio()
           }}
         >
