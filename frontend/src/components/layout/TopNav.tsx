@@ -2,7 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { shortcutGroups } from './shortcuts'
 import { useOutsideClick } from '@/components/ui/outsidePress'
-import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon } from '@/components/ui/Icons'
+import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon, SpeakerIcon } from '@/components/ui/Icons'
+import { SyncSound } from '@/features/motions/SyncSound'
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
 
@@ -64,7 +65,8 @@ export function TopNav() {
   const { user, loading, logout } = useAuth()
   const [layout, setLayout] = useState<Layout>({ mode: null, wordmark: true })
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [popover, setPopover] = useState<'help' | 'account' | null>(null)
+  const [popover, setPopover] = useState<'sound' | 'help' | 'account' | null>(null)
+  const [soundOpen, setSoundOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [hasFinePointer, setHasFinePointer] = useState(() => window.matchMedia(FINE_POINTER).matches)
 
@@ -74,6 +76,7 @@ export function TopNav() {
   const sheetRowRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const helpButtonRef = useRef<HTMLButtonElement>(null)
+  const soundButtonRef = useRef<HTMLButtonElement>(null)
   const accountButtonRef = useRef<HTMLButtonElement>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
   const firstSheetLinkRef = useRef<HTMLAnchorElement>(null)
@@ -191,11 +194,11 @@ export function TopNav() {
 
   // a whole click outside the open menu and its button (pressed and released outside) closes it (outsidePress.ts)
   const popoverRef = useRef<HTMLDivElement>(null)
-  useOutsideClick([popoverRef, helpButtonRef, accountButtonRef], () => setPopover(null), popover !== null)
+  useOutsideClick([popoverRef, soundButtonRef, helpButtonRef, accountButtonRef], () => setPopover(null), popover !== null)
 
   useEffect(() => {
     if (!popover) return
-    const trigger = popover === 'help' ? helpButtonRef : accountButtonRef
+    const trigger = popover === 'sound' ? soundButtonRef : popover === 'help' ? helpButtonRef : accountButtonRef
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setPopover(null)
@@ -216,6 +219,7 @@ export function TopNav() {
         ))}
       </div>
       <div className="topnav__actions">
+        <span className="iconbtn" />
         <span className="iconbtn" />
         <span className="iconbtn" />
         {user || loading ? <span className="avatar" /> : <span className="btn btn--ghost btn--sm">Log in</span>}
@@ -274,6 +278,18 @@ export function TopNav() {
       </nav>
 
       <div className="topnav__actions">
+        {/* the sync sound, on every page, so anyone can play it before filming starts (Gianni, 2026-11-29: "1a") */}
+        <button
+          ref={soundButtonRef}
+          className="iconbtn"
+          aria-label="Sync sound"
+          title="Sync sound"
+          aria-expanded={popover === 'sound'}
+          aria-controls="topnav-sound"
+          onClick={() => setPopover(popover === 'sound' ? null : 'sound')}
+        >
+          <SpeakerIcon />
+        </button>
         <button
           ref={helpButtonRef}
           className="iconbtn"
@@ -322,6 +338,13 @@ export function TopNav() {
       >
         {sheetOpen ? <CloseIcon size={22} /> : <MoreIcon size={26} />}
       </button>
+
+      {popover === 'sound' && (
+        <div id="topnav-sound" ref={popoverRef} className="topnav__menu topnav__menu--wide" role="dialog" aria-label="Sync sound">
+          <h4>Sync sound</h4>
+          <SyncSound />
+        </div>
+      )}
 
       {popover === 'help' && (
         <div id="topnav-help" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Help">
@@ -391,6 +414,35 @@ export function TopNav() {
               <GearIcon />
               Settings
             </NavLink>
+            <button
+              type="button"
+              className="topnav__sheet-utility"
+              aria-expanded={soundOpen}
+              aria-controls="topnav-sheet-sound"
+              onClick={() => setSoundOpen(!soundOpen)}
+            >
+              <SpeakerIcon />
+              <span className="topnav__sheet-utility-label">Sync sound</span>
+              <svg
+                className="topnav__chevron"
+                width="12"
+                height="8"
+                viewBox="0 0 12 8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M1 1l5 5 5-5" />
+              </svg>
+            </button>
+            {soundOpen && (
+              <div id="topnav-sheet-sound" className="topnav__sheet-shortcuts">
+                <SyncSound />
+              </div>
+            )}
             {hasFinePointer && (
               <>
                 <button

@@ -1,97 +1,113 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { loadSyncSound } from '@/lib/motions'
 
+// One player for the whole page, outside any component, so the sound keeps playing when the panel that started
+// it closes (it lives in the top bar's Sync sound panel, which closes on a click elsewhere; Gianni, 2026-11-29:
+// "the play and download button needs to be surfaced so that anyone can use it before filming starts").
+let fileUrl: string | null = null
+let fetching: Promise<string> | null = null
+let audio: HTMLAudioElement | null = null
+const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((listener) => listener())
+
+function isPlaying() {
+  return audio !== null && !audio.paused && !audio.ended
+}
+
+/** The sound file, fetched once and kept for the page's life. */
+function getFile(): Promise<string> {
+  if (fileUrl) return Promise.resolve(fileUrl)
+  if (!fetching) {
+    fetching = loadSyncSound()
+      .then((url) => {
+        fileUrl = url
+        return url
+      })
+      .finally(() => {
+        fetching = null
+        notify()
+      })
+    notify()
+  }
+  return fetching
+}
+
 /**
- * The sync sound (SPEC-wave2.md item 6; Gianni, 2026-11-28: "5a", a play button plus a download). With "Chirp"
- * as the sync signal, it is played once from one speaker (a laptop, or a phone that is not filming) while every
- * camera records; the render then finds it in each video instead of a clap. The file is fetched on the first
- * press and kept for the page's life.
+ * The sync sound (SPEC-wave2.md item 6): played once from one speaker (a laptop, or a phone that is not filming)
+ * while every camera records; with "Chirp" as the render's sync signal, the render finds it in each video instead
+ * of a clap. A play button and a download of the file.
  */
 export function SyncSound() {
-  const [url, setUrl] = useState<string | null>(null)
-  const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle')
+  const [, rerender] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
-  const audio = useRef<HTMLAudioElement | null>(null)
-  const urlRef = useRef<string | null>(null)
-  const mounted = useRef(true)
-
-  // only when the control goes away: stop the sound and free the file. Not on each change of `url`, which stopped
-  // the sound that had just started on the first press (second-half scan finding 3)
   useEffect(() => {
-    mounted.current = true
+    const listener = () => rerender((n) => n + 1)
+    listeners.add(listener)
     return () => {
-      mounted.current = false
-      audio.current?.pause()
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current)
+      listeners.delete(listener)
     }
   }, [])
 
-  async function ensure(): Promise<string | null> {
-    if (urlRef.current) return urlRef.current
-    setState('loading')
-    setProblem(null)
-    try {
-      const made = await loadSyncSound()
-      if (!mounted.current) {
-        URL.revokeObjectURL(made)
-        return null
-      }
-      urlRef.current = made
-      setUrl(made)
-      setState('idle')
-      return made
-    } catch (err) {
-      if (mounted.current) {
-        setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
-        setState('idle')
-      }
-      return null
-    }
-  }
+  const loading = fetching !== null
+  const playing = isPlaying()
 
   async function play() {
-    if (state !== 'idle') return
-    const src = await ensure()
-    // the control closed while the file loaded: nothing plays with no button to stop it
-    if (!src || !mounted.current) return
-    audio.current?.pause()
+    if (loading || playing) return
+    setProblem(null)
+    let src: string
+    try {
+      src = await getFile()
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
+      return
+    }
+    audio?.pause()
     const sound = new Audio(src)
-    audio.current = sound
-    sound.onended = () => mounted.current && setState('idle')
-    setState('playing')
+    audio = sound
+    sound.onended = notify
+    sound.onpause = notify
     try {
       await sound.play()
+      notify()
     } catch {
-      if (!mounted.current) return
-      setState('idle')
       setProblem('The browser did not play the sound. Download it and play it from another device.')
+      notify()
     }
   }
 
-  const busy = state !== 'idle'
+  async function fetchFile() {
+    if (loading) return
+    setProblem(null)
+    try {
+      await getFile()
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
+    }
+  }
+
   return (
     <div className="rsettings__sync">
       <div className="rsettings__actions">
         {/* aria-disabled, not disabled, so keyboard focus stays on the button while it loads or plays */}
-        <button type="button" className="btn btn--ghost btn--sm" aria-disabled={busy} onClick={() => void play()}>
-          {state === 'loading' ? 'Loading…' : state === 'playing' ? 'Playing…' : 'Play the sync sound'}
+        <button type="button" className="btn btn--primary btn--sm" aria-disabled={loading || playing} onClick={() => void play()}>
+          {loading ? 'Loading…' : playing ? 'Playing…' : 'Play the sync sound'}
         </button>
-        {url ? (
-          <a className="btn btn--ghost btn--sm" href={url} download="sync-chirp.wav">
+        {fileUrl ? (
+          <a className="btn btn--ghost btn--sm" href={fileUrl} download="sync-chirp.wav">
             Download it
           </a>
         ) : (
-          <button type="button" className="btn btn--ghost btn--sm" aria-disabled={state === 'loading'} onClick={() => state !== 'loading' && void ensure()}>
+          <button type="button" className="btn btn--ghost btn--sm" aria-disabled={loading} onClick={() => void fetchFile()}>
             Get the file
           </button>
         )}
       </div>
       <p className="sr-only" role="status">
-        {state === 'loading' ? 'Loading the sync sound.' : state === 'playing' ? 'Playing the sync sound.' : ''}
+        {loading ? 'Loading the sync sound.' : playing ? 'Playing the sync sound.' : ''}
       </p>
       <p className="rsettings__hint">
-        Start every camera, then play this once from one speaker in the middle of the space. Keep it about the same
-        distance from each camera.
+        Start every camera, then play this once from one speaker in the middle of the space, about the same distance
+        from each camera. When rendering, choose Chirp as the sync signal under More settings.
       </p>
       {problem && (
         <p role="alert" style={{ color: 'var(--pink-strong)', margin: 0 }}>

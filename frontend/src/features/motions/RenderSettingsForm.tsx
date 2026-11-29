@@ -13,7 +13,6 @@ import {
   type Smoother,
   type SyncSignal,
 } from './renderSettings'
-import { SyncSound } from './SyncSound'
 import './renderPanels.css'
 
 /**
@@ -103,7 +102,14 @@ export function RenderSettingsForm({
               ))}
             </select>
           </label>
-          {form.syncSignal === 'chirp' && <SyncSound />}
+          {/* the sound itself is played from the top bar's Sync sound button, before filming (Gianni, 2026-11-29:
+              "It cannot sit inside a settings tab") */}
+          {form.syncSignal === 'chirp' && (
+            <p className="rsettings__hint">
+              The render listens for the chirp from the speaker button in the top bar. Play it once while every camera
+              records.
+            </p>
+          )}
 
           <label className="field">
             <span className="field__label">{sound === 'chirp' ? 'Chirp' : 'Clap'} loudness</span>

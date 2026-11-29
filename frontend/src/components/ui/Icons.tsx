@@ -23,6 +23,15 @@ export const HelpIcon = ({ size = 22 }: IconProps) => (
   </svg>
 )
 
+/** A speaker with sound waves: the sync sound (top bar) */
+export const SpeakerIcon = ({ size = 22 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+    <path d="M15.5 9a4.2 4.2 0 010 6" />
+    <path d="M18 6.5a7.6 7.6 0 010 11" />
+  </svg>
+)
+
 export const GearIcon = ({ size = 22 }: IconProps) => (
   <svg {...base(size)}>
     <circle cx="12" cy="12" r="3.2" />

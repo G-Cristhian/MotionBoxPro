@@ -457,3 +457,8 @@
   font-size: calc(12px * var(--font-scale));
   color: var(--muted);
 }
+
+/* the Sync sound panel: room for its two buttons and its instructions */
+.topnav__menu--wide {
+  width: min(340px, calc(100vw - 24px));
+}
