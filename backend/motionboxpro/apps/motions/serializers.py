@@ -7,6 +7,8 @@ from motionboxpro.apps.projects.models import Project, ProjectMotion
 from motionboxpro.apps.recordings.models import Recording
 
 from .models import Motion, MotionRecording, MotionVersion
+from .render_settings import RenderSettingsSerializer, normalised
+from .website_words import website_words
 from .rendering import ERROR_LIMIT, LOG_TAIL_WINDOW, cap, fail_stale_renders, log_tail, path_replacements, remove_paths
 
 # Camera slots run 0 to 3, so a motion has at most four cameras (see MotionRecording.camera_slot)
@@ -154,7 +156,8 @@ class MotionSerializer(serializers.ModelSerializer):
                 if replacements is None:
                     replacements = path_replacements(v)
                 # renders saved before paths were removed (rendering.py) are cleaned here too
-                error = cap(remove_paths(v.error, replacements), ERROR_LIMIT)
+                # and the pipeline's command-line advice in website words (website_words.py)
+                error = cap(website_words(remove_paths(v.error, replacements)), ERROR_LIMIT)
                 if with_tail:
                     tail = log_tail(v.log_end or "", replacements)
             result.append(
@@ -164,7 +167,17 @@ class MotionSerializer(serializers.ModelSerializer):
                     "source": v.source,
                     "label": v.label,
                     "pose_model": v.pose_model,
+                    # what "More settings" chose (render_settings.py); the defaults for older renders
+                    "settings": normalised(v.settings),
+                    # the performer height the render used (fix plan item 8: a rerun uses the current one)
+                    "height_m": v.height_m,
                     "status": v.status,
+                    # how far a render has got, live while it runs and kept after (rendering._beat)
+                    "stage": v.stage,
+                    "stage_label": v.get_stage_display() if v.stage else None,
+                    "progress": v.progress,
+                    # Cancel was pressed; a running render stops within a few seconds (rendering.cancel_render)
+                    "cancel_requested": v.cancel_requested_at is not None,
                     "error": error,
                     "log_tail": tail,
                     "fps": v.fps,
@@ -232,6 +245,37 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
         return motion
 
 
+class CameraOrderSerializer(serializers.Serializer):
+    """
+    The order of a motion's cameras (SPEC-wave2.md item 5): the recordings it uses, each once, first the reference
+    camera. Only while the motion has no renders, like its recordings. Slots become 0, 1, 2… in that order, so gaps
+    left by a camera that was taken out close up. The motion is the instance.
+    """
+
+    recordings = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=MAX_CAMERAS)
+
+    def validate_recordings(self, uuids):
+        motion = self.context["motion"]
+        if motion.versions.exists():
+            raise serializers.ValidationError("This motion already has versions, so its camera order is locked.")
+        links = {link.recording.uuid: link for link in motion.motion_recordings.select_related("recording")}
+        if len(set(uuids)) != len(uuids) or set(uuids) != set(links):
+            raise serializers.ValidationError("Give each of this motion's recordings once, in the new order.")
+        return [links[u] for u in uuids]
+
+    def update(self, motion, validated_data):
+        links = validated_data["recordings"]
+        with transaction.atomic():
+            # two steps, so no two cameras share a slot on the way (unique per motion)
+            for i, link in enumerate(links):
+                link.camera_slot = 100 + i
+                link.save(update_fields=["camera_slot"])
+            for i, link in enumerate(links):
+                link.camera_slot = i
+                link.save(update_fields=["camera_slot"])
+        return motion
+
+
 class MotionProjectAddSerializer(serializers.Serializer):
     """Puts a motion into one of the logged-in user's projects. The motion comes from the view."""
 
@@ -266,10 +310,17 @@ class StartRenderingSerializer(serializers.Serializer):
     """
 
     pose_model = serializers.ChoiceField(choices=MotionVersion.PoseModel.choices, default=MotionVersion.PoseModel.MEDIAPIPE)
+    # "More settings" (render_settings.py); left out, the defaults
+    settings = serializers.DictField(required=False, default=dict)
 
     def validate(self, attrs):
         motion = self.context["motion"]
         links = list(motion.motion_recordings.select_related("recording__performer").order_by("camera_slot"))
+
+        checked = RenderSettingsSerializer(data=attrs.get("settings") or {}, context={**self.context, "cameras": len(links)})
+        if not checked.is_valid():
+            raise serializers.ValidationError({"settings": checked.errors})
+        attrs["settings"] = dict(checked.validated_data)
 
         if len(links) < MIN_CAMERAS:
             raise serializers.ValidationError(f"Add at least {MIN_CAMERAS} recordings to the motion before rendering.")
@@ -301,13 +352,18 @@ class StartRenderingSerializer(serializers.Serializer):
         motion = self.context["motion"]
         # no transaction of its own: StartRenderingView runs the checks and this inside one, holding the
         # user's lock, so no other start can take the same number in between
-        last = motion.versions.aggregate(last=Max("number"))["last"] or 0
+        # never a number given before, deleted versions included (Motion.last_version_number); the highest
+        # existing number counts too, for versions made before the motion remembered it
+        last = max(motion.last_version_number, motion.versions.aggregate(last=Max("number"))["last"] or 0)
+        motion.last_version_number = last + 1
+        motion.save(update_fields=["last_version_number"])
 
         return MotionVersion.objects.create(
             motion=motion,
             number=last + 1,
             source=MotionVersion.Source.PIPELINE,
             pose_model=validated_data["pose_model"],
+            settings=validated_data["settings"],
             height_m=validated_data["height_m"],
             status=MotionVersion.Status.QUEUED,
             # in line until start_next_renders gives it a slot, which it does at once when one is free

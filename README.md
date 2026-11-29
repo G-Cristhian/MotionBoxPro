@@ -13,7 +13,7 @@ debian@debian:~$ sudo apt install libpq-dev          # PostgreSQL client/build l
 debian@debian:~$ sudo apt install nginx
 debian@debian:~$ sudo apt install python3-certbot-nginx libaugeas0
 debian@debian:~$ sudo apt install postgresql         # PostgreSQL
-debian@debian:~$ sudo apt install libegl1            # On Linux without a desktop, MediaPipe also needs `libegl1`
+debian@debian:~$ sudo apt install libegl1 libgles2 libgl1   # On Linux without a desktop, MediaPipe needs all three, or every render fails at "Detecting joints" (libGLESv2.so.2)
 ```
 
 ### System Packages (macOS)

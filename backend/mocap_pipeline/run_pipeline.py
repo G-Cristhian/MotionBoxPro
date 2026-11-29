@@ -22,6 +22,7 @@ backends (api.py, motionboxpro) call run() rather than repeat this logic.
 from __future__ import annotations
 import argparse
 import errno
+import json
 import multiprocessing
 import os
 import socket
@@ -34,7 +35,7 @@ import numpy as np
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from . import config, io, metrics
+from . import config, io, metrics, quality
 from .stage1_keypoints import detect
 from .stage1_keypoints.backends import (BACKENDS, DEFAULT_BACKEND, RTMPOSE_DEVICES, RTMPOSE_MODES,
                                         check_rtmpose_device, joints_provided, prefetch_rtmpose_models,
@@ -184,6 +185,22 @@ def _is_default_model(model_now: dict, model_default: dict | None) -> bool:
     if model_default is None:
         return model_now.get("name") == Path(default_model_path()).name
     return model_now == model_default
+
+
+def _note_partial_read(marker: Path, camera_id: str) -> None:
+    """Adds a camera whose saved joints held only part of its video to the marker file (_partial_reads)."""
+    cameras = _partial_reads(marker)
+    if camera_id not in cameras:
+        marker.write_text(json.dumps(sorted(cameras + [camera_id])))
+
+
+def _partial_reads(marker: Path) -> list[str]:
+    """The cameras re-detected because an earlier read stopped partway, since the calibration was last solved."""
+    try:
+        cameras = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(c) for c in cameras] if isinstance(cameras, list) else []
 
 
 def _stop_if_videos_changed(video_paths, ids, videos_now: dict, step: str) -> None:
@@ -403,6 +420,7 @@ def run(
     rtmpose_device: str = "cpu",
     rtmpose_detect_every: int = config.RTMPOSE_DETECT_EVERY,
     sync_signal: str = "clap",
+    roll: str | None = None,
 ) -> None:
     """
     Runs every stage in order. With resume=True a stage whose file (io.stage_paths)
@@ -425,6 +443,9 @@ def run(
     many videos stage 1 detects at once, each in its own process (0 picks a
     number, see detect_jobs); a video that fails is reported with the others
     once every video has been tried, and the successful ones keep their files.
+    roll is how stage 3 chooses the twist of arms and legs ("smooth" or
+    "per-frame", rotations.ROLL_METHODS; config.ROLL when None); the metrics
+    record which.
 
     Every run writes <out>.metrics.json and <out>.log next to the output
     (metrics.py), also when it fails or stops early.
@@ -441,6 +462,10 @@ def run(
         raise ValueError(f"detector must be one of {tuple(BACKENDS)}, got {detector!r}")
     if rtmpose_mode not in RTMPOSE_MODES:
         raise ValueError(f"rtmpose_mode must be one of {RTMPOSE_MODES}, got {rtmpose_mode!r}")
+    # checked here, not only in stage 3, so a typo fails before detection's minutes of work
+    roll = config.ROLL if roll is None else roll
+    if roll not in rotations.ROLL_METHODS:
+        raise ValueError(f"roll must be one of {rotations.ROLL_METHODS}, got {roll!r}")
     if rtmpose_device not in RTMPOSE_DEVICES:
         raise ValueError(f"rtmpose_device must be one of {RTMPOSE_DEVICES}, got {rtmpose_device!r}")
     if not isinstance(rtmpose_detect_every, int) or rtmpose_detect_every < 1:
@@ -464,6 +489,7 @@ def run(
         detector=detector,
         detector_options=options or None,
         smoother=smoother,
+        roll=roll,
         performer_height_m=performer_height_m,
         resume=resume,
         stop_after=stop_after,
@@ -491,6 +517,7 @@ def run(
                 jobs,
                 options,
                 sync_signal,
+                roll,
             )
     except BaseException as e:
         metrics.finish("failed", f"{type(e).__name__}: {e}")
@@ -606,6 +633,7 @@ def _run_stages(
     jobs,
     options=None,
     sync_signal="clap",
+    roll=None,
 ) -> str | None:
     """The stages in order; returns the stage name if stop_after ended the run early."""
     n = len(video_paths)
@@ -625,6 +653,10 @@ def _run_stages(
     # own process; every one is attempted, and the failures are reported together.
     keypoints: list = [None] * n
     todo = []
+    redetected_short = []     # cameras whose saved joints held only part of the video
+    # kept beside the output until the calibration is solved again, so the warning that the calibration may come
+    # from a partial run reaches every later run, also one that stops before calibration (scan of 2026-11-28, 2)
+    partial_marker = Path(out_path).with_suffix(".partial-read.json")
     options = options or {}
     settings = detector_settings(options)
     model_now = _model_record(detector, model_path)
@@ -671,13 +703,37 @@ def _run_stages(
                     f"the default one, detecting again"
                 )
             else:
-                print(f"Using saved joints for {video} ({kp_path.name})")
-                saved.camera_id = cid
-                keypoints[i] = saved
-                kp_checksums[cid] = saved_checksum
-                # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
-                kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
-                continue
+                # a file saved before detection checked for a read that stopped
+                # partway can hold only part of the video: check it against the
+                # video's length, and do not trust it when the video cannot be opened
+                held_s = saved.timestamps[-1] + 1.0 / saved.fps if len(saved.timestamps) else 0.0
+                try:
+                    length_s = detect.video_duration(video)
+                except detect.UnreadableVideoError as e:
+                    print(f"{video} could not be opened to check {kp_path.name} against it ({e}), "
+                          f"detecting again")
+                else:
+                    # a file with no frames is never reused; one with frames is checked when the length is known
+                    if not len(saved.timestamps) or (length_s and detect.read_is_short(
+                            video, saved.timestamps[-1], length_s, saved.fps, len(saved.timestamps))):
+                        print(
+                            f"{kp_path.name} holds only {held_s:.1f} s of the "
+                            f"{f'{length_s:.1f} s' if length_s else 'whole'} in {video} (an earlier read stopped "
+                            f"partway), detecting again; "
+                            f"if {Path(calibration_path).name} was made from that run, add --recalibrate (with --height-m)"
+                        )
+                        redetected_short.append(cid)
+                        _note_partial_read(partial_marker, cid)
+                    else:
+                        unchecked = ("" if length_s else
+                                     " (not checked for a cut-off read: the video states no length)")
+                        print(f"Using saved joints for {video} ({kp_path.name}){unchecked}")
+                        saved.camera_id = cid
+                        keypoints[i] = saved
+                        kp_checksums[cid] = saved_checksum
+                        # in the form video_fingerprint gives (a hand-edited file may hold the numbers as text)
+                        kp_videos[cid] = {"size": int(fingerprint["size"]), "mtime_ns": int(fingerprint["mtime_ns"])}
+                        continue
         kp_videos[cid] = io.video_fingerprint(video)
         todo.append(
             (video, cid, kp_path, {**kp_videos[cid], "detector": detector,
@@ -685,6 +741,8 @@ def _run_stages(
                                    **({"model": model_now} if model_now else {})})
         )
 
+    if redetected_short:
+        metrics.record("stage1.redetected_short", redetected_short)
     if todo:
         at_once = detect_jobs(len(todo), jobs)
         for video, cid, _, _ in todo:
@@ -712,8 +770,16 @@ def _run_stages(
                 f"Detection failed for {names[cid]}: {error}"
                 for cid, error in failures.items()
             ]
-            saved = len(todo) - len(failures)
-            if detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
+            # every camera counts, including those whose saved joints were reused
+            saved = n - len(failures)
+            kept = f"The other {saved} video(s)' joints are saved next to the output. " if saved else ""
+            if all(e.startswith(f"{detect.IncompleteVideoError.__name__}:") for e in failures.values()):
+                advice = (
+                    kept + "Every failed video stopped partway through being read: if it was uploaded, "
+                    "upload it again; if it is on a drive or network share, check that it stays connected "
+                    "(or copy the videos to this computer), then rerun with --resume."
+                )
+            elif detector == "rtmpose" and all(_looks_like_broken_model(e) for e in failures.values()):
                 # also for one video (a --resume run): rtmlib trusts any model file already in its
                 # cache, so a damaged one keeps failing every run until it is deleted
                 advice = ("RTMPose's model file could not be loaded or is the wrong model, so a file in "
@@ -741,7 +807,7 @@ def _run_stages(
             else:
                 advice = "Check the files (are they videos the computer can play?)."
             lines.append(
-                f"Detection failed for {len(failures)} of {len(todo)} video(s): "
+                f"Detection failed for {len(failures)} of {n} video(s): "
                 f"{', '.join(names[c] for c in failures)}. " + advice
             )
             raise SystemExit("\n".join(lines))
@@ -869,6 +935,13 @@ def _run_stages(
     calib_path = Path(calibration_path)
     if calib_path.exists() and not recalibrate:
         print(f"Using existing calibration {calib_path}")
+        short_before = _partial_reads(partial_marker)
+        if short_before:
+            print(
+                f"Warning: {calib_path.name} was not remade, but the saved joints of "
+                f"{', '.join(short_before)} held only part of the video and were detected "
+                f"again. If {calib_path.name} was made from that earlier run, rerun with --recalibrate (and --height-m)."
+            )
         rig, calib_checksum = io.load_rig(str(calib_path), with_checksum=True)
         metrics.record("calibrate.reused_file", str(calib_path))
 
@@ -890,6 +963,8 @@ def _run_stages(
             rig = scale_floor.make_metric(rig, rough_pose, performer_height_m)
         _stop_if_videos_changed(video_paths, ids, videos_now, "calibration")
         calib_checksum = io.save_rig(rig, str(calib_path))
+        # solved from complete joints now: the warning about an earlier partial read no longer applies
+        partial_marker.unlink(missing_ok=True)
 
         print(f"Saved calibration to {calib_path}")
 
@@ -897,6 +972,8 @@ def _run_stages(
     # a reused file is checked too: its errors are saved with it (None: a file without them, unknown)
     warning = calibration_warning(rig, max_error_px)
     metrics.record("calibrate.over_max_error", (warning is not None) if rig.reprojection_error_px else None)
+    # the limit it was judged by, so a page that shows the warning later shows the same number (issue #191)
+    metrics.record("calibrate.max_error_px", float(max_error_px))
     if warning:
         print(warning, flush=True)
     metrics.record("calibrate.camera_types", dict(zip(ids, types)))
@@ -938,6 +1015,7 @@ def _run_stages(
     if _stop("triangulate", stop_after):
         return "triangulate"
 
+    raw_pose = pose
     if smoothing:
         with metrics.time("smooth"):
             pose = smooth.smooth(smooth.fill_gaps(pose), smoother)
@@ -946,26 +1024,83 @@ def _run_stages(
     io.save_pose3d_json(pose, out_path, sync_result.common_timestamps)
     print(f"Saved {len(pose.points)} frames of 3D joints to {out_path}")
 
+    # Per-frame joint quality for the website's results view. A pose.npz saved before
+    # triangulation kept each camera's error has it rebuilt (an approximation, see quality.py).
+    # Optional: the take goes on without it rather than fail.
+    skipped = quality.write(str(paths["quality"]), raw_pose, pose, keypoints, rig)
+    metrics.record("quality.skipped", skipped)
+    if skipped:
+        print(f"Per-frame joint quality not written: {skipped}")
+    else:
+        print(f"Saved per-frame joint quality to {paths['quality']}")
+        # the whole-take table's numbers, kept where Django already stores metrics (quality.py, summary)
+        metrics.record("quality.summary", quality.summary_from_file(str(paths["quality"])))
+
     # Stage 3: skeleton rig file (.bvh next to the JSON, same name).
     if bvh:
         bvh_path = Path(out_path).with_suffix(".bvh")
         with metrics.time("rig"):
-            export_bvh(pose, str(bvh_path))
+            export_bvh(pose, str(bvh_path), roll=roll, pose_model=detector)
         print(f"Saved skeleton animation to {bvh_path}")
     return None
 
 
-def export_bvh(pose, bvh_path: str) -> None:
-    """Stage 3: Pose3D -> H36M skeleton with fixed bone lengths -> joint rotations -> .bvh."""
-    rig_positions = skeleton.rig_joint_positions(pose)
+def export_bvh(pose, bvh_path: str, roll: str | None = None, pose_model: str | None = None) -> None:
+    """
+    Stage 3: Pose3D -> H36M skeleton with fixed bone lengths -> joint rotations -> .bvh.
+    roll is how limb twist is chosen (rotations.ROLL_METHODS; config.ROLL when None).
+    pose_model is the stage 1 detector that made the pose, if known; it only
+    names the cause in the log when the take has no hand points.
+    """
+    roll = config.ROLL if roll is None else roll
+    rig = rotations.solve_rig(pose, roll=roll)
+    rig_positions, offsets, root_positions = rig.positions, rig.offsets, rig.root
+    local_rotations, unsolved, copied = rig.local, rig.unsolved, rig.copied
     metrics.record(
         "rig.bone_lengths",
         metrics.bone_length_summary(rig_positions, RIG_JOINTS, RIG_PARENTS),
     )
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_positions))
-    root_positions, local_rotations, unsolved = rotations.solve_rotations(rig_positions, offsets)
+    metrics.record("rig.roll", roll)
     rotating = [n for n in RIG_JOINTS if n not in RIG_END_SITES]
     per_joint = {n: int(c) for n, c in zip(rotating, unsolved.sum(axis=0))}
+    measured_from_details = {}
+    for i, n in enumerate(rotating):
+        if n not in rotations.DETAIL_RULES:
+            continue
+        c, u = copied[:, i], unsolved[:, i]
+        # frames with the points back but still fading out of the copied pose
+        fading = ~c & ~u & (rotations.fade_weights(c) > 0)
+        measured_from_details[n] = {"measured": int((~c & ~u & ~fading).sum()), "copied": int(c.sum()),
+                                    "fading": int(fading.sum())}
+    metrics.record("rig.feet_and_hands", {n: c for n, c in measured_from_details.items() if n != "Head"})
+    metrics.record("rig.head", measured_from_details["Head"])
+    hand_points = any(measured_from_details[n]["measured"] for n in rotations.HAND_RULES)
+    metrics.record("rig.hand_points", hand_points)
+    # palm readings too narrow to trust (rotations.palm_mask): the twist is kept from the last good one
+    details = skeleton.detail_points(pose)
+    ignored = {}
+    for side in ("Left", "Right"):
+        index, pinky = details.get(side + "Index"), details.get(side + "Pinky")
+        if index is None or pinky is None:
+            continue
+        width = np.linalg.norm(index - pinky, axis=1)
+        ignored[side] = int((np.isfinite(width) & ~rotations.palm_mask(width)).sum())
+    metrics.record("rig.palm_ignored_frames", ignored)
+    for side, n in ignored.items():
+        if n:
+            print(f"{side} hand: {n} of {len(copied)} frames had the index and pinky points too close "
+                  "together to trust the palm's direction; its last good twist is kept there")
+    if not hand_points:
+        model_lacks_hands = pose_model is not None and "LEFT_INDEX" not in joints_provided(pose_model)
+        cause = f"The {pose_model} pose model has no hand points" if model_lacks_hands else \
+            "No hand points were found in this take"
+        advice = " MediaPipe measures them." if model_lacks_hands else ""
+        print(f"{cause}, so the hands follow the forearms in the skeleton file "
+              f"(no wrist bend or palm turn).{advice}")
+    for n, c in measured_from_details.items():
+        if c["copied"] and (hand_points or n not in rotations.HAND_RULES):
+            print(f"{n}: {c['copied']} of {len(copied)} frames had no usable points to measure it "
+                  "and copy the rotation of the bone above, fading into it and out of it")
     held = int(unsolved.any(axis=1).sum())
     metrics.record("rig.unsolved_frames", held)
     metrics.record("rig.unsolved_frames_per_joint", per_joint)
@@ -1126,6 +1261,16 @@ def main() -> None:
         help="Skip the skeleton animation (.bvh written next to the --out JSON).",
     )
     parser.add_argument(
+        "--roll",
+        choices=list(rotations.ROLL_METHODS),
+        default=config.ROLL,
+        help=f"How the skeleton file twists the arms and legs about their bones (default: {config.ROLL}). "
+        "smooth: carry the twist forward and ease it toward the natural one, so it never flips. "
+        "per-frame: the natural twist of each frame alone, with no memory of earlier frames; "
+        "where MediaPipe sees the hand, the forearm and hand take the palm's twist at once, "
+        "noise included.",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="Reuse the stage files saved next to --out from an earlier run (joints, clap "
@@ -1170,6 +1315,7 @@ def main() -> None:
         rtmpose_device=args.rtmpose_device,
         rtmpose_detect_every=args.rtmpose_detect_every,
         sync_signal=args.sync_signal,
+        roll=args.roll,
     )
 
 

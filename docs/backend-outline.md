@@ -178,20 +178,25 @@ No functions, only named lists and dictionaries that every step imports.
 - **`CALIBRATION_JOINTS`**: the 12 landmarks stable enough to calibrate from:
   shoulders, elbows, wrists, hips, knees, ankles. Face and finger points jitter
   too much.
-- **`RIG_JOINT_SOURCES`**: how each of the 17 skeleton joints is built from the
+- **`RIG_JOINT_SOURCES`**: how each of the 18 skeleton joints is built from the
   33 landmarks. A list means "average these landmarks". A dictionary means "a
   weighted sum with these weights". The skeleton is the 17-joint one from the
-  Human3.6M research dataset, as used by the video2bvh project. Three joints
-  the detector does not have are approximated: Spine is halfway between the
-  hip centre and the shoulder centre, Neck is halfway between the shoulder
-  centre and the ear centre, and Head is the ear centre raised along the
-  shoulders-to-ears line by two thirds of that distance.
+  Human3.6M research dataset, as used by the video2bvh project, with the head
+  made a rotating joint. Joints the detector does not have are approximated:
+  Spine is halfway between the hip centre and the shoulder centre, Neck is
+  halfway between the shoulder centre and the ear centre, Head is the ear
+  centre (where the head turns), and HeadTop is the ear centre raised along
+  the shoulders-to-ears line by two thirds of that distance.
+- **`RIG_DETAIL_SOURCES`**: landmarks stage 3 reads beyond the skeleton joints
+  to rotate the feet (heel, toe), hands (index, pinky, their centre as the
+  knuckles) and head (nose, ears). Unlike skeleton joints they are not filled
+  where missing; such frames copy the bone above.
 - **`RIG_PARENTS`**: each skeleton joint's parent. Hip is the root with no
   parent. The order matters: a parent always comes before its children, which
   is what the animation file format needs.
-- **`RIG_JOINTS`**: the 17 names in that order.
+- **`RIG_JOINTS`**: the 18 names in that order.
 - **`RIG_END_SITES`**: skeleton joints written as an "end site" in the file, a
-  position with no rotation of its own. Only Head.
+  position with no rotation of its own. Only HeadTop, the top of the skull.
 
 ### `mocap_pipeline/config.py`: every tunable number
 
@@ -795,6 +800,81 @@ once.
   6. The number of contributing cameras per point goes into `num_views`, with
      failed points set to 0.
 
+### `mocap_pipeline/stage2_reconstruct/weighted_triangulation.py`
+
+Not used by the pipeline. It exists for the decision D-004 experiment
+(`tests/evaluate_triangulation_weighting.py`): should a camera's view count
+more when the detector is more confident? `triangulate.py` keeps the method
+above until that is decided. numpy only, no aniposelib.
+
+- **`Options`**. Switches: weights from confidence (none, the score, or the
+  score squared), the drop-the-worst-view loop from step 3 above, robust
+  reweighting (Huber or Cauchy, a few rounds, with a separate weight for
+  each camera's x and y equation; threshold 1.345 times each camera's noise
+  estimate or a fixed number of pixels), and the depth correction that
+  compares cameras in pixels (Hartley and Sturm). The noise estimate uses
+  only joints seen by 3 or more cameras, and divides each residual of a
+  first fit in pixels by sqrt(1 - its leverage), which corrects for what the
+  fit absorbed of it, phone by phone; with no such joints (two phones)
+  robust reweighting is skipped, the `Result` says so and the report marks
+  C and D "not reweighted". Joints whose sight lines are under 5 degrees
+  apart (phones almost in one place) are left out of the estimate. When a
+  joint's views have uneven noise, the estimate reads high (it follows the
+  average noise across the joint's views), so the report prints it next to
+  each phone's true noise and reruns C and D with the true noise
+  (`noise_px`, a given noise per camera). Every option keeps the 0.5 confidence gate (a view with no score
+  is kept, as in step 3), the two-camera rule and the final 15-pixel
+  check.
+- **`ARMS`**: the four versions compared. A is today's method, B weights by
+  confidence, C reweights robustly instead of dropping views, D does both.
+  **`SIDE_CHECKS`**: settings checks for the report.
+- **`dlt(points, cameras, weights)`**. The direct linear transform in
+  normalised image coordinates, as aniposelib does it, with each camera's
+  two equations multiplied by its weight.
+- **`triangulate_points(points, confidence, cameras, options)`**. One whole
+  take at once. Returns a `Result`: the 3D points, views used, the gate,
+  each view's weights (per axis too) and pixel error, the noise estimate and
+  threshold per camera, whether robust reweighting was skipped, and the
+  views dropped.
+- **`triangulate_sequence_weighted(keypoints, rig, options)`**. The same call
+  shape as `triangulate_sequence`, returning the `Pose3D` and the `Result`.
+  With option A it gives `triangulate_sequence`'s points to well under a
+  micrometre (checked in `tests/test_weighted_triangulation.py`).
+
+### `mocap_pipeline/compare_triangulation.py`: today's method against C on a real take
+
+Not used by the pipeline either. The desktop tester's "Compare triangulation
+methods" button runs it on a finished take (D-004), as
+`python -m mocap_pipeline.compare_triangulation --out <run>/out3d.json
+--calibration <run>/calibration.json --smoother <the run's>`. It reads the
+run's saved joints, clap times and calibration, lines the joints up as step
+2a does, triangulates with A and C from `weighted_triangulation.py`, and
+writes `out3d.triangulation_comparison.json` next to the output; nothing the
+run wrote changes.
+
+- **`compare(out_path, calibration_path, smoother)`**. A real take has no
+  true 3D, so it scores consistency, lower being better: the pixel error
+  when one phone at a time is hidden and the 3D from the others is drawn
+  into it (only where both methods have a point; needs 3 or more phones;
+  with 3 it tests only C's depth correction, since two phones leave C
+  nothing to vote with); jitter before smoothing, on the joint-frames both
+  methods have; and bone length spread after the run's smoothing and rig
+  steps, on the frames where every joint the rig uses was measured by both
+  (frames drawn across a long gap are left out, because the fill itself
+  changes bone lengths). Joints missing is reported for information, with
+  how many joint-frames C adds and drops. Each scored row gets C minus A
+  with the middle 95% of a block bootstrap (1-second blocks, 1000 draws,
+  at least 10 blocks) and a verdict: better or worse only when the range is
+  on one side of zero and the difference is at least 3% (the experiment's
+  bar), "slightly" when it is one-sided but smaller, otherwise unclear.
+  `run_numbers` keeps A's numbers exactly as the run computes them.
+- **`load_run(out_path, calibration_path)`** and **`check_run_matches`**.
+  The saved files, checked: a missing, damaged or mismatched file, a last
+  run that did not finish, or a calibration whose cameras are not the
+  run's videos in the run's order stops it with a plain message (the last
+  two say to recalibrate). A record written on Windows reads the same on
+  Linux and macOS; a record that is not the pipeline's is skipped.
+
 ---
 
 ## 8. Step 2c, clean-up: filling gaps and smoothing
@@ -840,22 +920,31 @@ landmark names, and the maths vectorised over all frames at once.
   from its parent in the rest pose, a T-pose: spine and head up, arms out
   sideways, legs down. **`END_SITE_DIRECTIONS`**: the stub added after each
   ankle and wrist (the foot pointing forward, the hand along the forearm),
-  0.4 times the joint's own bone length.
+  0.4 times the joint's own bone length unless measured. **`END_SITE_POINTS`**:
+  the two points whose median distance measures each stub (ankle to toe,
+  wrist to knuckles); `rotations.solve_rig` then aims the foot's stub at the
+  toe in the ankle's own frame (`end_site_in_joint_frame`).
 - **`_fill_missing(positions)`**. Frames where a skeleton joint is missing are
   filled by a straight line from the nearest frames that have it, or copied
   from the nearest frame at the start or end. A joint never seen in the whole
   take raises an error, because no skeleton can be built.
 - **`rig_joint_positions(pose)`**. Build the 17 skeleton joints from the 33
   landmarks using the sources table in `joints.py` (average or weighted sum),
-  then fill missing frames. Returns an array with no NaN, shape (frames, 17, 3).
-- **`bone_lengths(rig_positions)`**. For each joint with a parent, the median
-  over all frames of its distance to the parent. Left and right versions of a
-  bone are averaged so the skeleton is symmetric. Returns a dictionary from
-  joint name to length in metres.
+  then fill missing frames. Returns an array with no NaN, shape (frames, 18, 3).
+- **`detail_points(pose)`**. The detail landmarks, not filled: NaN where missing.
+- **`bone_lengths(rig_positions, details=None)`**. For each joint with a
+  parent, the median over all frames of its distance to the parent. Left and
+  right versions of a bone are averaged so the skeleton is symmetric. With
+  details, also the measured foot and hand stubs as `<joint>EndSite`. Returns
+  a dictionary from name to length in metres.
 - **`rest_pose_offsets(lengths)`**. The T-pose the file declares: each joint's
   offset from its parent is its rest direction times its bone length. End
   sites after the ankles and wrists are added under the name
   `<joint>EndSite`.
+- **`end_site_in_joint_frame(joint_world, vectors, length, frames)`**. An end
+  site fixed to its joint but not along its rest direction: the average
+  direction of the vectors seen from the joint's own frame, times the length.
+  Used for the top of the skull, which turns with the head.
 
 ### `mocap_pipeline/stage3_rig/rotations.py`: positions into joint rotations
 
@@ -864,10 +953,31 @@ parent, plus where the root is. Positions alone do not say how a limb is
 twisted, so each joint's orientation is built from two directions measured in
 the pose.
 
-- **`FRAME_RULES`**: for each rotating joint, which measured direction is its
+- **`FRAME_RULES`**: for each torso joint, which measured direction is its
   primary axis and which is its secondary. For example the hips' x axis is
   the line from the right hip to the left hip and their y axis is the line up
   the spine.
+- **`LIMB_RULES`**: for the upper arms, forearms, thighs and shins, the axis
+  that follows the bone. Their twist comes from the roll method
+  (`ROLL_METHODS`, `config.ROLL`): "smooth" carries the previous frame's twist
+  forward in world coordinates and eases it 15% a frame toward the natural
+  twist; "per-frame" uses the natural twist, the smallest turn from the T-pose
+  direction in the parent's frame. Carrying the smooth twist in the world keeps
+  the torso's jittery measured orientation out of the arms; the cost is that a
+  limb held still on a spinning body trails the spin and catches up after it
+  stops (decision of 2026-11-26). The old rule (twist from body up or the hip line) flipped by up to
+  180 degrees as an arm passed straight down (issue #88).
+- **`DETAIL_RULES`**: the ankles (heel to toe, shin up), wrists (wrist to
+  knuckles, pinky to index) and head (ear line, nose forward), from the detail
+  landmarks; a frame without them copies the parent, faded in and out over
+  `config.DETAIL_FADE_FRAMES` (**`_fade_to_parent`**). The wrists (**`HAND_RULES`**)
+  are solved like limbs: the hand's direction exactly, its twist from the palm.
+  **`PALM_RULES`**: the forearm takes its twist from the palm where it is
+  seen ("smooth" eases toward it by `config.PALM_PULL` a frame and keeps it
+  through frames without a usable palm, since MediaPipe's hand points are
+  noisy); palm readings narrower than `config.PALM_MIN_WIDTH` of the median
+  are ignored, and so are readings under `config.PALM_MIN_WIDTH_M` (**`palm_mask`**;
+  **`fade_weights`** gives the fade, also used for the metrics).
 - **`_normalize(v)`**. Vectors scaled to length 1, safely.
 - **`_frame_from_axes(primary_axis, primary, secondary_axis, secondary, fallback)`**.
   Build a rotation matrix per frame whose chosen axis points exactly along the
@@ -878,15 +988,20 @@ the pose.
   used as the secondary instead.
 - **`_hold(matrices, solved)`**. Replaces every frame that was not solved by
   the last solved frame before it, or by the identity when there is none.
-- **`solve_rotations(rig_positions, rest_offsets)`**. The whole step.
+- **`bone_rotation(rest_direction, current_direction)`**. The smallest rotation
+  taking one unit vector onto another, by Rodrigues' formula: the axis is
+  their cross product, the angle comes from their dot product. Handles the
+  parallel and opposite cases.
+- **`solve_rotations(rig_positions, rest_offsets, roll, pull, details)`**. The whole step.
   1. Measure the body's up (thorax to neck), left (right shoulder to left
      shoulder) and forward (their cross product) directions per frame.
   2. For every joint with a rule, build its world orientation from the rule's
      two directions, using the body forward or up direction as the fallback,
      except the Spine and the Neck, whose fallback is the shoulder line or the
      hip line (`FALLBACK_SECONDARY`) because their own primary direction is
-     the body's up. Ankles and wrists, whose only child is an end site, copy
-     their parent's.
+     the body's up. Limbs follow `LIMB_RULES` and the roll method; ankles,
+     wrists and the head follow `DETAIL_RULES`, copying their parent where the
+     detail landmarks are missing.
   3. Each joint's local rotation is its parent's world orientation transposed
      times its own world orientation. The root's local rotation is its world
      orientation.
@@ -895,15 +1010,24 @@ the pose.
      degrees of the primary, `PARALLEL_SIN`) keeps that joint's previous local
      rotation, or the rest pose before its first solvable frame (`_hold`).
   Returns the root position per frame (the hip position), the local rotation
-  matrices, shape (frames, 16, 3, 3), for the rotating joints in skeleton
-  order, and a (frames, 16) mask of where step 4 was used. `export_bvh`
-  prints how many frames were held and records them as `rig.unsolved_frames`
-  and `rig.unsolved_frames_per_joint` in the metrics. The T-pose has every joint's orientation equal to the
+  matrices, shape (frames, 17, 3, 3), for the rotating joints in skeleton
+  order, a (frames, 17) mask of where step 4 was used, and a (frames, 17) mask
+  of where a detail joint copied its parent. `export_bvh` prints how many
+  frames were held or copied and records them as `rig.unsolved_frames`,
+  `rig.unsolved_frames_per_joint`, `rig.feet_and_hands` and `rig.head` in the
+  metrics. The T-pose has every joint's orientation equal to the
   identity, which is why a measured orientation can be used directly.
 - **`to_euler_degrees(local_rotations, order)`**. Convert the rotation
   matrices to three Euler angles each, in the channel order the file declares
-  (Z, X, Y), using scipy's rotation class, then unwrap them over time so a
-  joint does not jump by 360 degrees between frames.
+  (Z, X, Y), using scipy's rotation class. Every rotation has two angle
+  sets; each frame takes the one closest to the previous frame, each angle
+  moved by whole turns, so a joint does not jump by 180 or 360 degrees
+  between frames (issue #123 part 2).
+- **`world_rotations(local_rotations)`**. Local rotations to world ones,
+  parents first.
+- **`solve_rig(pose, roll, pull)`**. Stage 3 from a pose to the numbers the
+  file needs: skeleton, detail landmarks, bone lengths, rest offsets,
+  rotations, and the skull top's end site. `export_bvh` uses it.
 
 ### `mocap_pipeline/stage3_rig/bvh_writer.py`: writing the file
 
@@ -1340,7 +1464,24 @@ synthetic videos in which it finds nobody).
 - `conftest.py`: helpers that build small `Keypoints2D`, `SyncResult`,
   `CameraRig` and `Pose3D` objects, and two fake video files.
 - `synthetic_scene.py`: a synthetic performer, cameras and routine with known
-  truth, used to measure the whole of step 2 against the right answer.
+  truth, used to measure the whole of step 2 against the right answer. Its
+  `Noise` can also make the pixel error uneven, give fake detector scores
+  that behave like MediaPipe's or RTMPose's, and swap left and right joints
+  (all off by default), for the D-004 experiment.
+- `test_weighted_triangulation.py`, `evaluate_triangulation_weighting.py`:
+  the D-004 experiment's tests and its script, which compares the four
+  versions in `weighted_triangulation.py` on the synthetic scene, first on
+  the true cameras, then after calibration, and writes a JSON file and a
+  table to `backend/output/d004/`. The table splits the error into clean
+  joints and joints with an outlier or swapped view, and shows how many
+  calibrated scenes each row really used.
+- `test_compare_triangulation.py`: the desktop tester's comparison on a
+  real pipeline run of the synthetic scene (the kept run numbers must equal
+  the run's own), hide-one-phone cases with a known answer, a phone with
+  moderate errors where C must come out ahead, the verdict rule and its 3%
+  bar (including how rarely data with no real difference gets a verdict),
+  frames left out of the bone score, RTMPose's joint set, and the messages
+  for missing, unfinished or mismatched runs.
 - `test_synthetic_pipeline.py`, `test_metrics.py`, `evaluate_synthetic.py`:
   steps 2 and 3 end to end on the synthetic scene (`test_metrics.py` mostly
   tests `metrics.py` itself); the last one is a script that

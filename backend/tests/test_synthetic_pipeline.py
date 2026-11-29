@@ -13,12 +13,12 @@ import numpy as np
 import pytest
 
 from mocap_pipeline import config
-from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS
+from mocap_pipeline.joints import JOINT_INDEX, RIG_JOINTS, RIG_PARENTS
 from mocap_pipeline.stage2_reconstruct import calibrate, scale_floor, smooth, sync, triangulate
 from mocap_pipeline.stage3_rig import bvh_writer, rotations, skeleton
 from tests import bvh_reader
 from tests.synthetic_scene import (PERFORMER_HEIGHT_M, Noise, Routine, Scene, aligned_mpjpe, camera_centre,
-                                   joint_errors, mpjpe, project)
+                                   joint_errors, mpjpe, project, rigid_align)
 
 SHORT = Routine(stand_s=2.0, walk_s=6.0, perform_s=3.0)
 REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
@@ -27,6 +27,11 @@ REALISTIC = Noise(pixel_sigma=1.5, dropout=0.02, outlier=0.005)
 # random generator. Most results here barely move with it, but the narrow baseline's error swings
 # widely (narrow/wide ratio 2.8 to 12 over seeds 0-39); seed 0 gives the median, 5.0.
 CALIBRATION_SEED = 0
+
+# Camera placement against the truth, after rigid alignment: measured 0.2 to 0.3 cm and under
+# 0.03 degrees on 10 November 2026 (seed 0, REALISTIC noise), then about seven times headroom.
+CAMERA_POSITION_TOLERANCE_M = 0.02
+CAMERA_DIRECTION_TOLERANCE_DEG = 1.0
 
 
 def seed_calibration():
@@ -155,6 +160,34 @@ def test_full_stage2_with_realistic_noise(angles):
     assert c0[2] > 0 and abs(np.linalg.norm(c0) - np.linalg.norm(camera_centre(scene.rig().cameras[0]))) < 1.5
 
 
+def test_estimated_cameras_stand_where_the_scene_put_them(tmp_path):
+    """
+    The results view draws the calibrated cameras (view_cameras.py) beside the skeleton. After
+    the same rigid alignment that maps the estimated joints onto the truth, each camera must sit
+    where the scene put it and face the same way (SPEC done check 2).
+    """
+    import json
+    from mocap_pipeline.io import save_rig
+    from mocap_pipeline.view_cameras import cameras_for_view
+
+    scene = Scene(routine=SHORT, noise=REALISTIC)
+    pose, rig = stage2(scene)
+    save_rig(rig, str(tmp_path / "calibration.json"))
+    view = cameras_for_view(json.loads((tmp_path / "calibration.json").read_text()))
+    R, t = rigid_align(pose.points, scene.truth())
+    # every camera of the take is drawn, none dropped
+    assert len(view["cameras"]) == len(scene.rig().cameras) == scene.n_cameras
+    for est, true in zip(view["cameras"], scene.rig().cameras):
+        position = R @ np.asarray(est["position"]) + t
+        forward = R @ np.asarray(est["forward"])
+        true_forward = true.R.T @ np.array([0.0, 0.0, 1.0])
+        miss = np.linalg.norm(position - camera_centre(true))
+        turn = np.degrees(np.arccos(np.clip(forward @ true_forward, -1, 1)))
+        print(f"{est['camera_id']}: {miss * 100:.1f} cm, {turn:.2f} deg")
+        assert miss < CAMERA_POSITION_TOLERANCE_M, est["camera_id"]
+        assert turn < CAMERA_DIRECTION_TOLERANCE_DEG, est["camera_id"]
+
+
 def test_narrow_baseline_is_much_worse_than_the_protocol_arc():
     narrow = Scene(routine=SHORT, angles_deg=(-5, 5), noise=Noise(pixel_sigma=1.5))
     wide = Scene(routine=SHORT, angles_deg=(-35, 35), noise=Noise(pixel_sigma=1.5))
@@ -212,16 +245,15 @@ def test_sync_resamples_mixed_frame_rates_onto_one_clock():
 
 def test_bvh_round_trip_reproduces_the_rig_positions(tmp_path):
     pose = Scene(routine=SHORT).truth_pose()
-    rig_pos = skeleton.rig_joint_positions(pose)
-    offsets = skeleton.rest_pose_offsets(skeleton.bone_lengths(rig_pos))
-    root, local, _ = rotations.solve_rotations(rig_pos, offsets)
+    rig = rotations.solve_rig(pose)
+    rig_pos, offsets, root, local = rig.positions, rig.offsets, rig.root, rig.local
     euler = rotations.to_euler_degrees(local, bvh_writer.ROTATION_ORDER)
     path = tmp_path / "truth.bvh"
     bvh_writer.write_bvh(str(path), offsets, root, euler, pose.fps)
 
     fk = bvh_reader.joint_positions(str(path))
     for j, name in enumerate(RIG_JOINTS):
-        key = name if name in fk else "Neck_end"     # Head is written as the End Site of Neck
+        key = name if name in fk else RIG_PARENTS[name] + "_end"     # End Sites (HeadTop) are named after their parent
         assert np.linalg.norm(fk[key] - rig_pos[:, j], axis=1).max() < 1e-4, name
 
 
@@ -267,14 +299,45 @@ def test_run_pipeline_end_to_end_on_the_synthetic_scene(tmp_path, monkeypatch):
     assert al < 0.015
     # the BVH, read back with forward kinematics, against the true H36M skeleton
     fk = bvh_reader.joint_positions(str(out.with_suffix(".bvh")))
-    fk_pts = np.stack([fk[n if n in fk else "Neck_end"] for n in RIG_JOINTS], axis=1)
+    fk_pts = np.stack([fk[n if n in fk else RIG_PARENTS[n] + "_end"] for n in RIG_JOINTS], axis=1)
     truth_rig = skeleton.rig_joint_positions(scene.truth_pose(np.array([f["t"] for f in frames])))
     al_bvh, _, _ = aligned_mpjpe(fk_pts, truth_rig)
     assert al_bvh < 0.03
+    # the skeleton file keeps the world position: its root is the midpoint of the hips in out3d.json,
+    # so the results view can draw the cameras beside it without moving either
+    first = frames[0]["landmarks"]
+    hips = (np.array([first["LEFT_HIP"][k] for k in "xyz"]) + np.array([first["RIGHT_HIP"][k] for k in "xyz"])) / 2
+    print(f"BVH root vs out3d.json hips, frame 0: {np.linalg.norm(fk['Hip'][0] - hips) * 100:.2f} cm")
+    assert np.linalg.norm(fk["Hip"][0] - hips) < 0.01
+    # the quality file (results view): one entry per frame, the same frames as the JSON and the BVH,
+    # and its per-joint mean over measured frames is the number metrics.json reports
+    q = json.loads(out.with_suffix(".quality.json").read_text())
+    assert q["frames"] == len(frames) == len(fk["Hip"])
+    assert all(len(row) == q["frames"] for row in q["state"].values())
+    reported = json.loads(out.with_suffix(".metrics.json").read_text())["triangulate"]["mean_reprojection_px_per_joint"]
+    for name, mean in reported.items():
+        values = [e / 100 for e, s in zip(q["error_cpx"][name], q["state"][name]) if s in "gsb" and e is not None]
+        if mean is not None and values:
+            assert abs(np.mean(values) - mean) < 0.1, name
+    # and metrics.json carries the whole-take summary of the same file (docs/specs/take-results/PLAN.md 1.3)
+    from mocap_pipeline import quality as pipeline_quality
+    kept = json.loads(out.with_suffix(".metrics.json").read_text())["quality"]["summary"]
+    assert kept["frames"] == q["frames"] and kept["joints"] == pipeline_quality.summary(q)["joints"]
     # resume works on the files it just wrote
     run_pipeline.run(list(recorded), str(out), performer_height_m=PERFORMER_HEIGHT_M, model_path="unused",
                      camera=["webcam"] * 3, fov=[65.0] * 3, clap_times=scene.clap_times(),
                      calibration_path=str(tmp_path / "output" / "calibration.json"), resume=True, jobs=1)
+    # and on a pose.npz saved before the per-camera errors existed: the quality file is still written
+    from mocap_pipeline import io as pipeline_io
+    pose_path = tmp_path / "output" / "take.pose.npz"
+    old = pipeline_io.load_pose3d(str(pose_path))
+    old.view_error_px = old.view_used = None
+    pipeline_io.save_pose3d(old, str(pose_path))
+    out.with_suffix(".quality.json").unlink()
+    run_pipeline.run(list(recorded), str(out), performer_height_m=PERFORMER_HEIGHT_M, model_path="unused",
+                     camera=["webcam"] * 3, fov=[65.0] * 3, clap_times=scene.clap_times(),
+                     calibration_path=str(tmp_path / "output" / "calibration.json"), resume=True, jobs=1)
+    assert json.loads(out.with_suffix(".quality.json").read_text())["frames"] == len(frames)
 
 
 def scene_joint_names():

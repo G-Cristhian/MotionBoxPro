@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mocap_pipeline import io, run_pipeline
+from mocap_pipeline import io, metrics, run_pipeline
 from mocap_pipeline.stage1_keypoints import detect
 from mocap_pipeline.stage2_reconstruct import smooth, sync, triangulate
 from tests.conftest import make_keypoints, make_pose, make_rig, make_sync
@@ -60,6 +60,11 @@ def fakes(monkeypatch, fake_videos):
     monkeypatch.setattr(run_pipeline, "camera_types", lambda videos, choices: ["webcam"] * len(videos))
     # detection is faked, so RTMPose's models are not needed: never download them or lock the real cache
     monkeypatch.setattr(run_pipeline, "prefetch_rtmpose_models", lambda mode: [])
+
+
+    # the fake videos are a few bytes PyAV cannot open; say they last as long as
+    # make_keypoints' 12 frames, so saved joints count as the whole video
+    monkeypatch.setattr(detect, "video_duration", lambda path: 12 / 29.97)
     return calls
 
 
@@ -768,3 +773,69 @@ def test_a_video_replaced_during_calibration_stops_the_run_before_the_calibratio
     with pytest.raises(SystemExit, match=r"cam0\.mp4 changed during calibration"):
         run(fake_videos, tmp_path, resume=True, recalibrate=True, performer_height_m=1.75)
     assert calib.read_bytes() == before
+
+
+def save_frames(fake_videos, tmp_path, frames):
+    """Overwrite each camera's saved keypoints with `frames[cid]` frames, keeping its fingerprint."""
+    paths = io.stage_paths(str(tmp_path / "output" / "out3d.json"), ["cam0", "cam1"])
+    for cid, n in frames.items():
+        _, fingerprint = io.load_keypoints(str(paths["keypoints"][cid]), with_fingerprint=True)
+        io.save_keypoints(make_keypoints(camera_id=cid, video_path=fake_videos[int(cid[-1])], frames=n),
+                          str(paths["keypoints"][cid]), fingerprint)
+
+
+def test_short_saved_keypoints_are_detected_again(fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    # A keypoints file saved before detect_video checked for a read that stopped
+    # partway: 40 frames (1.3 s) of a video that lasts 100 frames (3.3 s).
+    run(fake_videos, tmp_path)
+    monkeypatch.setattr(detect, "video_duration", lambda path: 100 / 29.97)
+    save_frames(fake_videos, tmp_path, {"cam0": 40, "cam1": 100})
+    capsys.readouterr()
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4", "cam0.mp4"]   # only the short one again
+    out = capsys.readouterr().out
+    assert "out3d.keypoints.cam0.npz holds only 1.3 s of the 3.3 s" in out
+    assert "an earlier read stopped partway" in out and "add --recalibrate" in out
+    assert "Using saved joints for" in out and "cam1.mp4 (out3d.keypoints.cam1.npz)" in out
+
+
+def test_reused_calibration_warns_after_a_short_file_was_detected_again(fakes, fake_videos, tmp_path,
+                                                                        monkeypatch, capsys):
+    run(fake_videos, tmp_path)
+    monkeypatch.setattr(detect, "video_duration", lambda path: 100 / 29.97)
+    save_frames(fake_videos, tmp_path, {"cam0": 40, "cam1": 100})
+    capsys.readouterr()
+    out_path = run(fake_videos, tmp_path, resume=True)
+    out = capsys.readouterr().out
+    assert "calibration.json was not remade" in out and "--recalibrate" in out
+    assert metrics.load(str(out_path))["stage1"]["redetected_short"] == ["cam0"]
+
+
+def test_no_warning_when_nothing_was_short(fakes, fake_videos, tmp_path, capsys):
+    run(fake_videos, tmp_path)
+    run(fake_videos, tmp_path, resume=True)
+    assert "was not remade" not in capsys.readouterr().out
+
+
+def test_video_that_cannot_be_opened_is_detected_again(fakes, fake_videos, tmp_path, monkeypatch, capsys):
+    # the saved file cannot be checked against a video PyAV cannot open, so it
+    # is not trusted: detection runs again (and fails loudly on a real broken file)
+    run(fake_videos, tmp_path)
+
+    def unreadable(path):
+        raise detect.UnreadableVideoError(f"{path}: could not open (Invalid data)")
+    monkeypatch.setattr(detect, "video_duration", unreadable)
+    capsys.readouterr()
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4", "cam0.mp4", "cam1.mp4"]
+    assert "could not be opened to check out3d.keypoints.cam0.npz against it" in capsys.readouterr().out
+
+
+def test_video_with_no_length_reuses_its_saved_file_and_says_unchecked(fakes, fake_videos, tmp_path,
+                                                                       monkeypatch, capsys):
+    run(fake_videos, tmp_path)
+    monkeypatch.setattr(detect, "video_duration", lambda path: None)
+    capsys.readouterr()
+    run(fake_videos, tmp_path, resume=True)
+    assert fakes.detect == ["cam0.mp4", "cam1.mp4"]
+    assert "(not checked for a cut-off read: the video states no length)" in capsys.readouterr().out

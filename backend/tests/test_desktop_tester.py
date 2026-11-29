@@ -14,6 +14,9 @@ desktop/test/harness.cjs:
   the backend's Python on synthetic videos. MediaPipe sees no person in them,
   so the run ends at calibration with the documented message; that exercises
   detection progress, the clap search, stderr handling and the cancel button.
+- comparison tests let the app's runCompare() run the D-004 triangulation
+  comparison (mocap_pipeline/compare_triangulation.py) on a finished replay
+  run, with this test's own Python first on the PATH.
 
 Needs Node and `npm install` in desktop/; skipped otherwise. Marked
 `desktop`, so `pytest -m "not desktop"` leaves them out.
@@ -23,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -121,6 +125,13 @@ def scene_take(tmp_path, monkeypatch):
         return recorded[str(video_path)]
 
     monkeypatch.setattr(detect, "detect_video", fake_detect)
+    # the stand-ins are not videos, so --resume's check that saved joints hold the whole video gets each one's
+    # length from its recorded joints, as tests/test_resume.py does for its stand-ins
+    def stand_in_length(path):
+        k = recorded[str(path)]
+        return float(k.timestamps[-1]) + 1.0 / k.fps
+
+    monkeypatch.setattr(detect, "video_duration", stand_in_length)
     videos = list(recorded)
     out = tmp_path / "output" / "out3d.json"
 
@@ -308,3 +319,61 @@ def test_the_app_uses_the_backend_venv_when_there_is_one(harness, synthetic_take
     doc = run_app(harness, synthetic_take, cancel_on="Cameras:")
     assert os.path.normcase(doc["python"]) == os.path.normcase(str(venv[0]))
     assert doc["log"][0].startswith(f"$ {venv[0]} ")
+
+
+# ---- the triangulation comparison (D-004), through the app's runner -------------------------------
+
+def compare_app(harness, out_dir, smoother: str = "savgol", cancel_on: str | None = None) -> dict:
+    """
+    runCompare() as the window calls it on a finished run. This test's Python
+    goes first on the PATH, so the app's python3 is one that has the backend's
+    packages (a backend/.venv, if there is one, still wins, as in the app).
+    """
+    env = {**os.environ, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])}
+    cmd = [NODE, str(harness), "compare", str(out_dir), smoother] + (["--cancel-on", cancel_on] if cancel_on else [])
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=DESKTOP, timeout=180, env=env)
+    assert proc.returncode == 0, proc.stderr
+    doc = json.loads(proc.stdout)
+    if any("No module named" in line or "Could not start" in line for line in doc["log"]):
+        pytest.skip(f"{doc['python']} cannot run the backend:\n" + "\n".join(doc["log"]))
+    return doc
+
+
+def test_the_app_compares_triangulation_on_a_finished_run(harness, scene_take):
+    _, run = scene_take
+    out = run(smoother="butterworth")
+    doc = compare_app(harness, out.parent, "butterworth")
+    log, result = doc["log"], doc["result"]
+    assert log[0].startswith("$ ") and " -u -m mocap_pipeline.compare_triangulation " in log[0]
+    assert f"--out {out}" in log[0] and f"--calibration {out.parent / 'calibration.json'}" in log[0]
+    assert log[0].endswith("--smoother butterworth")
+    assert result["ok"] is True, result
+    report = result["report"]
+    assert report["cameras"] == ["cam0", "cam1", "cam2"] and report["smoother"] == "butterworth"
+    assert set(report["scores"]) == {"held_out_px", "jitter_mm", "bone_spread_mm", "missing_percent"}
+    assert report["heldOut"]["available"] is True and len(report["heldOut"]["perCamera"]) == 3
+    assert report["scores"]["missing_percent"]["infoOnly"] is True
+    assert report["notes"][-1].startswith("One take is not enough")
+    # the numbers kept as the run computes them match the run, also for the smoother the run used
+    metrics = json.loads(out.with_suffix(".metrics.json").read_text())
+    saved = json.loads((out.parent / "out3d.triangulation_comparison.json").read_text())
+    assert saved["run_numbers"]["jitter_mm"] == pytest.approx(metrics["pose_raw"]["jitter_mm"], rel=1e-4)
+    assert saved["run_numbers"]["bone_spread_mm"] == pytest.approx(
+        metrics["rig"]["bone_lengths"]["mean_std_m"] * 1000, rel=1e-4)
+    assert any(line.startswith("Saved triangulation comparison to") for line in log)
+
+
+def test_the_app_shows_the_comparisons_own_message_when_the_run_is_missing(harness, tmp_path):
+    doc = compare_app(harness, tmp_path / "never-run")
+    result = doc["result"]
+    assert result["ok"] is False
+    assert result["error"].startswith("No calibration at ") and "Run the take first" in result["error"], result
+
+
+def test_cancelling_a_comparison_stops_it_and_says_so(harness, scene_take):
+    _, run = scene_take
+    out = run()
+    comparison = out.parent / "out3d.triangulation_comparison.json"
+    doc = compare_app(harness, out.parent, cancel_on="Triangulating with")
+    assert doc["result"] == {"ok": False, "error": "Cancelled"}
+    assert not comparison.exists()                                 # killed before it wrote its report

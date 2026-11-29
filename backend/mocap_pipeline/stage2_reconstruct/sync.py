@@ -187,10 +187,12 @@ def find_clap_time(video_path: str, threshold: float = 1.0) -> float:
     return _clap_from_loudness(_loudness(audio), str(video_path), threshold)
 
 
-def _refine_against_reference(rms_ref, clap_ref, rms, clap, name):
+def _refine_against_reference(rms_ref, clap_ref, rms, clap, name, disagreements: list | None = None):
     """
     Cross-check one camera's clap against camera 0's: correlate the loudness
-    around both claps and shift this camera's clap by the best lag.
+    around both claps and shift this camera's clap by the best lag. A shift too
+    large to trust keeps the detected clap and is printed as a warning, or, when
+    `disagreements` is given (the pre-flight check), added to it as (name, ms).
     """
     win_s = config.CLAP_WINDOW_S
     half = int(config.CLAP_REFINE_WINDOW_S / win_s)
@@ -212,20 +214,26 @@ def _refine_against_reference(rms_ref, clap_ref, rms, clap, name):
     metrics.record(f"sync.cross_check.{name}", {"shift_ms": shift * 1000.0, "applied": bool(accepted)})
 
     if not accepted:
-        print(f"warning: {name}: clap cross-check against camera 0 disagrees by {shift * 1000:.0f} ms, "
-              f"keeping the detected clap (check it, or give --sync)")
+        if disagreements is not None:
+            disagreements.append((name, shift * 1000.0))
+        else:
+            print(f"warning: {name}: clap cross-check against camera 0 disagrees by {shift * 1000:.0f} ms, "
+                  f"keeping the detected clap (check it, or give --sync)")
         return clap
     
     return clap + shift
 
 
-def detect_claps(video_paths: list[str], threshold: float = 1.0) -> list[float]:
-    """Clap time of every video, each cross-checked against camera 0's. threshold as in find_clap_time."""
+def detect_claps(video_paths: list[str], threshold: float = 1.0, disagreements: list | None = None) -> list[float]:
+    """
+    Clap time of every video, each cross-checked against camera 0's. threshold as in find_clap_time.
+    `disagreements`, if given, collects the cross-checks too far apart to trust (_refine_against_reference).
+    """
     loudness = [_loudness(_read_audio(v, config.CLAP_SEARCH_WINDOW_S)) for v in video_paths]
     claps = [_clap_from_loudness(rms, str(v), threshold) for rms, v in zip(loudness, video_paths)]
 
     return [claps[0]] + [
-        _refine_against_reference(loudness[0], claps[0], loudness[c], claps[c], str(video_paths[c]))
+        _refine_against_reference(loudness[0], claps[0], loudness[c], claps[c], str(video_paths[c]), disagreements)
         for c in range(1, len(claps))]
 
 

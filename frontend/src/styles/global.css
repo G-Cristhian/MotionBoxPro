@@ -137,6 +137,13 @@ textarea {
   transform: none;
   box-shadow: none;
 }
+/* ...and keeps its own colour under the pointer: the coloured buttons' hover rules below would darken it */
+.btn--primary:disabled:hover {
+  background: var(--purple);
+}
+.btn--pink:disabled:hover {
+  background: var(--pink-strong);
+}
 .btn--primary {
   background: var(--purple);
   color: #fff;
@@ -145,13 +152,14 @@ textarea {
 .btn--primary:hover {
   background: var(--purple-strong);
 }
+/* white on the darker brand pink: 5.8:1 (white on --pink is 4.46:1, under WCAG AA's 4.5; checks of 2026-11-29) */
 .btn--pink {
-  background: var(--pink);
+  background: var(--pink-strong);
   color: #fff;
   box-shadow: 0 6px 16px rgba(227, 28, 121, 0.28);
 }
 .btn--pink:hover {
-  background: var(--pink-strong);
+  background: var(--pink-deep);
 }
 .btn--ghost {
   background: var(--surface);
@@ -184,7 +192,8 @@ textarea {
 .btn--danger {
   background: var(--surface);
   border-color: var(--line);
-  color: var(--pink);
+  /* --pink-strong: 5.8:1 on white (--pink is 4.46:1, under AA) */
+  color: var(--pink-strong);
 }
 /* Reusable: "New recording" and "New project" buttons on any page. No default background. */
 .btn-recording {

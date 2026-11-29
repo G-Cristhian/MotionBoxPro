@@ -34,7 +34,9 @@ function blockedReason(version: ApiMotionVersion | null, latestDone: ApiMotionVe
   const reason =
     version.status === 'failed'
       ? `Version ${version.number} failed, so it has nothing to export.`
-      : `Version ${version.number} is still processing. It can be exported once it is done.`
+      : version.status === 'cancelled'
+        ? `Version ${version.number} was cancelled, so it has nothing to export.`
+        : `Version ${version.number} is still processing. It can be exported once it is done.`
   return latestDone && latestDone.uuid !== version.uuid
     ? `${reason} Version ${latestDone.number} is finished: pick it in the version menu at the top to export it.`
     : reason
@@ -128,7 +130,7 @@ export function ExportPanel({
         </p>
       )}
       {error && (
-        <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+        <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
           The export failed: {error}
         </p>
       )}

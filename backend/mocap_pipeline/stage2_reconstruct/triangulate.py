@@ -41,6 +41,8 @@ def triangulate_sequence(keypoints: list[Keypoints2D], rig: CameraRig) -> Pose3D
     points = points.copy()
     points[confidence < config.TRIANGULATION_MIN_CONFIDENCE] = np.nan
     p2ds = points.reshape(n_cams, -1, 2)
+    # every confident view, before the outlier check drops any (the loop copies before it blanks)
+    confident = p2ds
     p3ds = cgroup.triangulate(p2ds)
     max_error = config.MAX_REPROJECTION_ERROR_PX
     views_dropped = 0
@@ -59,6 +61,12 @@ def triangulate_sequence(keypoints: list[Keypoints2D], rig: CameraRig) -> Pose3D
         p2ds = p2ds.copy()
         p2ds[worst, np.flatnonzero(bad)] = np.nan
         p3ds[bad] = cgroup.triangulate(p2ds[:, bad])
+
+    # each camera's error against the final point, kept for the results view (quality.py):
+    # also for a view the outlier check dropped, which is the camera that let the joint down
+    triangulated = np.isfinite(p3ds).all(axis=1)
+    view_error = np.linalg.norm(cgroup.reprojection_error(p3ds, confident), axis=2)    # (n_cams, n_points)
+    view_used = ~np.isnan(p2ds[:, :, 0]) & triangulated
 
     # drop joints whose reprojection is still far off
     errors = cgroup.reprojection_error(p3ds, p2ds, mean=True)
@@ -81,4 +89,6 @@ def triangulate_sequence(keypoints: list[Keypoints2D], rig: CameraRig) -> Pose3D
     
     return Pose3D(fps=keypoints[0].fps,
                   points=p3ds.reshape(n_frames, n_joints, 3),
-                  num_views=num_views.reshape(n_frames, n_joints))
+                  num_views=num_views.reshape(n_frames, n_joints),
+                  view_error_px=view_error.reshape(n_cams, n_frames, n_joints),
+                  view_used=view_used.reshape(n_cams, n_frames, n_joints))

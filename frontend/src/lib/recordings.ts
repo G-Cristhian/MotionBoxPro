@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson } from '@/lib/django'
+import { DJANGO_URL, djangoDelete, djangoJson } from '@/lib/django'
 import type { Recording } from '@/types'
 
 /** A recording as the Django API returns it. */
@@ -69,6 +69,14 @@ export async function getRecording(uuid: string): Promise<Recording> {
   const body = await djangoJson<ApiRecording>(`${BASE}${uuid}/`)
 
   return toRecording(body)
+}
+
+/**
+ * Deletes one of the user's recordings with its video, which frees storage. It leaves the motions that use it;
+ * refused while a motion with renders uses it.
+ */
+export async function deleteRecording(uuid: string): Promise<void> {
+  await djangoDelete(`${BASE}${uuid}/`)
 }
 
 /** Uploads one video. Django creates the Recording for the logged-in user and returns it. */

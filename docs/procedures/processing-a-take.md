@@ -74,6 +74,8 @@ Also useful: `sync.cross_check` (one entry per video after camera 0, keyed by it
 
 Open `output/take01/out3d.bvh` in the frontend viewer (with the Django backend running, `cd frontend && npm run dev`, as in [mac-setup.md](mac-setup.md) step 5, or on Windows [windows-setup.md](windows-setup.md) step 5; log in, open a motion, "Open .bvh / .json") or in Blender. The skeleton should stand on the floor, face the viewer, and move like the take. Look at the fast moments: a wrist on a punch, a foot on a kick. Jitter, a lagging joint, or a joint that disappears are what the numbers above should have warned about.
 
+A take rendered through the website keeps its per-frame quality (`out3d.quality.json`, which colours the limbs in the take results view) beside the version in Django's media storage, at `motionversion/<version uuid>/out3d.quality.json.gz`; its whole-take summary is in the version's metrics under `quality.summary`.
+
 ## 6. Reruns that are worth doing
 
 All of these take seconds with `--resume`:
@@ -81,6 +83,7 @@ All of these take seconds with `--resume`:
 - `--no-smooth` to see the raw triangulation.
 - `--smoother butterworth` for the other filter; compare `jitter_mm` in `out3d.metrics.json` and the fast moments in the viewer (see "Choosing the smoother" in `backend/mocap_pipeline/README.md`).
 - `--recalibrate` after changing `--fov` or `--max-error`.
+- `--roll per-frame` for the other arm and leg twist (on a MediaPipe take it also takes the palm's twist at once, so expect jumpier forearms and hands); rename `out3d.bvh` first and compare the arms in the viewer (see "Arm and leg twist" in `backend/mocap_pipeline/README.md`).
 - A camera subset: the same take with fewer videos and a different `--out` and `--calibration` folder. Camera 0 must stay in the list.[^11]
 - Another detector: see [comparing-pose-models.md](comparing-pose-models.md).
 
@@ -98,7 +101,7 @@ For each take: the input folder, the output folder, and one line in the session 
 [^5]: `run_pipeline.run`: with `--resume`, the saved sync file supplies the clap times for videos that have not changed, triangulation is skipped only if the calibration, sync and keypoints files are exactly the ones the pose file was made from (checksums stored in it), a damaged stage file is redone, and smoothing and the BVH always run.
 [^6]: The synthetic benchmark with realistic noise gives 1 to 3 px (`tests/evaluate_synthetic.py`); `CALIB_MAX_ERROR_PX = 10` is where the pipeline flags the calibration with a warning and carries on (D-015, D-128). Reprojection error as the calibration quality measure: Zhang 2000, DOI 10.1109/34.888718.
 [^7]: Limb-length variability as the precision measure without ground truth: Karashchuk et al., "Anipose: A toolkit for robust markerless 3D pose estimation", *Cell Reports* 36(13), 2021, DOI 10.1016/j.celrep.2021.109730. The synthetic test accepts under 0.02 m with realistic noise; 0.01 m is the target for real footage and is team judgement until the first session.
-[^8]: `tests/test_metrics.py` requires under 0.05 on the synthetic scene with 2% dropout; a joint needs 2 views (fixed in `stage2_reconstruct/triangulate.py`; `MIN_CAMERAS_PER_JOINT` in `config.py` is not read), and gaps over `MAX_GAP_FILL_FRAMES = 10` stay missing (D-016).
+[^8]: `tests/test_metrics.py` requires under 0.05 on the synthetic scene with 2% dropout; a joint needs 2 views (fixed in `stage2_reconstruct/triangulate.py`, D-002), and gaps over `MAX_GAP_FILL_FRAMES = 10` stay missing (D-016).
 [^9]: `MIN_UPRIGHT_FRAMES = 10` (`config.py`, D-012) is the pipeline's minimum; 30 frames is one second of the three-second height pose and is team judgement.
 [^10]: Corrected while adding these notes: the cross-check is rejected above `CLAP_MAX_REFINE_S = 0.05`, so `applied: false` means a shift over 50 ms, not 20 (`config.py`, `sync._refine_against_reference`). The metric records the shift either way.
 [^11]: Camera 0 is the reference frame for the calibration and the world (`schemas.py`, D-013); a calibration file is only reused when its camera count matches (`run_pipeline.py`).

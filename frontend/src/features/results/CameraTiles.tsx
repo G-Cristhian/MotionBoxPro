@@ -1,0 +1,466 @@
+import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
+import { ApiError } from '@/lib/django'
+import { getVersionPoints2d, type ApiVersionResults } from '@/lib/motions'
+import { recordingVideoUrl } from '@/lib/recordings'
+import { QUALITY_LOOK } from './appearance'
+import { frameAt } from './playback'
+import type { Playback } from './playback'
+import {
+  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointsAt, pointText, SURE, syncAction, videoTime,
+} from './points2d'
+import { clockText } from './Transport'
+import type { CameraPoints, DrawnPoint, Points2dFile } from './points2d'
+import { Q } from './quality'
+
+// the same three colours as the limbs (Okabe-Ito, SPEC "Decided"): sure, used, too unsure to be used
+const POINT_COLOUR = {
+  sure: QUALITY_LOOK[Q.Good].colour,
+  used: QUALITY_LOOK[Q.SoSo].colour,
+  unsure: QUALITY_LOOK[Q.Bad].colour,
+} as const
+const CANNOT_PLAY =
+  "This browser can't show this camera's video (iPhone videos use the HEVC format, which not every browser can play), so the points are drawn on a plain background."
+
+type Load =
+  | { kind: 'loading' }
+  | { kind: 'missing'; reason: string }
+  | { kind: 'ready'; file: Points2dFile }
+
+/**
+ * The per-camera 2D view (desktop port SPEC done check 13; Gianni, 2026-11-25: "on the 2D, you would see which
+ * points were tracked and their accuracy"): each camera's video in step with the skeleton, with the points its
+ * pose model placed drawn over it. A filled dot is sure, a ring is used but less sure, a cross is too unsure to
+ * be used; a thin line runs to where the 3D joint lands in that picture, so its length is that camera's error.
+ */
+export function CameraTiles({
+  motionId,
+  number,
+  results,
+  resultsProblem,
+  onRetryResults,
+  playback,
+  picked = null,
+}: {
+  motionId: string
+  number: number
+  results: ApiVersionResults | null
+  /** why the results call failed, when it did: the tiles cannot tell then which video is whose (scan F5) */
+  resultsProblem: string | null
+  onRetryResults: () => void
+  playback: Playback
+  /** the camera a timeline mark picked (SPEC-wave2.md item 9), outlined; null for none */
+  picked?: string | null
+}) {
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+  const frames = playback.frames
+
+  useEffect(() => {
+    if (!results) {
+      setLoad(resultsProblem ? { kind: 'missing', reason: 'The camera points could not be loaded. Try again.' } : { kind: 'loading' })
+      return
+    }
+    if (!results.has_points2d) {
+      setLoad({ kind: 'missing', reason: results.points2d_reason ?? 'This version has no camera points.' })
+      return
+    }
+    const controller = new AbortController()
+    setLoad({ kind: 'loading' })
+    getVersionPoints2d(motionId, number, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return
+        const problem = checkPoints2dFile(data, frames)
+        setLoad(problem ? { kind: 'missing', reason: `The camera points can't be shown: ${problem}.` } : { kind: 'ready', file: data as Points2dFile })
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        const status = err instanceof ApiError ? err.status : undefined
+        setLoad({
+          kind: 'missing',
+          reason:
+            status === 401 || status === 403
+              ? 'Your login session has ended, so the camera points could not be loaded. Log in again to see them.'
+              : 'The camera points could not be loaded. Try again.',
+        })
+      })
+    return () => controller.abort()
+  }, [motionId, number, results, resultsProblem, frames, attempt])
+
+  return (
+    <section className="ctiles" aria-labelledby="ctiles-title">
+      <h2 id="ctiles-title" className="qtimeline__title">
+        What each camera saw
+      </h2>
+      {load.kind === 'loading' && (
+        <p className="results__muted" role="status">
+          Loading the camera points…
+        </p>
+      )}
+      {load.kind === 'missing' && (
+        <div className="results__muted" role="status">
+          <p>{load.reason}</p>
+          {load.reason.endsWith('Try again.') && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => (results ? setAttempt((n) => n + 1) : onRetryResults())}
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+      {load.kind === 'ready' && (
+        <>
+          <p className="qtimeline__sub">
+            Each camera&apos;s video in step with the skeleton, with the points its pose model found. The thin line
+            runs to where the 3D joint lands in that picture: the longer it is, the more this camera disagrees.
+          </p>
+          <ul className="ctiles__legend" aria-label="What the points mean">
+            <li>
+              <PointKey cls="sure" /> Sure ({Math.round(SURE * 100)}% or more)
+            </li>
+            <li>
+              <PointKey cls="used" /> Used, less sure ({Math.round(load.file.min_confidence * 100)}% to {Math.round(SURE * 100)}%)
+            </li>
+            <li>
+              <PointKey cls="unsure" /> Too unsure to be used (under {Math.round(load.file.min_confidence * 100)}%)
+            </li>
+          </ul>
+          <div className="ctiles__grid">
+            {load.file.cameras.map((camera) => (
+              <CameraTile
+                key={camera.id}
+                file={load.file}
+                camera={camera}
+                video={results?.video_cameras[camera.id] ?? null}
+                playback={playback}
+                picked={picked === camera.id}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function PointKey({ cls }: { cls: keyof typeof POINT_COLOUR }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      {cls === 'sure' && <circle cx="7" cy="7" r="5" fill={POINT_COLOUR.sure} stroke="#0e1116" strokeWidth="1" />}
+      {cls === 'used' && <circle cx="7" cy="7" r="4.2" fill="none" stroke={POINT_COLOUR.used} strokeWidth="2.4" />}
+      {cls === 'unsure' && <path d="M3 3 11 11M11 3 3 11" stroke={POINT_COLOUR.unsure} strokeWidth="2.6" />}
+    </svg>
+  )
+}
+
+function drawPoint(ctx: CanvasRenderingContext2D, p: DrawnPoint, sx: (x: number) => number, sy: (y: number) => number) {
+  const x = sx(p.x)
+  const y = sy(p.y)
+  if (p.rx !== null && p.ry !== null) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(sx(p.rx), sy(p.ry))
+    ctx.stroke()
+  }
+  ctx.lineWidth = p.cls === 'sure' ? 1 : 2.4
+  if (p.cls === 'sure') {
+    ctx.fillStyle = POINT_COLOUR.sure
+    ctx.strokeStyle = '#0e1116'
+    ctx.beginPath()
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  } else if (p.cls === 'used') {
+    ctx.strokeStyle = POINT_COLOUR.used
+    ctx.beginPath()
+    ctx.arc(x, y, 4, 0, Math.PI * 2)
+    ctx.stroke()
+  } else {
+    ctx.strokeStyle = POINT_COLOUR.unsure
+    ctx.beginPath()
+    ctx.moveTo(x - 4, y - 4)
+    ctx.lineTo(x + 4, y + 4)
+    ctx.moveTo(x + 4, y - 4)
+    ctx.lineTo(x - 4, y + 4)
+    ctx.stroke()
+  }
+}
+
+/** Why a tile's video failed, found by asking the server for its first byte (scan F4: every failure read as HEVC). */
+async function videoFailure(recording: string): Promise<string> {
+  try {
+    const response = await fetch(recordingVideoUrl(recording), { credentials: 'include', headers: { Range: 'bytes=0-0' } })
+    if (response.status === 401 || response.status === 403) {
+      return 'Your login session has ended, so this video could not be loaded. Log in again to see it; the points are drawn on a plain background.'
+    }
+    if (response.status === 404) return "This camera's video is missing on the server, so the points are drawn on a plain background."
+    if (!response.ok) return 'This video could not be loaded. Reload the page to try again; the points are drawn on a plain background.'
+    return CANNOT_PLAY
+  } catch {
+    return 'This video could not be loaded (the connection dropped). Reload the page to try again; the points are drawn on a plain background.'
+  }
+}
+
+function CameraTile({
+  file,
+  camera,
+  video,
+  playback,
+  picked = false,
+}: {
+  file: Points2dFile
+  camera: CameraPoints
+  video: { recording: string; slot: number; label: string } | null
+  playback: Playback
+  picked?: boolean
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const videoEl = useRef<HTMLVideoElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const missingText = useRef<HTMLParagraphElement>(null)
+  const [videoProblem, setVideoProblem] = useState<string | null>(
+    video ? null : 'The video for this camera could not be matched to a recording, so the points are drawn on a plain background.',
+  )
+  // the read-out under the pointer: the pointer's place in image pixels, kept so the words follow playback
+  const [hover, setHover] = useState<string | null>(null)
+  const pointer = useRef<{ x: number; y: number; reach: number } | null>(null)
+  // the points shown now, for the pointer read-out
+  const shown = useRef<DrawnPoint[]>([])
+  // the word list: the frame it lists, following the player while it is paused
+  const [listOpen, setListOpen] = useState(false)
+  const [listFrame, setListFrame] = useState(0)
+  const [playing, setPlaying] = useState(playback.get().playing)
+  // the latest draw, for the video's own events (scan F1: a video loading while paused was never moved)
+  const sync = useRef<() => void>(() => undefined)
+  const seekStarted = useRef<number | null>(null)
+  const seekDelay = useRef(0)
+  const lastSeek = useRef<number | null>(null)
+  // off screen, a tile's video waits (scan F9)
+  const visible = useRef(true)
+
+  useEffect(() => {
+    let lastFrame = -1
+    let lastSize = ''
+    const draw = () => {
+      const el = box.current
+      const c = canvas.current
+      if (!el || !c) return
+      const state = playback.get()
+      setPlaying(state.playing)
+      const frame = frameAt(state.time, playback.fps, file.times.length)
+
+      const v = videoEl.current
+      if (v && !videoProblem && v.readyState >= 1) {
+        if (!visible.current) {
+          if (!v.paused) v.pause()
+        } else {
+          const action = syncAction({
+            playing: state.playing,
+            seeking: v.seeking,
+            current: v.currentTime,
+            target: videoTime(file, camera, state.time),
+            fps: camera.fps,
+            seekDelay: seekDelay.current,
+            rate: v.playbackRate,
+          })
+          // never past the video's end (an ended video restarts from 0 on play), and a paused video is not sent
+          // to the moment it was just sent to again (a browser may report a time a little off the one asked for)
+          const end = Number.isFinite(v.duration) ? v.duration - 0.05 : Infinity
+          if (action.kind === 'seek' && action.time < end && !(!state.playing && lastSeek.current === action.time)) {
+            lastSeek.current = action.time
+            v.currentTime = action.time
+          }
+          if (action.kind === 'rate') v.playbackRate = action.rate
+          if (state.playing && v.paused && !v.ended) void v.play().catch(() => undefined)
+          if (!state.playing && !v.paused) v.pause()
+        }
+      }
+
+      // the list follows a paused player; before the early return, since pausing keeps the frame (fix check 1)
+      if (!state.playing) setListFrame(frame)
+      const w = el.clientWidth
+      const h = el.clientHeight
+      const size = `${w}x${h}`
+      if (frame === lastFrame && size === lastSize) return
+      const ratio = window.devicePixelRatio || 1
+      // resizing a canvas clears and rebuilds it, so only when its size changes (scan flag B)
+      if (size !== lastSize) {
+        c.width = Math.round(w * ratio)
+        c.height = Math.round(h * ratio)
+      }
+      lastFrame = frame
+      lastSize = size
+      const ctx = c.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+      const fit = containFit(camera.width, camera.height, w, h)
+      const { points, missing } = pointsAt(file, camera, frame)
+      shown.current = points
+      for (const p of points) drawPoint(ctx, p, (x) => fit.dx + x * fit.scale, (y) => fit.dy + y * fit.scale)
+      if (missingText.current) {
+        missingText.current.textContent = missing.length
+          ? `Not found at this moment: ${missing.map(jointLabel).join(', ')}.`
+          : 'Every joint found at this moment.'
+      }
+      // the read-out follows the frame under a resting pointer, and the list follows a paused player
+      const at = pointer.current
+      if (at) {
+        const p = nearestPoint(points, at.x, at.y, at.reach)
+        setHover(p ? pointText(p) : null)
+      }
+    }
+    sync.current = draw
+    draw()
+    const unsubscribe = playback.subscribe(draw)
+    const observer = new ResizeObserver(draw)
+    if (box.current) observer.observe(box.current)
+    const seen = new IntersectionObserver((entries) => {
+      visible.current = entries.some((e) => e.isIntersecting)
+      draw()
+    })
+    if (box.current) seen.observe(box.current)
+    return () => {
+      unsubscribe()
+      observer.disconnect()
+      seen.disconnect()
+      sync.current = () => undefined
+    }
+  }, [file, camera, playback, videoProblem])
+
+  // the video's source is set here and taken away when the tile closes, so the browser stops downloading it
+  // (scan F9). Set in the same effect it is removed in: React runs an effect, its cleanup and the effect again
+  // in development, and a source given as an attribute would not come back after that cleanup
+  const src = video && !videoProblem ? recordingVideoUrl(video.recording) : null
+  useEffect(() => {
+    const v = videoEl.current
+    if (!v || !src) return
+    v.src = src
+    return () => {
+      v.pause()
+      v.removeAttribute('src')
+      v.load()
+    }
+  }, [src])
+
+  // Escape closes the pointer read-out (WCAG 2.2, 1.4.13)
+  useEffect(() => {
+    if (!hover) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        pointer.current = null
+        setHover(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [hover])
+
+  const onMove = (e: MouseEvent<HTMLDivElement>) => {
+    const el = box.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const fit = containFit(camera.width, camera.height, r.width, r.height)
+    if (!fit.scale) return
+    const at = { x: (e.clientX - r.left - fit.dx) / fit.scale, y: (e.clientY - r.top - fit.dy) / fit.scale, reach: 14 / fit.scale }
+    pointer.current = at
+    const p = nearestPoint(shown.current, at.x, at.y, at.reach)
+    setHover(p ? pointText(p) : null)
+  }
+
+  const onVideoError = (code: number | undefined) => {
+    if (!video) return
+    // the browser's own reason first: a dropped download or a picture it could not decode (fix check 4)
+    if (code === 2) {
+      setVideoProblem('This video stopped loading (the connection dropped). Reload the page to try again; the points are drawn on a plain background.')
+      return
+    }
+    if (code === 3) {
+      setVideoProblem("This video could not be decoded: the file may be damaged, or in a format this browser can't play. The points are drawn on a plain background.")
+      return
+    }
+    void videoFailure(video.recording).then(setVideoProblem)
+  }
+
+  const title = video?.label ?? camera.id
+  const listed = listOpen ? pointsAt(file, camera, listFrame) : null
+
+  return (
+    <figure className={picked ? 'ctile ctile--picked' : 'ctile'} id={`ctile-${camera.id}`}>
+      <figcaption className="ctile__name">
+        {title}
+        {picked && <span className="ctile__picked"> · picked from the timeline</span>}
+      </figcaption>
+      <div
+        className="ctile__screen"
+        ref={box}
+        style={{ aspectRatio: `${camera.width} / ${camera.height}` }}
+        onMouseMove={onMove}
+        onMouseLeave={() => {
+          pointer.current = null
+          setHover(null)
+        }}
+      >
+        {video && !videoProblem && (
+          <video
+            ref={videoEl}
+            className="ctile__video"
+            crossOrigin="use-credentials"
+            muted
+            playsInline
+            preload="metadata"
+            aria-label={`${title}: its video`}
+            onError={(e) => onVideoError(e.currentTarget.error?.code)}
+            // put at the right moment as soon as it can be, also while paused (scan F1)
+            onLoadedMetadata={() => sync.current()}
+            onSeeking={() => {
+              seekStarted.current = performance.now()
+            }}
+            onSeeked={() => {
+              if (seekStarted.current !== null) seekDelay.current = (performance.now() - seekStarted.current) / 1000
+              seekStarted.current = null
+              sync.current()
+            }}
+            // a browser without the video's codec may load the file and play only its sound: no picture size
+            onLoadedData={(e) => {
+              if (e.currentTarget.videoWidth === 0) setVideoProblem(CANNOT_PLAY)
+              else sync.current()
+            }}
+          />
+        )}
+        <canvas ref={canvas} className="ctile__canvas" aria-hidden="true" />
+      </div>
+      {/* under the picture, so it covers no joint; mouse only, the list below gives the same words (fix check 6) */}
+      <p className="ctile__hover" aria-hidden="true">
+        {hover ?? '\u00a0'}
+      </p>
+      {videoProblem && <p className="ctile__note">{videoProblem}</p>}
+      <p ref={missingText} className="ctile__missing" />
+      <details className="ctile__list" onToggle={(e) => setListOpen((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary>Every point at this moment, in words</summary>
+        {listed && (
+          <>
+            <p className="ctile__note">
+              {playing
+                ? 'The player is running: pause it (K or Space) and this list shows the moment on screen.'
+                : `At ${clockText(listFrame / playback.fps)}.`}
+            </p>
+            <ul>
+              {listed.points.map((p) => (
+                <li key={p.joint}>{pointText(p)}</li>
+              ))}
+              {listed.missing.map((j) => (
+                <li key={j}>{jointLabel(j)}: not found</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
+    </figure>
+  )
+}

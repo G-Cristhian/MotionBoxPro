@@ -1,0 +1,385 @@
+/* the render's progress (RenderProgress) and the run log (LogPanel) on the motion page */
+.rprogress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.rprogress__title {
+  margin: 0;
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 800;
+}
+.rprogress__note {
+  margin: 0;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.rprogress__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(14px * var(--font-scale));
+}
+.rprogress__step--todo {
+  /* ink-2, not muted: 14:1 against white (the website rule aims for AAA); the ○ and the words say "not started" */
+  color: var(--ink-2);
+}
+.rprogress__step--current,
+.rprogress__step--stopped {
+  /* text in ink-2 (14:1, AAA); the brand purple and pink (5.2:1 and 4.5:1) colour only the marks */
+  font-weight: 800;
+  color: var(--ink-2);
+}
+.rprogress__step--current .rprogress__mark {
+  color: var(--purple);
+}
+.rprogress__step--stopped .rprogress__mark {
+  color: var(--pink);
+}
+.rprogress__cams {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rprogress__cam {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  font-size: calc(14px * var(--font-scale));
+}
+.rprogress__camname {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.rprogress__camtext {
+  color: var(--ink-2);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.rprogress__cam--failed .rprogress__camtext {
+  color: var(--ink-2);
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  font-weight: 700;
+  text-align: left;
+  grid-column: 1 / -1;
+}
+.rprogress__bar {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 8px;
+  accent-color: var(--purple);
+}
+
+.logpanel {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.logpanel__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+}
+.logpanel__toggle {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.logpanel__toggle:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.logpanel__count {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink-2);
+}
+.logpanel__text {
+  margin: 0;
+  max-height: 38vh;
+  overflow: auto;
+  padding: 10px 16px 14px;
+  background: #0e1116;
+  color: #e6e8ec;
+  font-size: calc(12.5px * var(--font-scale));
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.logpanel__text:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: -3px;
+}
+.logpanel__empty,
+.logpanel__problem {
+  margin: 0;
+  padding: 8px 16px 14px;
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+}
+.rprogress__cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.rprogress__error {
+  margin: 0;
+  width: 100%;
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  font-size: calc(14px * var(--font-scale));
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+/* the video check (VideoCheck), in the Recordings section */
+.vcheck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.vcheck__status,
+.vcheck__problem {
+  margin: 0;
+  color: var(--ink-2);
+}
+.vcheck__problem {
+  padding-left: 8px;
+  border-left: 3px solid var(--pink);
+  color: var(--ink-2);
+  font-weight: 700;
+}
+.vcheck__result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.vcheck__result--ok {
+  border-left-color: #56b4e9;
+}
+.vcheck__result--warnings {
+  border-left-color: #e0a800;
+}
+.vcheck__result--problems {
+  border-left-color: #d55e00;
+}
+.vcheck__summary {
+  margin: 0;
+  font-weight: 800;
+}
+.vcheck__videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__name {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.vcheck__specs {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+.vcheck__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.vcheck__note {
+  padding-left: 8px;
+  border-left: 3px solid var(--line);
+}
+.vcheck__note--problem {
+  border-left-color: #d55e00;
+}
+.vcheck__note--warning {
+  border-left-color: #e0a800;
+}
+
+/* "More settings" under the pose model (RenderSettingsForm, SPEC-wave2.md item 3) */
+.rsettings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.rsettings__toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rsettings__toggle:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.rsettings__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rsettings__hint {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--font-scale));
+}
+.rsettings__group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.rsettings__boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.rsettings__box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.rsettings__box span {
+  font-weight: 600;
+}
+.rsettings__box--note {
+  color: var(--ink-2);
+}
+.rsettings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.rsettings__summary {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.5;
+}
+.rsettings__warn {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* "Compare versions" above the results (CompareVersions, SPEC-wave2.md item 8) */
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* --pink-strong for text: 5.8:1 on white (--pink is 4.46:1, under AA); --pink stays for borders and marks */
+.compare__problem {
+  margin: 0;
+  color: var(--pink-strong);
+  font-size: calc(13px * var(--font-scale));
+}
+.compare__scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.compare__scroll:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.compare__table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: calc(13px * var(--font-scale));
+}
+.compare__table th,
+.compare__table td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  border-left: 4px solid transparent;
+}
+.compare__table thead th {
+  font-weight: 700;
+  color: var(--ink-2);
+  white-space: normal;
+  min-width: 90px;
+  vertical-align: bottom;
+}
+.compare__row--current {
+  background: var(--purple-50);
+}
+.compare__open {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--purple);
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* the row shown below: the darker purple keeps the button's text readable on the row's tint (4.4:1 before, AA needs 4.5) */
+.compare__row--current .compare__open {
+  color: var(--purple-strong);
+}
+.compare__scroll--loading th,
+.compare__scroll--loading td {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.compare__showing {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.compare__cell--good {
+  border-left-color: #56b4e9 !important;
+}
+.compare__cell--bad {
+  border-left-color: #d55e00 !important;
+}
+.compare__grade {
+  font-weight: 700;
+  font-size: calc(12px * var(--font-scale));
+}
