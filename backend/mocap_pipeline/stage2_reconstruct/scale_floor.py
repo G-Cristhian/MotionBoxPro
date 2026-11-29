@@ -61,6 +61,15 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
     """
     _, length, upright = _body_axis(pose.points)
     metrics.record("scale.upright_frames", int(upright.sum()))
+    # A frame needs both ears and both heels triangulated before its stance can be judged (_mid averages left and
+    # right, so one missing side leaves no heel-to-ear line). When that is what is short, say so: telling a performer
+    # who stood still to "stand upright" sends them to fix the wrong thing (issue #121).
+    measurable = int((np.isfinite(length) & (length > 0)).sum())
+    if measurable < config.MIN_UPRIGHT_FRAMES:
+        raise ValueError(
+            f"the ears and heels were seen by two cameras in only {measurable} frames, need "
+            f"{config.MIN_UPRIGHT_FRAMES} to measure the performer's height (keep the whole body, head to feet, in "
+            f"view of at least two cameras while standing still)")
     if upright.sum() < config.MIN_UPRIGHT_FRAMES:
         raise ValueError(
             f"only {int(upright.sum())} frames with the performer standing upright, need "
