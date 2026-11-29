@@ -48,6 +48,10 @@ def _atoms(data, start, end):
             size = end - pos
         if size < header:
             break
+        if pos + size > end:
+            # runs past its parent: corrupted, and its payload would be read from the atoms after it;
+            # read_metadata reports it like the other unpack failures
+            raise struct.error(f"{kind!r} atom of {size} bytes runs past its parent")
 
         yield kind.decode("latin-1"), pos + header, pos + size
         pos += size
@@ -80,7 +84,12 @@ def _read_moov(path):
                 # read_metadata reports it like the other unpack failures
                 raise struct.error(f"{kind!r} atom of {size} bytes")
             if kind == b"moov":
-                return fp.read(size - header_len)
+                moov = fp.read(size - header_len)
+                if len(moov) < size - header_len:
+                    # the file ends inside its moov (a copy that stopped early): the atoms' sizes promise
+                    # bytes that are not there, so a value can be read cut short ("25" read as "2")
+                    raise struct.error(f"moov of {size} bytes, {len(moov) + header_len} in the file")
+                return moov
             fp.seek(size - header_len, 1)
 
 # keys + values of one meta atom (meta_start, meta_end = its payload) into a dict
@@ -160,7 +169,8 @@ def read_metadata(path):
                 metadata.setdefault(key, value)
     except struct.error as e:
         # an atom ends before its stated size: too few bytes left to unpack
-        raise IPhoneMetadataError(f"{path} has damaged QuickTime metadata (cut short or corrupted?)") from e
+        raise IPhoneMetadataError(f"{path} has damaged QuickTime metadata (cut short or corrupted?). "
+                                  f"To fix: copy original from the phone again and rerun.") from e
 
     return metadata
 
