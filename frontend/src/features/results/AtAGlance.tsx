@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { GRADE_WORD, glanceRows } from './glance'
 import type { ApiGlance } from './glance'
 
@@ -18,13 +20,21 @@ export function AtAGlance({
   onRetry?: () => void
   retrying?: boolean
 }) {
+  // after a Try again pressed from the keyboard: the numbers when they came, the button when it failed (issue #247)
+  const retryFocus = useRetryFocus()
+  const list = useRef<HTMLDListElement>(null)
+  useEffect(() => {
+    if (!retrying) retryFocus.settle(glance ? list.current : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrying])
+
   return (
     <section className="glance" aria-labelledby="glance-title">
       <h2 id="glance-title" className="eyebrow">
         At a glance
       </h2>
       {glance ? (
-        <dl className="glance__list">
+        <dl ref={list} className="glance__list">
           {glanceRows(glance).map((row) => (
             <div key={row.label} className={`glance__row${row.grade ? ` glance__row--${row.grade}` : ''}`}>
               <dt>{row.label}</dt>
@@ -50,9 +60,7 @@ export function AtAGlance({
                 : 'This version has no measurements to show.'}
           </p>
           {failed && onRetry && (
-            <button type="button" className="btn btn--ghost btn--sm" onClick={onRetry} disabled={retrying}>
-              {retrying ? 'Trying…' : 'Try again'}
-            </button>
+            <RetryButton focus={retryFocus} busy={retrying} onRetry={onRetry} />
           )}
         </div>
       )}

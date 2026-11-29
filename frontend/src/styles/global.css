@@ -129,16 +129,20 @@ textarea {
 .btn:active {
   transform: translateY(0);
 }
-/* a disabled button looks disabled: faded, no lift, no hover colour */
+/* a disabled button looks disabled: faded, no lift, no hover colour. A busy Try again is aria-disabled instead, so
+   it keeps keyboard focus (RetryButton.tsx), and looks the same */
 .btn:disabled,
-.btn:disabled:hover {
+.btn:disabled:hover,
+.btn[aria-disabled='true'],
+.btn[aria-disabled='true']:hover {
   opacity: 0.45;
   cursor: not-allowed;
   transform: none;
   box-shadow: none;
 }
 /* ...and keeps its own colour under the pointer: the coloured buttons' hover rules below would darken it */
-.btn--primary:disabled:hover {
+.btn--primary:disabled:hover,
+.btn--primary[aria-disabled='true']:hover {
   background: var(--purple);
 }
 .btn--pink:disabled:hover {

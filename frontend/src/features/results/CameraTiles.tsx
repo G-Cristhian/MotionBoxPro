@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react'
 import { ApiError } from '@/lib/django'
 import { getVersionPoints2d, type ApiVersionResults } from '@/lib/motions'
 import { recordingVideoUrl } from '@/lib/recordings'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { QUALITY_LOOK } from './appearance'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
@@ -39,6 +40,7 @@ export function CameraTiles({
   results,
   resultsProblem,
   onRetryResults,
+  retryingResults = false,
   playback,
   picked = null,
 }: {
@@ -48,6 +50,8 @@ export function CameraTiles({
   /** why the results call failed, when it did: the tiles cannot tell then which video is whose (scan F5) */
   resultsProblem: string | null
   onRetryResults: () => void
+  /** the parent's Try again of the results call is running */
+  retryingResults?: boolean
   playback: Playback
   /** the camera a timeline mark picked (SPEC-wave2.md item 9), outlined; null for none */
   picked?: string | null
@@ -55,6 +59,12 @@ export function CameraTiles({
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const frames = playback.frames
+  // Try again keeps the message and its button, as "Trying…", until the points come, then the section heading takes
+  // keyboard focus (issue #247): `keep` stops the loading line from replacing the message meanwhile
+  const [retrying, setRetrying] = useState(false)
+  const keep = useRef(false)
+  const retryFocus = useRetryFocus()
+  const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     if (!results) {
@@ -62,19 +72,25 @@ export function CameraTiles({
       return
     }
     if (!results.has_points2d) {
+      keep.current = false
+      setRetrying(false)
       setLoad({ kind: 'missing', reason: results.points2d_reason ?? 'This version has no camera points.' })
       return
     }
     const controller = new AbortController()
-    setLoad({ kind: 'loading' })
+    if (!keep.current) setLoad({ kind: 'loading' })
     getVersionPoints2d(motionId, number, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return
+        keep.current = false
+        setRetrying(false)
         const problem = checkPoints2dFile(data, frames)
         setLoad(problem ? { kind: 'missing', reason: `The camera points can't be shown: ${problem}.` } : { kind: 'ready', file: data as Points2dFile })
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        keep.current = false
+        setRetrying(false)
         const status = err instanceof ApiError ? err.status : undefined
         setLoad({
           kind: 'missing',
@@ -87,9 +103,26 @@ export function CameraTiles({
     return () => controller.abort()
   }, [motionId, number, results, resultsProblem, frames, attempt])
 
+  // the parent's retry of the results call failed again: the message stays, the button is ready again
+  useEffect(() => {
+    if (!retryingResults && !results) {
+      keep.current = false
+      setRetrying(false)
+    }
+  }, [retryingResults, results])
+
+  // after a Try again pressed from the keyboard: the section heading when the points came, the button when it failed
+  useEffect(() => {
+    // the button again only when it is still offered; any other answer (points, or a reason there are none) is read
+    // from the heading
+    const offered = load.kind === 'missing' && load.reason.endsWith('Try again.')
+    if (!retrying) retryFocus.settle(offered ? null : heading.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrying])
+
   return (
     <section className="ctiles" aria-labelledby="ctiles-title">
-      <h2 id="ctiles-title" className="qtimeline__title">
+      <h2 ref={heading} id="ctiles-title" className="qtimeline__title">
         What each camera saw
       </h2>
       {load.kind === 'loading' && (
@@ -101,13 +134,16 @@ export function CameraTiles({
         <div className="results__muted" role="status">
           <p>{load.reason}</p>
           {load.reason.endsWith('Try again.') && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => (results ? setAttempt((n) => n + 1) : onRetryResults())}
-            >
-              Try again
-            </button>
+            <RetryButton
+              focus={retryFocus}
+              busy={retrying || retryingResults}
+              onRetry={() => {
+                keep.current = true
+                setRetrying(true)
+                if (results) setAttempt((n) => n + 1)
+                else onRetryResults()
+              }}
+            />
           )}
         </div>
       )}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { glanceRows, GRADE_WORD } from '@/features/results/glance'
 import { listCompareRows, POSE_LABEL, type ApiCompareRow } from '@/lib/motions'
 import { normalise, settingsWords, SMOOTHER_LABEL } from './renderSettings'
@@ -48,22 +49,37 @@ export function CompareVersions({
   }
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // Try again keeps the message and its button on the page, as "Trying…", until the answer comes, so keyboard focus
+  // stays on it; the rows then take focus (issue #247)
+  const [retrying, setRetrying] = useState(false)
+  const retryFocus = useRetryFocus()
+  const region = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (doneCount < 2) return
     const controller = new AbortController()
-    setProblem(null)
+    if (!retrying) setProblem(null)
     listCompareRows(motionId, controller.signal)
       .then((list) => {
         cache.set(key, list)
         setRows(list)
+        setProblem(null)
+        setRetrying(false)
       })
       .catch((err) => {
-        if (!controller.signal.aborted) setProblem(err instanceof Error ? err.message : 'Could not load the comparison.')
+        if (controller.signal.aborted) return
+        setProblem(err instanceof Error ? err.message : 'Could not load the comparison.')
+        setRetrying(false)
       })
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motionId, doneKey, attempt])
+
+  // after a Try again pressed from the keyboard: the table when the rows came, the button again when it failed again
+  useEffect(() => {
+    if (!retrying) retryFocus.settle(problem ? null : region.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrying])
 
   useEffect(() => {
     if (!rows || !focusAfterSelect) return
@@ -83,9 +99,14 @@ export function CompareVersions({
       {problem && (
         <p role="alert" className="compare__problem">
           {problem}{' '}
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAttempt((n) => n + 1)}>
-            Try again
-          </button>
+          <RetryButton
+            focus={retryFocus}
+            busy={retrying}
+            onRetry={() => {
+              setRetrying(true)
+              setAttempt((n) => n + 1)
+            }}
+          />
         </p>
       )}
       {/* while loading, the table's room is held (one empty row per finished render), so the player below does
@@ -117,7 +138,7 @@ export function CompareVersions({
         </div>
       )}
       {rows && (
-        <div className="compare__scroll" role="region" aria-label="Compare versions table" tabIndex={0}>
+        <div ref={region} className="compare__scroll" role="region" aria-label="Compare versions table" tabIndex={0}>
           <table className="compare__table">
             <thead>
               <tr>
