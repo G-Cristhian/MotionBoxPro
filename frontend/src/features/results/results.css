@@ -57,8 +57,8 @@
   position: relative;
   height: min(62vh, 620px);
   min-height: 260px;
-  /* dark in both themes (the quality colours need it); the edge keeps it apart from a dark page */
-  background: #0e1116;
+  /* light or dark with the theme (appearance.ts sceneBackground); the edge keeps it apart from the page */
+  background: var(--scene-bg);
   box-shadow: 0 0 0 1px var(--line);
   border-radius: var(--r-md);
   overflow: hidden;
@@ -87,7 +87,7 @@
   gap: 12px;
   padding: 24px;
   text-align: center;
-  color: #f2f3f6;
+  color: var(--scene-ink);
   font-size: calc(15px * var(--font-scale));
 }
 
@@ -873,7 +873,9 @@
   max-width: min(560px, 100%);
   padding: 14px 18px;
   border-radius: var(--r-md);
-  background: rgba(14, 17, 22, 0.82);
+  /* the page's surface, slightly see-through, so the status reads in either theme */
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--ink);
   white-space: pre-line;
 }
 .results__stage-details {
@@ -885,4 +887,22 @@
   overflow: auto;
   font-size: 12px;
   white-space: pre-wrap;
+}
+
+/* the motion page's "Colours and cameras": the joint quality note, the colour key and the camera list,
+   closed until opened so the side column starts with what matters (VersionResults compactSide) */
+.results__more {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.results__more > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+}
+.results__morebody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
 }

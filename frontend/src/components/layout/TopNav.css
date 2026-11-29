@@ -328,9 +328,9 @@
   flex: none;
   color: var(--muted);
 }
-/* Row hover is shown by colour; the underline setting in Accessibility still applies */
-:root:not([data-underline-links='true']) .topnav__sheet-link:hover,
-:root:not([data-underline-links='true']) .topnav__sheet-utility:hover {
+/* Row hover is shown by colour, not an underline */
+.topnav__sheet-link:hover,
+.topnav__sheet-utility:hover {
   text-decoration: none;
 }
 .topnav__sheet-utility-label {
@@ -434,4 +434,26 @@
   .topnav:not([data-mode]) > .topnav__toggle {
     display: grid;
   }
+}
+
+/* the help popover's shortcut groups (shortcuts.ts) */
+.topnav__shortcutgroups {
+  display: grid;
+  gap: 14px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+.topnav__shortcutgroup h5 {
+  margin: 0 0 2px;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink);
+}
+.topnav__here {
+  color: var(--purple-strong);
+  font-weight: 600;
+}
+.topnav__when {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--muted);
 }

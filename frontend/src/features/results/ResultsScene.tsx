@@ -24,7 +24,8 @@ import { cameraMark, cameraNote, cameraPyramid, sceneBox } from './cameras'
 import type { ViewCamera } from './cameras'
 import { frameBox, orbitAround, zoomBy } from './framing'
 import type { Vec3 } from './framing'
-import { QUALITY_LOOK, SCENE_BACKGROUND, sideOf, SIDE_STYLE } from './appearance'
+import { cameraColours, QUALITY_LOOK, qualityLook, sceneBackground, sideOf, SIDE_STYLE } from './appearance'
+import type { SceneTheme } from './appearance'
 import type { Marker } from './appearance'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
@@ -33,13 +34,9 @@ import type { QualityClass, QualityTable } from './quality'
 import type { SceneTarget } from './panel'
 import type { ViewControls } from './sceneSupport'
 
-/** The desktop preview's look (desktop/src/renderer/viewer.ts): dark background, 6 m grid, 0.5 m cells, axes. */
-const BACKGROUND = SCENE_BACKGROUND
-const GRID_MAIN = 0x3a4250
-const GRID_CELL = 0x242a33
-/** Cameras: light grey; a camera to check: vermillion, dashed, with its number in words (3.9:1 or more on the background). */
-const CAMERA_OK = '#b8bfcc'
-const CAMERA_CHECK = '#d55e00'
+/** The desktop preview's look (desktop/src/renderer/viewer.ts): 6 m grid, 0.5 m cells, axes; dark or light with the theme. */
+const GRID = { dark: { main: 0x3a4250, cell: 0x242a33 }, light: { main: 0xb3b9c6, cell: 0xd9dde5 } } as const
+// Cameras: grey; a camera to check: vermillion, dashed, with its number in words (appearance.ts cameraColours)
 /** How far the view pyramid reaches in front of each camera, metres. */
 const PYRAMID_DEPTH = 0.5
 const MIN_DISTANCE = 0.5
@@ -65,7 +62,10 @@ export function ResultsScene({
   table,
   selectedJoint,
   onPoint,
+  theme,
 }: {
+  /** the site's theme now: the scene is light or dark with it */
+  theme: SceneTheme
   /** null until a finished take has loaded */
   motion: Motion | null
   playback: Playback | null
@@ -84,18 +84,26 @@ export function ResultsScene({
     // flat: no tone mapping, so every colour on screen is exactly its hex in appearance.ts and the
     // legend (react-three-fiber otherwise applies ACES filmic tone mapping to every material)
     <Canvas className="results__canvas" flat camera={{ fov: FOV, near: 0.05, far: 200 }}>
-      <color attach="background" args={[BACKGROUND]} />
+      <color attach="background" args={[sceneBackground(theme)]} />
       <hemisphereLight args={[0xffffff, 0x222233, 1.0]} />
       <directionalLight position={[3, 6, 4]} intensity={0.8} />
-      <gridHelper args={[6, 12, GRID_MAIN, GRID_CELL]} />
-      <axesHelper args={[0.5]} />
+      <gridHelper key={theme} args={[6, 12, GRID[theme].main, GRID[theme].cell]} />
+      {/* the small x, y, z marker: darker red, green and blue on the light background, where the library's pure
+          green up line nearly vanished (scan 3 check) */}
+      <axesHelper
+        key={`axes-${theme}`}
+        args={[0.5]}
+        ref={(axes) => {
+          if (axes && theme === 'light') axes.setColors('#c62828', '#1b7f3a', '#1f4fbf')
+        }}
+      />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
       {motion && playback && (
-        <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} />
+        <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} theme={theme} />
       )}
       {cameras?.map((camera) => (
-        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
+        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} theme={theme} />
       ))}
     </Canvas>
   )
@@ -192,7 +200,9 @@ function Skeleton({
   table,
   selectedJoint,
   onPoint,
+  theme,
 }: {
+  theme: SceneTheme
   motion: Motion
   playback: Playback
   table: QualityTable | null
@@ -221,24 +231,24 @@ function Skeleton({
     () =>
       Object.fromEntries(
         CLASSES.map((q) => {
-          const look = QUALITY_LOOK[q]
+          const look = qualityLook(q, theme)
           // unlit (and the Canvas is flat), so a bone shows exactly the legend's colour
           return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity })]
         }),
       ) as Record<QualityClass, MeshBasicMaterial>,
-    [],
+    [theme],
   )
   const dotMaterials = useMemo(
     () =>
       Object.fromEntries(
         CLASSES.map((q) => {
-          const look = QUALITY_LOOK[q]
+          const look = qualityLook(q, theme)
           return [q, new MeshBasicMaterial({ color: look.colour, transparent: look.opacity < 1, opacity: look.opacity, side: DoubleSide })]
         }),
       ) as Record<QualityClass, MeshBasicMaterial>,
-    [],
+    [theme],
   )
-  const outlineMaterial = useMemo(() => new MeshBasicMaterial({ color: SCENE_BACKGROUND, side: DoubleSide }), [])
+  const outlineMaterial = useMemo(() => new MeshBasicMaterial({ color: sceneBackground(theme), side: DoubleSide }), [theme])
   const markers = useMemo(() => motion.joints.map((name) => SIDE_STYLE[sideOf(name)]), [motion])
   const geometries = useMemo(() => {
     const kinds: Marker[] = ['filled', 'ring', 'diamond']
@@ -248,18 +258,24 @@ function Skeleton({
     >
   }, [])
   const boneGeometry = useMemo(() => new CylinderGeometry(1, 1, 1, 10), [])
+  // materials are remade when the theme changes, so they are freed on their own; the shapes stay
   useEffect(
     () => () => {
       Object.values(boneMaterials).forEach((m) => m.dispose())
       Object.values(dotMaterials).forEach((m) => m.dispose())
       outlineMaterial.dispose()
+    },
+    [boneMaterials, dotMaterials, outlineMaterial],
+  )
+  useEffect(
+    () => () => {
       Object.values(geometries).forEach((g) => {
         g.fill.dispose()
         g.outline.dispose()
       })
       boneGeometry.dispose()
     },
-    [boneMaterials, dotMaterials, outlineMaterial, geometries, boneGeometry],
+    [geometries, boneGeometry],
   )
 
   const a = useMemo(() => new Vector3(), [])
@@ -340,7 +356,8 @@ function Skeleton({
 }
 
 /** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
-function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }) {
+function CameraMarker({ camera, goodPx, theme }: { camera: ViewCamera; goodPx: number; theme: SceneTheme }) {
+  const colours = cameraColours(theme)
   const mark = cameraMark(camera)
   const check = mark === 'check'
   const pyramid = useMemo(() => cameraPyramid(camera, PYRAMID_DEPTH), [camera])
@@ -352,9 +369,9 @@ function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }
   const material = useMemo(
     () =>
       check
-        ? new LineDashedMaterial({ color: CAMERA_CHECK, dashSize: 0.05, gapSize: 0.03 })
-        : new LineBasicMaterial({ color: CAMERA_OK }),
-    [check],
+        ? new LineDashedMaterial({ color: colours.check, dashSize: 0.05, gapSize: 0.03 })
+        : new LineBasicMaterial({ color: colours.ok }),
+    [check, colours.check, colours.ok],
   )
   useEffect(() => () => geometry.dispose(), [geometry])
   useEffect(() => () => material.dispose(), [material])
@@ -370,7 +387,7 @@ function CameraMarker({ camera, goodPx }: { camera: ViewCamera; goodPx: number }
       />
       <mesh position={camera.position}>
         <boxGeometry args={[0.06, 0.06, 0.06]} />
-        <meshBasicMaterial color={check ? CAMERA_CHECK : CAMERA_OK} />
+        <meshBasicMaterial color={check ? colours.check : colours.ok} />
       </mesh>
       <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
         <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
@@ -206,7 +206,15 @@ export function RecordingPage() {
 
       <div className="recording__layout">
         <section>
-          <div className="recording__screen">
+          <div
+            className="recording__screen"
+            // the clip's measured shape (width over height, already turned the way the phone was held)
+            style={
+              recording?.width && recording?.height
+                ? ({ '--clip-ratio': String(recording.width / recording.height) } as CSSProperties)
+                : undefined
+            }
+          >
             {recording ? (
               <video
                 className="recording__video"

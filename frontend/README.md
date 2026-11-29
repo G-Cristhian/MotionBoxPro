@@ -37,10 +37,10 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/login`, `/register`, `/forgot-password`, `/reset-password/:uid/:token` | — | Auth pages, against the Django accounts API. |
 | `/streaming` | 4 | Live capture through the FastAPI server: setup, camera monitor grid or 3D view, a fewer-than-two-cameras alert. `Cameras` tab lists the connected cameras. |
 | `/stream/cam` | — | The phone camera page the QR code opens; it streams the phone's camera to the FastAPI server. |
-| `/projects` | 5 | Project cards and a New project dialog. |
-| `/projects/:projectId` | — | One project's motions and a New motion dialog. |
-| `/motions/:motionId` | 6 | Motion workspace: its recordings and performers, the processing panel, versions, skeleton viewport, transport bar, and the Export panel. |
-| `/motions` | — | Every motion across all projects. |
+| `/projects` | 5 | Leads to `/motions`: projects live inside the Motions page. |
+| `/projects/:projectId` | — | The Motions page with that project picked: its description, Edit project, New motion, Delete project. |
+| `/motions/:motionId` | 6 | Motion workspace: its cameras and performer, the render panel, versions, the 3D view, transport bar, and the Export panel. |
+| `/motions` | — | Every motion, with the projects listed on the left (All motions, each project, New project). |
 | `/recordings` | — | The user's recordings, with **Upload recording**. `/recordings/:recordingId` plays one. `/recordings/new` and `/record` redirect to `/recordings` (recording in the browser isn't built). |
 | `/profile` | — | The user's plan (Silver or Gold), its limits and the storage used; switch plan. |
 | `/settings/:section` | 8 | Settings: `accessibility`, the screen in the deck. Any other section opens it too. |
@@ -72,8 +72,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 - **Motion workspace** — pick a version, click a joint in the viewport to highlight its limb,
   scrub and play the transport, add a recording, set the motion's performer (one for every camera) or a height, and download a
   finished version from the Export panel as BVH (centimetres), JSON or CSV (metres).
-- **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
-  reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
+- **Settings → Accessibility**: theme (System, Light or Dark), text size, interface animation, sounds and
+  one-letter shortcuts on or off are applied live to every screen and kept in `localStorage` as they change.
   “Freeze the 3D viewport” changes how the workspace viewport starts.
 - **New project** creates a project through the Django API and opens it.
 

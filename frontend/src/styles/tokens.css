@@ -64,6 +64,9 @@
   --surface-3: #eeeeee;
   /* Shadow colour behind dialogs */
   --scrim: rgba(11, 11, 18, 0.45);
+  /* The 3D view: its background (features/results/appearance.ts sceneBackground) and text drawn on it */
+  --scene-bg: #f2f3f6;
+  --scene-ink: #0b0b12;
 
 
   color-scheme: light;
@@ -81,9 +84,6 @@
   animation: none !important;
   transition: none !important;
 }
-:root[data-underline-links='true'] a {
-  text-decoration: underline;
-}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
@@ -95,8 +95,7 @@
    setting), and index.html sets it before the first paint so a dark page never flashes white.
    Brand colours are lightened so text in them passes WCAG AA on the dark surfaces, and text on them turns dark
    (--on-accent), the way Material Design's dark theme pairs a light primary with dark text.
-   The 3D view stays dark in both themes: its quality colours (sky blue, yellow, see-through grey) were chosen
-   for a dark background and would vanish on white. */
+   The 3D view follows the theme too, with its own darker quality colours in light mode (appearance.ts). */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
@@ -143,4 +142,6 @@
   --orange-text-strong: #ffc39b;
   --surface-3: #20202a;
   --scrim: rgba(0, 0, 0, 0.6);
+  --scene-bg: #0e1116;
+  --scene-ink: #f2f3f6;
 }

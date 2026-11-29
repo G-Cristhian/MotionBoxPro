@@ -4,8 +4,6 @@ import { CrashScreen } from './CrashScreen'
 import { RequireAuth } from '@/app/RequireAuth'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from '@/features/auth/AuthPages'
-import { ProjectsPage } from '@/features/projects/ProjectsPage'
-import { ProjectDetailPage } from '@/features/projects/ProjectDetailPage'
 import { MotionPage } from '@/features/motions/MotionPage'
 import { MotionsPage } from '@/features/motions/MotionsPage'
 import { TakeResultsPage } from '@/features/results/TakeResultsPage'
@@ -41,8 +39,9 @@ export const router = createBrowserRouter([
         // A page crash stays inside the shell and keeps the top nav
         errorElement: <CrashScreen />,
         children: [
-          { path: 'projects', element: <ProjectsPage /> },
-          { path: 'projects/:projectId', element: <ProjectDetailPage /> },
+          // projects live inside Motions (MotionsPage): the list is the Motions page, a project is it with one picked
+          { path: 'projects', element: <Navigate to="/motions" replace /> },
+          { path: 'projects/:projectId', element: <MotionsPage /> },
           { path: 'motions', element: <MotionsPage /> },
           { path: 'motions/:motionId', element: <MotionPage /> },
           // one take's results view: skeleton, cameras and per-joint quality (docs/specs/take-results/SPEC.md)

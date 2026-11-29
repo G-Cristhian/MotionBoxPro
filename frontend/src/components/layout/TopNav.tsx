@@ -1,15 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { shortcutGroups } from './shortcuts'
+import { useOutsideClick } from '@/components/ui/outsidePress'
 import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon } from '@/components/ui/Icons'
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
 
-const LINKS = [
-  { to: '/projects', label: 'Projects' },
-  { to: '/motions', label: 'Motions' },
+// Projects live inside Motions now (Gianni, 2026-11-29, mock-up A), so there is no Projects tab; Motions stays
+// marked on a project's page (/projects/<id>)
+const LINKS: { to: string; label: string; also?: string }[] = [
+  { to: '/motions', label: 'Motions', also: '/projects' },
   { to: '/recordings', label: 'Recordings' },
   { to: '/streaming', label: 'Streaming' },
 ]
+
+/** Whether a top bar link is the page open now: its own pages, or the ones it stands for (`also`) */
+function linkIsCurrent(link: { to: string; also?: string }, pathname: string) {
+  const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
+  return under(link.to) || (link.also !== undefined && under(link.also))
+}
 
 const FINE_POINTER = '(any-pointer: fine)'
 
@@ -23,13 +32,29 @@ interface Layout {
   wordmark: boolean
 }
 
+/** Every shortcut, grouped, the group for the page you are on first (shortcuts.ts) */
 function ShortcutList() {
+  const { pathname } = useLocation()
   return (
-    <dl className="topnav__shortcuts">
-      {/* only shortcuts that exist: R is handled on the Streaming page (StreamingPage.tsx) */}
-      <dt>R</dt>
-      <dd>Start / stop a take on the Streaming page</dd>
-    </dl>
+    <div className="topnav__shortcutgroups">
+      {shortcutGroups(pathname).map((g) => (
+        <section key={g.id} className="topnav__shortcutgroup" aria-labelledby={`keys-${g.id}`}>
+          <h5 id={`keys-${g.id}`}>
+            {g.title}
+            {g.here && <span className="topnav__here"> (this page)</span>}
+          </h5>
+          {g.when && <p className="topnav__when">{g.when}</p>}
+          <dl className="topnav__shortcuts">
+            {g.shortcuts.map((k) => (
+              <Fragment key={k.keys}>
+                <dt>{k.keys}</dt>
+                <dd>{k.does}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </div>
   )
 }
 
@@ -164,6 +189,10 @@ export function TopNav() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [sheetOpen])
 
+  // a whole click outside the open menu and its button (pressed and released outside) closes it (outsidePress.ts)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  useOutsideClick([popoverRef, helpButtonRef, accountButtonRef], () => setPopover(null), popover !== null)
+
   useEffect(() => {
     if (!popover) return
     const trigger = popover === 'help' ? helpButtonRef : accountButtonRef
@@ -227,15 +256,21 @@ export function TopNav() {
       </Link>
 
       <nav className="topnav__links" aria-label="Main">
-        {LINKS.map((link) => (
-          <NavLink
-            key={link.to}
-            to={link.to}
-            className={({ isActive }) => `topnav__link${isActive ? ' is-active' : ''}`}
-          >
-            {link.label}
-          </NavLink>
-        ))}
+        {LINKS.map((link) => {
+          // a plain Link with its own marking: NavLink gives aria-current only on an exact match, so the Motions
+          // tab on a project page (/projects/<id>) looked current but was not announced as such (scan 3, B-F7)
+          const current = linkIsCurrent(link, pathname)
+          return (
+            <Link
+              key={link.to}
+              to={link.to}
+              className={`topnav__link${current ? ' is-active' : ''}`}
+              aria-current={current ? 'page' : undefined}
+            >
+              {link.label}
+            </Link>
+          )
+        })}
       </nav>
 
       <div className="topnav__actions">
@@ -289,14 +324,14 @@ export function TopNav() {
       </button>
 
       {popover === 'help' && (
-        <div id="topnav-help" className="topnav__menu" role="dialog" aria-label="Help">
+        <div id="topnav-help" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Help">
           <h4>Keyboard shortcuts</h4>
           <ShortcutList />
         </div>
       )}
 
       {popover === 'account' && user && (
-        <div id="topnav-account" className="topnav__menu" role="dialog" aria-label="Account">
+        <div id="topnav-account" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Account">
           <h4>{displayName}</h4>
           <p style={{ color: 'var(--muted)', fontSize: '13px', marginBottom: 12 }}>{user.email}</p>
           <Link className="menu-item" to="/profile" onClick={() => setPopover(null)}>
@@ -327,23 +362,20 @@ export function TopNav() {
             <ul className="topnav__sheet-links">
               {LINKS.map((link, index) => (
                 <li key={link.to}>
-                  <NavLink
+                  <Link
                     ref={index === 0 ? firstSheetLinkRef : undefined}
                     to={link.to}
                     className="topnav__sheet-link"
+                    aria-current={linkIsCurrent(link, pathname) ? 'page' : undefined}
                     onClick={closeSheet}
                   >
-                    {({ isActive }) => (
-                      <>
-                        <span className="topnav__sheet-label">{link.label}</span>
-                        {isActive && (
-                          <span className="topnav__sheet-current" aria-hidden="true">
-                            Current page
-                          </span>
-                        )}
-                      </>
+                    <span className="topnav__sheet-label">{link.label}</span>
+                    {linkIsCurrent(link, pathname) && (
+                      <span className="topnav__sheet-current" aria-hidden="true">
+                        Current page
+                      </span>
                     )}
-                  </NavLink>
+                  </Link>
                 </li>
               ))}
             </ul>

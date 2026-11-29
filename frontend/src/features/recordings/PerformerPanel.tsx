@@ -48,7 +48,7 @@ function checkPerformer(name: string, height: string, heightRequired: boolean) {
 
 /** The line under a save button naming the required fields still empty, or null when none are. */
 function missingMessage(check: ReturnType<typeof checkPerformer>) {
-  const missing = [check.nameMissing && 'Full name', check.heightMissing && 'Height'].filter(Boolean)
+  const missing = [check.nameMissing && 'Name', check.heightMissing && 'Height'].filter(Boolean)
   return missing.length ? `*Needs ${missing.join(' and ')} to be filled out before saving` : null
 }
 
@@ -81,8 +81,6 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
   const [savedHeight, setSavedHeight] = useState<number | null>(performerHeight)
   const [name, setName] = useState(accountName)
   const [height, setHeight] = useState('')
-  const [email, setEmail] = useState('')
-  const [phone, setPhone] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
@@ -131,8 +129,6 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
       setNewChecked(false)
       setName(accountName)
       setHeight('')
-      setEmail('')
-      setPhone('')
       selectRef.current?.focus()
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -189,8 +185,9 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
         const created = await createPerformer({
           full_name: name.trim(),
           height_m: height ? Number(height) : null,
-          email: email.trim(),
-          phone: phone.trim(),
+          // a performer is a name and a height (Gianni, 2026-11-29: "Remove the email and phone")
+          email: '',
+          phone: '',
         })
         target = created.id
       } else if (choice !== NONE) {
@@ -219,6 +216,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
   }
 
   function startEditing(p: Performer) {
+    setError(null)
     setDraft({
       full_name: p.full_name,
       height: p.height_m != null ? String(p.height_m) : '',
@@ -281,6 +279,8 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
             setChoice(e.target.value)
             setNewChecked(false)
             setEditing(false)
+            // an earlier save's error belongs to the earlier choice (scan 3, B-F9)
+            setError(null)
           }}
           // On a closed select, Chrome on Windows and Linux makes these keys pick the next option at once,
           // which switches the step below on every press. They open the list instead, where the arrows
@@ -359,7 +359,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
         <div className="performer-panel__details">
           <label className="field">
             <span className="field__label">
-              Full name
+              Name
               <RequiredMark />
             </span>
             <input
@@ -368,6 +368,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               aria-required="true"
               aria-invalid={detailsChecked && detailsCheck.nameMissing}
               value={draft.full_name}
+              maxLength={150}
               onChange={(e) => setDraft({ ...draft, full_name: e.target.value })}
             />
           </label>
@@ -402,24 +403,6 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               Height must be between 1.00 and 2.50 m.
             </p>
           )}
-          <label className="field">
-            <span className="field__label">Email</span>
-            <input
-              className="input"
-              type="email"
-              value={draft.email}
-              onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span className="field__label">Phone</span>
-            <input
-              className="input"
-              type="tel"
-              value={draft.phone}
-              onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
-            />
-          </label>
           <div className="performer-panel__actions">
             <button
               type="button"
@@ -448,7 +431,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
         <>
           <label className="field">
             <span className="field__label">
-              Full name
+              Name
               <RequiredMark />
             </span>
             <input
@@ -457,6 +440,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               aria-required="true"
               aria-invalid={newChecked && newCheck.nameMissing}
               value={name}
+              maxLength={150}
               onChange={(e) => setName(e.target.value)}
             />
           </label>
@@ -484,14 +468,6 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
               Height must be between 1.00 and 2.50 m.
             </p>
           )}
-          <label className="field">
-            <span className="field__label">Email</span>
-            <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field__label">Phone</span>
-            <input className="input" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </label>
         </>
       )}
 

@@ -150,6 +150,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const project = await apiUpdateProject(id, input)
         // a change moves it to the top, as the server orders by last change
         setProjects((list) => [project, ...list.filter((p) => p.id !== id)])
+        // motions carry their projects' names (the card links), so they reload too (scan 3, B-F3)
+        void refreshMotions()
         return project
       },
       createMotion: async (input) => {

@@ -5,7 +5,7 @@ import { rangeFill } from '@/lib/rangeFill'
 import './settings.css'
 
 const SECTIONS = [
-  { id: 'accessibility', title: 'Accessibility', sub: 'Motion, sound, text spacing', Icon: AccessibilityIcon },
+  { id: 'accessibility', title: 'Accessibility', sub: 'Theme, text size, motion, sound, keys', Icon: AccessibilityIcon },
 ] as const
 
 type SectionId = (typeof SECTIONS)[number]['id']
@@ -25,7 +25,7 @@ const THEMES: { id: Theme; label: string }[] = [
 
 export function SettingsPage() {
   const { section } = useParams()
-  const { settings, update, save, reset } = useSettings()
+  const { settings, update, reset } = useSettings()
   const active: SectionId = SECTIONS.some((s) => s.id === section)
     ? (section as SectionId)
     : 'accessibility'
@@ -78,6 +78,22 @@ export function SettingsPage() {
                             type="button"
                             aria-pressed={settings.theme === t.id}
                             onClick={() => update({ theme: t.id })}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="field" style={{ marginTop: 16 }}>
+                      <span className="field__label" id="text-size-label">Text size</span>
+                      <span className="field__hint">Applies to every screen, not just this one.</span>
+                      <div className="sizes" role="group" aria-labelledby="text-size-label">
+                        {TEXT_SIZES.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-pressed={settings.textSize === t.id}
+                            onClick={() => update({ textSize: t.id })}
                           >
                             {t.label}
                           </button>
@@ -150,84 +166,24 @@ export function SettingsPage() {
                   </fieldset>
                 </div>
 
-                <fieldset className="fieldset">
-                  <legend>Text and spacing</legend>
-                  <div className="field">
-                    <span className="field__label">Text size</span>
-                    <span className="field__hint">Applies to every screen, not just this one.</span>
-                    <div className="sizes">
-                      {TEXT_SIZES.map((s) => (
-                        <button
-                          key={s.id}
-                          aria-pressed={settings.textSize === s.id}
-                          onClick={() => update({ textSize: s.id })}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="field" style={{ marginTop: 22 }}>
-                    <span className="field__label">Letter spacing</span>
-                    <div className="slider" style={{ marginTop: 10 }}>
+                <div className="settings__stack">
+                  <fieldset className="fieldset">
+                    <legend>Keyboard</legend>
+                    <label className="check">
                       <input
-                        type="range"
-                        {...SETTING_RANGES.letterSpacing}
-                        step={0.01}
-                        value={settings.letterSpacing}
-                        style={rangeFill(settings.letterSpacing, SETTING_RANGES.letterSpacing.min, SETTING_RANGES.letterSpacing.max)}
-                        aria-label="Letter spacing"
-                        onChange={(e) => update({ letterSpacing: Number(e.target.value) })}
+                        type="checkbox"
+                        checked={settings.singleKeyShortcuts}
+                        onChange={(e) => update({ singleKeyShortcuts: e.target.checked })}
                       />
-                      <span className="slider__value">{settings.letterSpacing.toFixed(2)}em</span>
-                    </div>
-                  </div>
-
-                  <div className="field" style={{ marginTop: 18 }}>
-                    <span className="field__label">Word spacing</span>
-                    <span className="field__hint">
-                      Widens the gap between words without stretching the line.
-                    </span>
-                    <div className="slider" style={{ marginTop: 10 }}>
-                      <input
-                        type="range"
-                        {...SETTING_RANGES.wordSpacing}
-                        step={0.01}
-                        value={settings.wordSpacing}
-                        style={rangeFill(settings.wordSpacing, SETTING_RANGES.wordSpacing.min, SETTING_RANGES.wordSpacing.max)}
-                        aria-label="Word spacing"
-                        onChange={(e) => update({ wordSpacing: Number(e.target.value) })}
-                      />
-                      <span className="slider__value">{settings.wordSpacing.toFixed(2)}em</span>
-                    </div>
-                  </div>
-
-                  <div className="field" style={{ marginTop: 18 }}>
-                    <span className="field__label">Line height</span>
-                    <div className="slider" style={{ marginTop: 10 }}>
-                      <input
-                        type="range"
-                        {...SETTING_RANGES.lineHeight}
-                        step={0.1}
-                        value={settings.lineHeight}
-                        style={rangeFill(settings.lineHeight, SETTING_RANGES.lineHeight.min, SETTING_RANGES.lineHeight.max)}
-                        aria-label="Line height"
-                        onChange={(e) => update({ lineHeight: Number(e.target.value) })}
-                      />
-                      <span className="slider__value">{settings.lineHeight.toFixed(1)}</span>
-                    </div>
-                  </div>
-
-                  <label className="check" style={{ marginTop: 18 }}>
-                    <input
-                      type="checkbox"
-                      checked={settings.underlineLinks}
-                      onChange={(e) => update({ underlineLinks: e.target.checked })}
-                    />
-                    Always underline links
-                  </label>
-                </fieldset>
+                      One-letter shortcuts (R starts and stops a take on Streaming)
+                    </label>
+                    <p className="field__hint" style={{ marginTop: 8 }}>
+                      Turn this off if you use speech input or a screen reader and keys trigger things by accident.
+                      Keys that only work while the take player has focus stay on. The ? button at the top lists every
+                      shortcut.
+                    </p>
+                  </fieldset>
+                </div>
               </div>
 
               <div className="settings__preview">
@@ -235,8 +191,7 @@ export function SettingsPage() {
                 <div className="settings__previewbox">
                   <h4>Sample heading</h4>
                   <p>
-                    This is how body text looks with these settings. Change the size and spacing on the
-                    left to see it here.
+                    This is how body text looks with these settings. Change the text size to see it here.
                   </p>
                 </div>
               </div>
@@ -247,8 +202,8 @@ export function SettingsPage() {
             <p className="note">
               <InfoIcon />
               <span>
-                <b>You can change this later</b> — every setting here can be adjusted at any time,
-                and nothing you have recorded is affected.
+                <b>Saved as you change it:</b> every setting applies at once, on every screen, and stays after a
+                reload. Nothing you have recorded is affected.
               </span>
             </p>
             <button
@@ -258,14 +213,6 @@ export function SettingsPage() {
               }}
             >
               Reset to defaults
-            </button>
-            <button
-              className="btn btn--primary"
-              onClick={() => {
-                save()
-              }}
-            >
-              Save changes
             </button>
           </div>
         </section>

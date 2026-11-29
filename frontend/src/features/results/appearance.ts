@@ -61,6 +61,40 @@ export const QUALITY_LOOK: Record<QualityClass, QualityLook> = {
   },
 }
 
+/**
+ * The 3D view follows the site's light or dark theme (Gianni, 2026-11-29: "The 3d view should have a light
+ * mode"). Dark keeps the desktop preview's look above. Light has its own background and darker colours,
+ * because sky blue, yellow and the see-through greys cannot be seen on white: good is the Okabe and Ito blue,
+ * so-so a dark gold, bad a deeper vermillion, each 3:1 or more on the light background (WCAG 2.2, 1.4.11,
+ * tested). Thickness still tells the states apart without colour.
+ */
+export type SceneTheme = 'light' | 'dark'
+export const SCENE_BACKGROUND_LIGHT = '#f2f3f6'
+
+const LIGHT_COLOURS: Record<QualityClass, { colour: string; opacity: number }> = {
+  [Q.Good]: { colour: '#0072B2', opacity: 1 },
+  [Q.SoSo]: { colour: '#9A7B00', opacity: 1 },
+  [Q.Bad]: { colour: '#B23C00', opacity: 1 },
+  [Q.Filled]: { colour: '#3B404C', opacity: 0.6 },
+  [Q.Untracked]: { colour: '#14161C', opacity: 0.5 },
+  [Q.Unknown]: { colour: '#5B6070', opacity: 1 },
+}
+
+/** The 3D view's background in a theme. */
+export function sceneBackground(theme: SceneTheme): string {
+  return theme === 'light' ? SCENE_BACKGROUND_LIGHT : SCENE_BACKGROUND
+}
+
+/** How a quality state looks in the 3D view in a theme: the dark look, with light mode's colours swapped in. */
+export function qualityLook(q: QualityClass, theme: SceneTheme): QualityLook {
+  return theme === 'light' ? { ...QUALITY_LOOK[q], ...LIGHT_COLOURS[q] } : QUALITY_LOOK[q]
+}
+
+/** Camera outlines in the 3D view: fine, and to check (3:1 or more on the background). */
+export function cameraColours(theme: SceneTheme): { ok: string; check: string } {
+  return theme === 'light' ? { ok: '#5B6070', check: '#B23C00' } : { ok: '#b8bfcc', check: '#d55e00' }
+}
+
 /** The legend's words for a state, with the take's cut-offs filled in. */
 export function meaningOf(q: QualityClass, thresholds: { good: number; bad: number }) {
   return QUALITY_LOOK[q].meaning.replace('{good}', String(thresholds.good)).replace('{bad}', String(thresholds.bad))

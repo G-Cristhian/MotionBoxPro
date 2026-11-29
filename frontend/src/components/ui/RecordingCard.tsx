@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { recordingThumbnailUrl } from '@/lib/recordings'
+import { CheckIcon } from './Icons'
+// the check badge's look is shared with the motion page's picker
+import '@/features/motions/AddRecordingDialog.css'
 import type { Recording } from '@/types'
 import './cards.css'
 
@@ -11,11 +14,21 @@ import './cards.css'
 /** How many motion tags a card shows before "+N more" */
 const CARD_TAGS = 3
 
-export function RecordingCard({ recording }: { recording: Recording }) {
+/**
+ * With `select`, the card is a toggle for picking recordings (the Recordings page's Select mode) instead of
+ * a link to the recording's page.
+ */
+export function RecordingCard({
+  recording,
+  select,
+}: {
+  recording: Recording
+  select?: { on: boolean; onToggle: () => void; disabled?: boolean }
+}) {
   const [noPreview, setNoPreview] = useState(false)
 
-  return (
-    <Link className="rcard" to={`/recordings/${recording.id}`}>
+  const inner = (
+    <>
       <div className="rcard__frame">
         {noPreview ? (
           <span className="rcard__play" aria-hidden="true" />
@@ -30,6 +43,11 @@ export function RecordingCard({ recording }: { recording: Recording }) {
           />
         )}
         <span className="rcard__time">{recording.duration}</span>
+        {select?.on && (
+          <span className="pick__check rcard__check" aria-hidden="true">
+            <CheckIcon size={14} />
+          </span>
+        )}
       </div>
       <p className="rcard__name">{recording.name}</p>
       {/* the motions it is in, as tags (Gianni, 2026-11-29); plain text, since the whole card is already a link */}
@@ -45,6 +63,26 @@ export function RecordingCard({ recording }: { recording: Recording }) {
           {recording.motions.length > CARD_TAGS && <li className="tag tag--more">+{recording.motions.length - CARD_TAGS} more</li>}
         </ul>
       )}
+    </>
+  )
+
+  if (select) {
+    return (
+      <button
+        type="button"
+        className={select.on ? 'rcard rcard--select rcard--on' : 'rcard rcard--select'}
+        aria-pressed={select.on}
+        disabled={select.disabled}
+        onClick={select.onToggle}
+      >
+        {inner}
+      </button>
+    )
+  }
+
+  return (
+    <Link className="rcard" to={`/recordings/${recording.id}`}>
+      {inner}
     </Link>
   )
 }

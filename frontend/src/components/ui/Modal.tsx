@@ -48,6 +48,10 @@ export function Modal({
   children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  // whether the current press started on the backdrop itself
+  const backdropDown = useRef(false)
+  // and whether it was released there
+  const backdropUp = useRef(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -118,7 +122,25 @@ export function Modal({
   }, [])
 
   return createPortal(
-    <div className="modal__backdrop" onClick={onClose}>
+    // the backdrop closes the dialog only on a whole click on it: pressed and released there (outsidePress.ts),
+    // so a press inside the dialog dragged out onto the backdrop keeps it open
+    <div
+      className="modal__backdrop"
+      onPointerDown={(e) => {
+        backdropDown.current = e.target === e.currentTarget
+        backdropUp.current = false
+      }}
+      // the release must land on the backdrop too: a press there dragged onto the dialog keeps it open (scan 3, A-F2)
+      onPointerUp={(e) => {
+        backdropUp.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        const whole = backdropDown.current && backdropUp.current && e.target === e.currentTarget
+        backdropDown.current = false
+        backdropUp.current = false
+        if (whole) onClose()
+      }}
+    >
       <div
         ref={dialogRef}
         className={wide ? 'modal modal--wide' : 'modal'}
