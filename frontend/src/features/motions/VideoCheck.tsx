@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { checkVideos, type ApiVideoCheck, type CheckNote } from '@/lib/motions'
-import { CLAP_LOUDNESS, type RenderSettings } from './renderSettings'
+import { loudnessLabel, type RenderSettings } from './renderSettings'
 import './renderPanels.css'
 
 const LEVEL_WORD = { problem: 'Problem', warning: 'Warning', info: 'Note' } as const
@@ -69,7 +69,7 @@ export function VideoCheck({
       const answer = await checkVideos(motionId, used)
       if (asked === current.current) {
         setResult(answer)
-        const loud = CLAP_LOUDNESS.find((c) => c.value === used.clap_loudness)?.label ?? String(used.clap_loudness)
+        const loud = loudnessLabel(used.clap_loudness, used.sync_signal)
         setCheckedWith(
           `Listened for the ${used.sync_signal === 'chirp' ? 'chirp' : 'clap'} (loudness ${loud})` +
             (used.clap_times ? ', with the typed times' : '') +

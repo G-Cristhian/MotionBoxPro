@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { glanceRows, GRADE_WORD } from '@/features/results/glance'
 import { listCompareRows, POSE_LABEL, type ApiCompareRow } from '@/lib/motions'
-import { CLAP_LOUDNESS, normalise, SMOOTHER_LABEL } from './renderSettings'
+import { loudnessLabel, normalise, SMOOTHER_LABEL } from './renderSettings'
 import './renderPanels.css'
 
 // rows by motion and finished count, so choosing a row (which redraws the results around this table) shows them at
@@ -9,12 +9,18 @@ import './renderPanels.css'
 const cache = new Map<string, ApiCompareRow[]>()
 let focusAfterSelect: string | null = null
 
+/** the at-a-glance columns when a row has no numbers to name them (glanceRows' labels, in order) */
+const GLANCE_HEADS = ['Calibration error, worst camera', 'Triangulation error, mean', 'Bone length spread', 'Joints missing', 'Upright frames for height', 'Total time']
+
 /** The settings that differ from the defaults, in a few words ("Quiet clap, typed clap times"). */
 function settingsWords(row: ApiCompareRow): string {
   const s = normalise(row.settings)
   const words: string[] = []
   if (s.sync_signal === 'chirp') words.push('chirp')
-  if (s.clap_loudness !== 1) words.push(CLAP_LOUDNESS.find((c) => c.value === s.clap_loudness)?.label ?? `loudness ${s.clap_loudness}`)
+  if (s.clap_loudness !== 1) {
+    const said = loudnessLabel(s.clap_loudness, s.sync_signal)
+    words.push(said === String(s.clap_loudness) ? `loudness ${s.clap_loudness}` : said)
+  }
   if (s.clap_times) words.push('typed clap times')
   if (s.fov && s.fov.some((v) => v !== null)) words.push('field of view set')
   if (s.calibration_from) words.push(`calibration from ${s.calibration_from_label ?? 'an earlier render'}`)
@@ -86,9 +92,36 @@ export function CompareVersions({
           </button>
         </p>
       )}
-      {!rows && !problem && <p className="rsettings__hint">Loading the finished versions…</p>}
+      {/* while loading, the table's room is held (one empty row per finished render), so the player below does
+          not jump down when the rows arrive (the website checks of 2026-11-29: layout shift 0.13 on desktop) */}
+      {!rows && !problem && (
+        <div className="compare__scroll compare__scroll--loading">
+          <p className="sr-only" role="status">
+            Loading the finished versions…
+          </p>
+          <table className="compare__table" aria-hidden="true">
+            <thead>
+              <tr>
+                {['Version', 'Pose model', 'Smoother', 'Other settings', ...GLANCE_HEADS].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: doneCount }, (_, i) => (
+                <tr key={i}>
+                  <th scope="row">{i === 0 ? 'Loading…' : '\u00a0'}</th>
+                  <td colSpan={3 + GLANCE_HEADS.length}>{'\u00a0'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {rows && (
-        <div className="compare__scroll" role="region" aria-labelledby="compare-title" tabIndex={0}>
+        <div className="compare__scroll" role="region" aria-label="Compare versions table" tabIndex={0}>
           <table className="compare__table">
             <thead>
               <tr>
@@ -96,7 +129,7 @@ export function CompareVersions({
                 <th scope="col">Pose model</th>
                 <th scope="col">Smoother</th>
                 <th scope="col">Other settings</th>
-                {(heads ?? ['Calibration error, worst camera', 'Triangulation error, mean', 'Bone length spread', 'Joints missing', 'Upright frames for height', 'Total time']).map((h) => (
+                {(heads ?? GLANCE_HEADS).map((h) => (
                   <th key={h} scope="col">
                     {h}
                   </th>
@@ -114,7 +147,8 @@ export function CompareVersions({
                         type="button"
                         className="compare__open"
                         data-compare-row={row.uuid}
-                        aria-label={showing ? `Version ${row.number}, shown below` : `Show version ${row.number}`}
+                        // the name starts with the words on the button ("v3"), so voice control finds it (WCAG 2.5.3)
+                        aria-label={showing ? `v${row.number}, shown below` : `v${row.number}: show it`}
                         onClick={() => {
                           focusAfterSelect = row.uuid
                           onSelect(row.uuid)

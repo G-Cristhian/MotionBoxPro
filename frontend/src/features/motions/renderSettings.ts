@@ -31,11 +31,18 @@ export const DEFAULT_SETTINGS: RenderSettings = {
 }
 
 export const SMOOTHER_LABEL: Record<Smoother, string> = { savgol: 'Savitzky-Golay', butterworth: 'Butterworth' }
+/** the loudness choices; their words name the sync sound, so show them with loudnessLabel */
 export const CLAP_LOUDNESS: { value: number; label: string }[] = [
   { value: 1, label: 'Normal' },
-  { value: 0.7, label: 'Quiet clap' },
-  { value: 0.5, label: 'Very quiet clap' },
+  { value: 0.7, label: 'Quiet' },
+  { value: 0.5, label: 'Very quiet' },
 ]
+/** A loudness in words for the chosen sync signal: "Normal", "Quiet clap", "Very quiet chirp"; the number if unknown. */
+export function loudnessLabel(value: number, signal: SyncSignal): string {
+  const found = CLAP_LOUDNESS.find((c) => c.value === value)
+  if (!found) return String(value)
+  return value === 1 ? found.label : `${found.label} ${signal === 'chirp' ? 'chirp' : 'clap'}`
+}
 export const SYNC_LABEL: Record<SyncSignal, string> = { clap: 'Clap', chirp: 'Chirp (the sync sound)' }
 /** the pipeline's field of view for a camera without lens data (mocap_pipeline config.DEFAULT_HFOV_DEG) */
 export const DEFAULT_FOV_DEG = 65
@@ -220,7 +227,7 @@ const seconds = (t: number) => `${t.toFixed(2)} s`
 /** A render's settings as lines for its results: "Smoother: Butterworth", "Clap times: typed (Cam 1 1.25 s, …)". */
 export function describe(settings: RenderSettings, cameraNames: string[]): string[] {
   const s = normalise(settings)
-  const loud = CLAP_LOUDNESS.find((c) => c.value === s.clap_loudness)?.label ?? String(s.clap_loudness)
+  const loud = loudnessLabel(s.clap_loudness, s.sync_signal)
   const sound = s.sync_signal === 'chirp' ? 'chirp' : 'clap'
   const lines = [
     `Smoother: ${SMOOTHER_LABEL[s.smoother] ?? s.smoother}`,

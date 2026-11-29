@@ -9,6 +9,7 @@ import {
   followCameras,
   formFrom,
   isDefault,
+  loudnessLabel,
   otherSmoother,
   rerunSettings,
   toRequest,
@@ -94,6 +95,16 @@ test('a render with settings lists them for its results', () => {
   assert.match(lines.join('\n'), /loudness Very quiet clap/)
   assert.match(lines.join('\n'), /Clap times typed: Cam 1 1\.25 s, Cam 2 0\.80 s/)
   assert.match(lines.join('\n'), /Field of view: Cam 2 70°/)
+})
+
+test('with the chirp chosen, the loudness words name the chirp, not the clap', () => {
+  const lines = describe({ ...DEFAULT_SETTINGS, sync_signal: 'chirp', clap_loudness: 0.5 }, names)
+  assert.match(lines.join('\n'), /loudness Very quiet chirp/)
+  assert.doesNotMatch(lines.join('\n'), /clap/i)
+  assert.equal(loudnessLabel(0.7, 'chirp'), 'Quiet chirp')
+  assert.equal(loudnessLabel(0.7, 'clap'), 'Quiet clap')
+  assert.equal(loudnessLabel(1, 'chirp'), 'Normal')
+  assert.equal(loudnessLabel(0.3, 'clap'), '0.3')
 })
 
 test('a render that reused a calibration names the render it came from', () => {
