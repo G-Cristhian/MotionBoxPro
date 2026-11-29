@@ -71,6 +71,7 @@ export function VersionResults({
   sideBottom,
   notice,
   above,
+  compactSide = false,
 }: {
   motionId: string
   /** the version shown; undefined when the motion has none yet */
@@ -96,6 +97,11 @@ export function VersionResults({
   notice?: string | null
   /** what the main column starts with, above the player (the motion page's version comparison) */
   above?: ReactNode
+  /**
+   * The motion page's narrower side column: the joint quality note, the colour key and the camera list sit
+   * behind one closed "Colours and cameras" section (Gianni, 2026-11-29: the side bars are "very cluttered").
+   */
+  compactSide?: boolean
 }) {
   const { settings } = useSettings()
   const [attempt, setAttempt] = useState(0)
@@ -267,6 +273,37 @@ export function VersionResults({
     }
   }
   const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
+
+  // the joint quality note, the colour key and the camera list: open on the version page, behind
+  // "Colours and cameras" on the motion page (compactSide)
+  const sideDetails = () => (
+    <>
+        <h2 className="eyebrow">Joint quality</h2>
+        {quality.kind === 'ready' ? (
+          <p className="results__muted" role="status">
+            Recorded for {quality.file.frames.toLocaleString()} frames from {quality.file.cameras.length} cameras.
+            {quality.file.rebuilt && <> Approximate: rebuilt from an older run, so a few joints may differ from a fresh one.</>}
+            {quality.source === 'sample' && <span className="results__sample"> From a sample file (development only).</span>}
+          </p>
+        ) : quality.kind === 'missing' ? (
+          <div className="results__muted" role="status">
+            <p>{quality.reason}</p>
+            {quality.canRetry && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={retryQuality}>
+                Try again
+              </button>
+            )}
+          </div>
+        ) : quality.kind === 'loading' ? (
+          <p className="results__muted" role="status">
+            Loading the joint quality…
+          </p>
+        ) : null}
+        <QualityLegend thresholds={thresholds} hasQuality={table !== null} calibrationGoodPx={results?.calibration_good_px ?? 3} />
+        <h2 className="eyebrow">Cameras and calibration error</h2>
+        <CameraList cameras={results?.cameras ?? null} problem={cameraProblem} goodPx={results?.calibration_good_px ?? 3} />
+    </>
+  )
 
   return (
     <>
@@ -467,30 +504,14 @@ export function VersionResults({
             </dd>
           </dl>
         )}
-        <h2 className="eyebrow">Joint quality</h2>
-        {quality.kind === 'ready' ? (
-          <p className="results__muted" role="status">
-            Recorded for {quality.file.frames.toLocaleString()} frames from {quality.file.cameras.length} cameras.
-            {quality.file.rebuilt && <> Approximate: rebuilt from an older run, so a few joints may differ from a fresh one.</>}
-            {quality.source === 'sample' && <span className="results__sample"> From a sample file (development only).</span>}
-          </p>
-        ) : quality.kind === 'missing' ? (
-          <div className="results__muted" role="status">
-            <p>{quality.reason}</p>
-            {quality.canRetry && (
-              <button type="button" className="btn btn--ghost btn--sm" onClick={retryQuality}>
-                Try again
-              </button>
-            )}
-          </div>
-        ) : quality.kind === 'loading' ? (
-          <p className="results__muted" role="status">
-            Loading the joint quality…
-          </p>
-        ) : null}
-        <QualityLegend thresholds={thresholds} hasQuality={table !== null} calibrationGoodPx={results?.calibration_good_px ?? 3} />
-        <h2 className="eyebrow">Cameras and calibration error</h2>
-        <CameraList cameras={results?.cameras ?? null} problem={cameraProblem} goodPx={results?.calibration_good_px ?? 3} />
+        {compactSide ? (
+          <details className="results__more">
+            <summary>Colours and cameras</summary>
+            <div className="results__morebody">{sideDetails()}</div>
+          </details>
+        ) : (
+          sideDetails()
+        )}
           </>
         )}
         {sideBottom}

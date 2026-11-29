@@ -582,25 +582,29 @@ export function MotionPage() {
       </div>
 
       <div className="ws">
-        {/* ---------------- recordings / performer / devices ---------------- */}
+        {/* ---------------- cameras / performer / render ----------------
+            Kept short (Gianni, 2026-11-29: "The left side bar is too busy right now"): one line per camera, one
+            performer row, the render controls; long explanations are one line each */}
         <aside className="ws__left">
           <section>
-            <p className="eyebrow">Recordings</p>
-            <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 8 }}>
-              {lost ? 'Lost connection' : (MOTION_STATUS_LABEL[detail.status] ?? detail.status)} ·{' '}
-              {detail.recording_count}{' '}
-              {detail.recording_count === 1 ? 'recording' : 'recordings'}
-            </p>
+            <h2 className="eyebrow ws__heading">
+              Cameras <span className="ws__count">{detail.recording_count}</span>
+            </h2>
+            {lost && <p className="ws__note">Lost connection with the server.</p>}
+            {!lost && detail.status !== 'draft' && (
+              <p className="ws__note">{MOTION_STATUS_LABEL[detail.status] ?? detail.status}</p>
+            )}
             <div className="takelist">
               {detail.recordings.map((r, i) => (
                 <div key={r.uuid} className="takelist__row takelist__row--order">
                   <div className="takelist__text">
-                    <p className="takelist__specs">
-                      Cam {r.camera_slot + 1}
-                      {i === 0 && detail.recordings.length > 1 ? ' · reference camera' : ''} · {cameraSpec(r)}
-                    </p>
                     <p className="takelist__name">
+                      <span className="ws__cam">Cam {r.camera_slot + 1}</span>{' '}
                       <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                    </p>
+                    <p className="takelist__specs">
+                      {i === 0 && detail.recordings.length > 1 ? 'Reference · ' : ''}
+                      {cameraSpec(r)}
                     </p>
                   </div>
                   {/* the order is locked with the recordings once a version exists */}
@@ -631,11 +635,6 @@ export function MotionPage() {
                 </div>
               ))}
             </div>
-            {current?.status === 'done' && current.fps && current.frame_count && detail.recordings.length > 0 && (
-              <p className="takelist__specs">
-                Processed at {Math.round(current.fps)} fps · {current.frame_count.toLocaleString()} frames
-              </p>
-            )}
             {detail.recordings.length === 0 && (
               <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
                 No recordings in this motion yet.
@@ -656,15 +655,12 @@ export function MotionPage() {
               Choose recordings
             </button>
             {locked ? (
-              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                Locked while this motion has versions: delete its versions to change its recordings or their order.
+              <p className="ws__note" title="Delete this motion's versions to change its recordings or their order.">
+                Locked: this motion has versions.
               </p>
             ) : (
               detail.recordings.length > 1 && (
-                <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                  The first camera is the reference: the others are placed relative to it. Use the arrows to change the
-                  order.
-                </p>
+                <p className="ws__note">Cam 1 is the reference the others are placed from. The arrows change the order.</p>
               )
             )}
             {motionId && (
@@ -684,7 +680,7 @@ export function MotionPage() {
 
           {/* one performer for every camera (Gianni, 2026-11-29: "It should be a performer per motion") */}
           <section className="ws__performers">
-            <p className="eyebrow">Performer</p>
+            <h2 className="eyebrow ws__heading">Performer</h2>
             <div className="takelist">
               <div className="takelist__row takelist__row--action">
                 <div className="takelist__text">
@@ -710,7 +706,7 @@ export function MotionPage() {
           </section>
 
           <section id="processing">
-            <p className="eyebrow">Processing</p>
+            <h2 className="eyebrow ws__heading">Render</h2>
             <div className="stack" style={{ gap: 12, marginTop: 10 }}>
               <>
                   <label className="field">
@@ -844,6 +840,7 @@ export function MotionPage() {
                   : null
               }
               sideClassName="ws__right results__side"
+              compactSide
               sideTop={
                 <>
                   {motionId && (
@@ -859,17 +856,20 @@ export function MotionPage() {
                       onFormatChange={setExportFormat}
                     />
                   )}
-                  {current && showResults && (
-                    <RenderSettingsSummary
-                      version={current}
-                      cameraNames={cameraNames}
-                      onRerun={() => void onRerunOtherSmoother()}
-                      currentHeight={renderHeight?.height_m ?? null}
-                      rerunDisabled={busy || lost}
-                      rerunning={rendering}
-                    />
-                  )}
                 </>
+              }
+              // the version's render settings and its rerun button sit below the glance and the details
+              sideBottom={
+                current && showResults ? (
+                  <RenderSettingsSummary
+                    version={current}
+                    cameraNames={cameraNames}
+                    onRerun={() => void onRerunOtherSmoother()}
+                    currentHeight={renderHeight?.height_m ?? null}
+                    rerunDisabled={busy || lost}
+                    rerunning={rendering}
+                  />
+                ) : null
               }
             />
         )}

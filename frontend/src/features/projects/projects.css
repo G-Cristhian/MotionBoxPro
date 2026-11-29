@@ -19,20 +19,47 @@
 }
 .ws {
   display: grid;
-  grid-template-columns: 250px 1fr 360px;
+  grid-template-columns: 270px 1fr 360px;
   min-height: calc(100vh - var(--topnav-height, 72px) - 62px);
 }
 .ws__left {
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 26px;
 }
+/* one calm block per job, divided by a line (Gianni, 2026-11-29: the side bar "is very cluttered") */
 .ws__left > section {
-  padding: 10px;
+  padding: 18px 16px;
 }
-.ws__left .ws__performers {
-  background: var(--surface-3);
+.ws__left > section + section {
+  border-top: 1px solid var(--line);
+}
+.ws__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.ws__count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: calc(11px * var(--font-scale));
+  letter-spacing: 0;
+  text-align: center;
+}
+.ws__note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+  line-height: 1.5;
+}
+.ws__cam {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: calc(12px * var(--font-scale));
 }
 .ws__center {
   padding: 22px;
@@ -109,11 +136,10 @@
   background: var(--surface-2);
 }
 .takelist__specs {
-  margin: 0;
+  margin: 2px 0 0;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: calc(12.5px * var(--font-scale));
-  line-height: 1.9;
+  line-height: 1.5;
 }
 .takelist__name {
   margin: 0;
@@ -362,4 +388,12 @@
   color: var(--ink-2);
   max-width: 70ch;
   overflow-wrap: anywhere;
+}
+
+/* a long performer name: two lines at most on screen; the whole name stays in the text (screen readers) and the title */
+.ws__performers .takelist__text .takelist__name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

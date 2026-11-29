@@ -886,3 +886,21 @@
   font-size: 12px;
   white-space: pre-wrap;
 }
+
+/* the motion page's "Colours and cameras": the joint quality note, the colour key and the camera list,
+   closed until opened so the side column starts with what matters (VersionResults compactSide) */
+.results__more {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.results__more > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+}
+.results__morebody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
