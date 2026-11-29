@@ -11,6 +11,26 @@
       href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      // Set the light or dark theme before the first paint, so a dark page never flashes white.
+      // Same storage key and rule as SettingsProvider.tsx; anything unreadable falls back to the system setting.
+      ;(function () {
+        var theme = 'system'
+        try {
+          var saved = JSON.parse(localStorage.getItem('hybrid-mocap.settings') || 'null')
+          var t = saved && saved.settings && saved.settings.theme
+          if (t === 'light' || t === 'dark') theme = t
+        } catch (e) {}
+        if (theme === 'system') {
+          try {
+            theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+          } catch (e) {
+            theme = 'light'
+          }
+        }
+        document.documentElement.dataset.theme = theme
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -33,7 +33,7 @@
 }
 .results__notice--problem {
   background: var(--pink-50);
-  border-color: #f8cfe0;
+  border-color: var(--pink-line);
 }
 .results__notice--problem svg {
   color: var(--pink-strong);
@@ -57,7 +57,9 @@
   position: relative;
   height: min(62vh, 620px);
   min-height: 260px;
+  /* dark in both themes (the quality colours need it); the edge keeps it apart from a dark page */
   background: #0e1116;
+  box-shadow: 0 0 0 1px var(--line);
   border-radius: var(--r-md);
   overflow: hidden;
 }
@@ -104,10 +106,11 @@
   align-items: center;
   justify-content: center;
   padding: 0 8px;
-  border: 1px solid var(--line-control);
+  /* fixed colours: the 3D view behind them is dark in both themes */
+  border: 1px solid #858594;
   border-radius: var(--r-sm);
   background: rgba(255, 255, 255, 0.94);
-  color: var(--ink);
+  color: #0b0b12;
   font: inherit;
   font-size: calc(13px * var(--font-scale));
   font-weight: 700;
@@ -149,7 +152,7 @@
 .results__tbtn--play {
   background: var(--ink);
   border-color: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 .results__tbtn--play:hover {
   background: var(--ink-2);
@@ -278,11 +281,11 @@
   grid-template-columns: auto 1fr;
   column-gap: 8px;
   border: 2px solid #b34f00;
-  background: #fff4ec;
+  background: var(--orange-50);
 }
 .results__camera--check svg {
   grid-row: span 2;
-  color: #b34f00;
+  color: var(--orange-text);
   margin-top: 2px;
 }
 .results__camera-name {
@@ -292,7 +295,7 @@
   color: var(--ink-2);
 }
 .results__camera--check .results__camera-note {
-  color: #8a3c00;
+  color: var(--orange-text-strong);
   font-weight: 700;
 }
 
@@ -416,7 +419,7 @@
   /* placed by QualityPanel with a percentage left */
   width: 2px;
   margin-left: -1px;
-  background: #ffffff;
+  background: var(--surface);
   box-shadow: 0 0 0 1px #0e1116;
   pointer-events: none;
 }
@@ -857,4 +860,31 @@
 .ctile__picked {
   font-weight: 400;
   color: var(--ink-2);
+}
+
+/* A status over the empty scene before a render has finished (queued, running, failed, or no version yet).
+   It lets drags through to the scene; only its own text and Details take the pointer. */
+.results__scene-message--over {
+  pointer-events: none;
+}
+.results__scene-message--over:empty {
+  display: none;
+}
+.results__stage-text {
+  pointer-events: auto;
+  max-width: min(560px, 100%);
+  padding: 14px 18px;
+  border-radius: var(--r-md);
+  background: rgba(14, 17, 22, 0.82);
+  white-space: pre-line;
+}
+.results__stage-details {
+  margin-top: 10px;
+  text-align: left;
+}
+.results__stage-details pre {
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
 }

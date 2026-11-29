@@ -124,7 +124,7 @@
 /* failed stands out: a solid pink chip with a warning icon (white on --pink-strong passes 4.5:1) */
 .mcard__status--failed {
   background: var(--pink-strong);
-  color: #fff;
+  color: var(--on-accent);
 }
 @keyframes mcard-pulse {
   50% {
