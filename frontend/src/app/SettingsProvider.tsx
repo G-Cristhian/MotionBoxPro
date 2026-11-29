@@ -2,8 +2,12 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 export type TextSize = 'small' | 'default' | 'large' | 'xlarge'
 export type Animation = 'full' | 'reduced' | 'none'
+/** System follows the computer's own light or dark setting (prefers-color-scheme) */
+export type Theme = 'system' | 'light' | 'dark'
+export type ResolvedTheme = 'light' | 'dark'
 
 export interface AppSettings {
+  theme: Theme
   animation: Animation
   freezeViewport: boolean
   toneOnTake: boolean
@@ -17,6 +21,7 @@ export interface AppSettings {
 }
 
 export const defaultSettings: AppSettings = {
+  theme: 'system',
   animation: 'full',
   freezeViewport: false,
   toneOnTake: false,
@@ -36,6 +41,7 @@ const FONT_SCALE: Record<TextSize, number> = {
   xlarge: 1.3,
 }
 
+// index.html reads this key too, to set the theme before the first paint
 const STORAGE_KEY = 'hybrid-mocap.settings'
 const STORAGE_VERSION = 1
 
@@ -69,6 +75,7 @@ const numberIn =
   }
 
 const PARSERS: { [K in keyof AppSettings]: Parser<AppSettings[K]> } = {
+  theme: oneOf('system', 'light', 'dark'),
   animation: oneOf('full', 'reduced', 'none'),
   freezeViewport: bool,
   toneOnTake: bool,
@@ -83,8 +90,37 @@ const PARSERS: { [K in keyof AppSettings]: Parser<AppSettings[K]> } = {
 
 const FIELDS = Object.keys(PARSERS) as (keyof AppSettings)[]
 
+const DARK_QUERY = '(prefers-color-scheme: dark)'
+
+function systemTheme(): ResolvedTheme {
+  try {
+    return window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+/** The computer's light or dark setting, kept current when it changes (some systems switch at sunset) */
+function useSystemTheme(): ResolvedTheme {
+  const [theme, setTheme] = useState<ResolvedTheme>(systemTheme)
+  useEffect(() => {
+    let query: MediaQueryList
+    try {
+      query = window.matchMedia(DARK_QUERY)
+    } catch {
+      return
+    }
+    const onChange = () => setTheme(query.matches ? 'dark' : 'light')
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return theme
+}
+
 interface Ctx {
   settings: AppSettings
+  /** The theme on screen now: the setting, or the computer's own when the setting is System */
+  theme: ResolvedTheme
   update: (patch: Partial<AppSettings>) => void
   save: () => void
   reset: () => void
@@ -167,6 +203,8 @@ const initialSettings = load()
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(initialSettings)
+  const system = useSystemTheme()
+  const theme: ResolvedTheme = settings.theme === 'system' ? system : settings.theme
 
   // Accessibility choices apply to every screen, not just the settings page.
   useEffect(() => {
@@ -179,9 +217,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     root.dataset.underlineLinks = String(settings.underlineLinks)
   }, [settings])
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+
   const value = useMemo<Ctx>(
     () => ({
       settings,
+      theme,
       update: (patch) => setSettings((s) => ({ ...s, ...patch })),
       save: () => write(validate(settings).settings),
       reset: () => {
@@ -193,7 +236,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [settings],
+    [settings, theme],
   )
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>

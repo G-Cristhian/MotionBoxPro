@@ -51,6 +51,23 @@
   --line-height: 1.6;
   --motion-scale: 1;
 
+  /* Text on a brand colour or on --ink. White in light mode; dark mode lightens the brand colours, so it turns dark */
+  --on-accent: #ffffff;
+  --on-ink: #ffffff;
+  --pink-press: #fbd0e4;
+  --pink-line: #f8cfe0;
+  --ink-press: #d6d6e1;
+  --amber-text: #96620a;
+  --orange-text: #b34f00;
+  --orange-text-strong: #8a3c00;
+  /* the grey panel behind the motion page's performer list */
+  --surface-3: #eeeeee;
+  /* Shadow colour behind dialogs */
+  --scrim: rgba(11, 11, 18, 0.45);
+
+
+  color-scheme: light;
+
   --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -72,4 +89,58 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Dark mode. SettingsProvider sets data-theme from the Theme setting (System follows the computer's own
+   setting), and index.html sets it before the first paint so a dark page never flashes white.
+   Brand colours are lightened so text in them passes WCAG AA on the dark surfaces, and text on them turns dark
+   (--on-accent), the way Material Design's dark theme pairs a light primary with dark text.
+   The 3D view stays dark in both themes: its quality colours (sky blue, yellow, see-through grey) were chosen
+   for a dark background and would vanish on white. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --purple: #a48fff;
+  --purple-strong: #b9a9ff;
+  --purple-soft: #8b6dff;
+  --blue: #8fb0ff;
+  --blue-strong: #a9c2ff;
+  --pink: #ff7eb3;
+  --pink-strong: #ff94c2;
+  --pink-deep: #ffb0d2;
+  --orange: #ff9a5e;
+  --amber: #f5b94a;
+
+  --purple-50: #231d40;
+  --blue-50: #172338;
+  --pink-50: #36152a;
+  --orange-50: #33200f;
+  --amber-50: #322811;
+
+  --ink: #f2f2f7;
+  --ink-2: #d2d2dc;
+  --muted: #a6a6b6;
+  --muted-2: #82828f;
+  --line: #2c2c38;
+  --line-control: #7a7a8c;
+  --line-soft: #1e1e27;
+  --surface: #121218;
+  --surface-2: #191921;
+  --viewport: #0a0a0c;
+  --viewport-2: #15151c;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.6);
+
+  --on-accent: #0b0b12;
+  --on-ink: #0b0b12;
+  --pink-press: #4a1a33;
+  --pink-line: #5e2340;
+  --ink-press: #34343f;
+  --amber-text: #f5c86a;
+  --orange-text: #ffab73;
+  --orange-text-strong: #ffc39b;
+  --surface-3: #20202a;
+  --scrim: rgba(0, 0, 0, 0.6);
 }

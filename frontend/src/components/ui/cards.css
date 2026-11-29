@@ -118,13 +118,14 @@
   animation: mcard-pulse 1.4s ease-in-out infinite;
 }
 .mcard__status--done {
+  /* a fixed white chip on the always-dark card art, so its text is fixed dark too (scan 1, F2) */
   background: rgba(255, 255, 255, 0.9);
-  color: var(--ink);
+  color: #0b0b12;
 }
 /* failed stands out: a solid pink chip with a warning icon (white on --pink-strong passes 4.5:1) */
 .mcard__status--failed {
   background: var(--pink-strong);
-  color: #fff;
+  color: var(--on-accent);
 }
 @keyframes mcard-pulse {
   50% {
@@ -228,7 +229,8 @@
 .rcard__play::after {
   content: '';
   margin-left: 3px;
-  border-left: 12px solid var(--ink);
+  /* fixed dark on the fixed white disc (scan 1, F3) */
+  border-left: 12px solid #0b0b12;
   border-top: 8px solid transparent;
   border-bottom: 8px solid transparent;
 }

@@ -59,7 +59,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
 
   // Where RequireAuth sent the visitor from, or the projects page if they came here directly
-  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/projects'
+  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/motions'
 
   if (user) return <Navigate to={from} replace />
 
@@ -110,7 +110,7 @@ export function RegisterPage() {
   // Set once the server has answered: the same answer for a new email and a taken one
   const [sent, setSent] = useState<string | null>(null)
 
-  if (user) return <Navigate to="/projects" replace />
+  if (user) return <Navigate to="/motions" replace />
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()

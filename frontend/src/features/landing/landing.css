@@ -21,7 +21,8 @@
   gap: 24px;
   height: 72px;
   padding: 0 32px;
-  background: rgba(255, 255, 255, 0.92);
+  /* the page surface, slightly see-through, so the band follows the theme (scan 1, F1) */
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
 }

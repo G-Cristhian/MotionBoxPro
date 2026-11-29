@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom'
-import { SETTING_RANGES, useSettings, type TextSize } from '@/app/SettingsProvider'
+import { SETTING_RANGES, useSettings, type TextSize, type Theme } from '@/app/SettingsProvider'
 import { AccessibilityIcon, InfoIcon } from '@/components/ui/Icons'
 import { rangeFill } from '@/lib/rangeFill'
 import './settings.css'
@@ -15,6 +15,12 @@ const TEXT_SIZES: { id: TextSize; label: string }[] = [
   { id: 'default', label: 'Default' },
   { id: 'large', label: 'Large' },
   { id: 'xlarge', label: 'Extra large' },
+]
+
+const THEMES: { id: Theme; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
 ]
 
 export function SettingsPage() {
@@ -60,6 +66,26 @@ export function SettingsPage() {
 
               <div className="settings__cols">
                 <div className="settings__stack">
+                  <fieldset className="fieldset">
+                    <legend>Appearance</legend>
+                    <div className="field">
+                      <span className="field__label" id="theme-label">Theme</span>
+                      <span className="field__hint">System follows your computer's light or dark setting.</span>
+                      <div className="sizes" role="group" aria-labelledby="theme-label">
+                        {THEMES.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-pressed={settings.theme === t.id}
+                            onClick={() => update({ theme: t.id })}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </fieldset>
+
                   <fieldset className="fieldset">
                     <legend>Motion</legend>
                     <label className="field">

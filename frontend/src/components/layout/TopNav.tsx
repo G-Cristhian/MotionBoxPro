@@ -219,7 +219,9 @@ export function TopNav() {
         </div>
       </div>
 
-      <Link to="/" className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
+      {/* signed in, home is the Motions page (Gianni, 2026-11-29: "The home logo is clickable and leads to nowhere");
+          before, "/" sent a signed-in person back to Projects, so on Projects the logo seemed to do nothing */}
+      <Link to={user ? '/motions' : '/'} className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
         <LogoMark size={50} />
         {layout.wordmark && <span className="topnav__wordmark">MotionBoxPro</span>}
       </Link>

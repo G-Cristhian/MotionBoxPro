@@ -35,7 +35,7 @@
   height: 64px;
   border-radius: 50%;
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
   font-size: calc(24px * var(--font-scale));
   font-weight: 700;
 }
@@ -107,7 +107,7 @@
 
 .profile__badge--gold {
   background: var(--amber-50);
-  color: #96620a;
+  color: var(--amber-text);
 }
 
 /* Storage meter: a track with the used part filled in */

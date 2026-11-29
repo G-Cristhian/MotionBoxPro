@@ -60,6 +60,7 @@ function keyTarget(target: EventTarget): KeyTarget {
 export function VersionResults({
   motionId,
   number,
+  stage,
   results,
   resultsProblem,
   onRetryResults,
@@ -72,7 +73,14 @@ export function VersionResults({
   above,
 }: {
   motionId: string
-  number: number
+  /** the version shown; undefined when the motion has none yet */
+  number: number | undefined
+  /**
+   * There is no finished take to show (no version yet, or it is queued, running or failed): the scene
+   * shows the empty floor with this message, and the skeleton loads into the same scene once the
+   * render is done. Leave it out for a finished version.
+   */
+  stage?: { message: string; details?: string[] } | null
   /** the results endpoint's answer; null while loading or when it failed */
   results: ApiVersionResults | null
   /** why the results endpoint could not be read, when it could not */
@@ -98,10 +106,16 @@ export function VersionResults({
   const webgl = useMemo(hasWebGL, [])
   const lessMotion = wantsLessMotion(settings.animation)
   // a render kept with a calibration error over the limit says so above the player (issue #191)
-  const calibration = calibrationNoticeFor(results, number)
+  const calibration = number === undefined ? null : calibrationNoticeFor(results, number)
+  // nothing finished to load: the empty scene waits for the render
+  const pending = Boolean(stage) || number === undefined
 
   // the skeleton
   useEffect(() => {
+    if (pending || number === undefined) {
+      setSkeleton({ kind: 'idle' })
+      return
+    }
     const controller = new AbortController()
     setSkeleton({ kind: 'loading' })
     Promise.all([loadVersionBvhText(motionId, number, controller.signal), import('@/features/viewer/motion')])
@@ -110,7 +124,8 @@ export function VersionResults({
         const motion = motionFromBvh(text, `v${number}`)
         const playback = createPlayback({ frames: motion.times.length, fps: motion.fps })
         // a one-frame take has nothing to play, so it does not start "playing" (round 3, 3.B)
-        if (!lessMotion && playback.duration > 0) playback.play()
+        // "Freeze the 3D viewport until I press play" (Settings) also keeps it still
+        if (!lessMotion && !settings.freezeViewport && playback.duration > 0) playback.play()
         setSkeleton({ kind: 'ready', motion, playback })
       })
       .catch((err: unknown) => {
@@ -119,8 +134,8 @@ export function VersionResults({
         setSkeleton({ kind: 'error', message: `The skeleton could not be shown. ${message}` })
       })
     return () => controller.abort()
-    // lessMotion only decides whether a newly loaded take starts playing, so it is left out
-  }, [motionId, number, attempt])
+    // lessMotion and the freeze setting only decide whether a newly loaded take starts playing, so they are left out
+  }, [motionId, number, attempt, pending])
 
   // the page moves the clock, so playback works with or without the 3D view
   const loadedPlayback = skeleton.kind === 'ready' ? skeleton.playback : null
@@ -133,7 +148,7 @@ export function VersionResults({
   // per-frame quality: the version's stored file, the development sample, or a reason (useVersionQuality.ts)
   const { quality, retry: retryQuality } = useVersionQuality({
     motionId,
-    number,
+    number: number ?? null,
     frames: skeleton.kind === 'ready' ? skeleton.playback.frames : null,
     results,
     resultsProblem,
@@ -231,6 +246,17 @@ export function VersionResults({
     [quality, cameraLabelMap],
   )
   const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  // the page keeps this view mounted for the whole motion (one scene, scan 1 F4), so a different version
+  // starts with nothing picked, as a fresh view would
+  const [shownNumber, setShownNumber] = useState(number)
+  if (shownNumber !== number) {
+    setShownNumber(number)
+    setSelectedJoint(null)
+    setPointed(null)
+    setJointsOpen(false)
+    setPickedCamera(null)
+    setPanelGoTo(null)
+  }
   const jumpToMark = (mark: TimelineMark) => {
     if (quality.kind !== 'ready') return
     jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
@@ -268,18 +294,24 @@ export function VersionResults({
           onKeyDown={onKeyDown}
           role="group"
           aria-label="Take player"
-          aria-describedby="results-keys"
+          aria-describedby={skeleton.kind === 'ready' ? 'results-keys' : undefined}
         >
           <div className="results__scene">
             {/* Only the drawing itself is the image; every message sits outside it, so screen
                 readers hear them (role="img" hides its contents) */}
             {!webgl ? (
               <div className="results__scene-message" role="alert">
-                This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge or
-                Firefox with hardware acceleration on.
+                <p>
+                  This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge or
+                  Firefox with hardware acceleration on.
+                </p>
+                {/* the render's status goes here, not on top of this notice (scan 1, F5) */}
+                {stage && <p>{stage.message}</p>}
               </div>
-            ) : skeleton.kind === 'ready' ? (
-              <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
+            ) : skeleton.kind === 'error' ? null : (
+              // one scene from the first visit to the finished take: the skeleton loads into it (Gianni, 2026-11-29).
+              // Keyed on the crash flag, so a crashed scene gets a fresh start when the next take loads (scan 1, F9)
+              <SceneErrorBoundary key={sceneCrashed ? 'crashed' : 'ok'} onCrash={() => setSceneCrashed(true)}>
                 <Suspense
                   fallback={
                     <div className="results__scene-message" role="status">
@@ -291,11 +323,15 @@ export function VersionResults({
                     className="results__canvaswrap"
                     tabIndex={0}
                     role="img"
-                    aria-label="3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
+                    aria-label={
+                      skeleton.kind === 'ready'
+                        ? "3D view of the take's skeleton on a floor grid. Drag to rotate, wheel or pinch to zoom, or use the view buttons."
+                        : '3D view of an empty floor grid. The skeleton appears here once the render has finished.'
+                    }
                   >
                     <ResultsScene
-                      motion={skeleton.motion}
-                      playback={skeleton.playback}
+                      motion={skeleton.kind === 'ready' ? skeleton.motion : null}
+                      playback={skeleton.kind === 'ready' ? skeleton.playback : null}
                       controlsRef={controlsRef}
                       cameras={results?.cameras ?? null}
                       calibrationGoodPx={results?.calibration_good_px ?? 3}
@@ -306,11 +342,24 @@ export function VersionResults({
                   </div>
                 </Suspense>
               </SceneErrorBoundary>
-            ) : skeleton.kind === 'error' ? null : (
-              <div className="results__scene-message" role="status">
-                Loading the skeleton…
-              </div>
             )}
+            {/* always there, so a screen reader hears a new message (a failed render) without focus moving */}
+            <div className="results__scene-message results__scene-message--over" role="status">
+              {webgl && skeleton.kind === 'loading' && <p>Loading the skeleton…</p>}
+              {webgl && !sceneCrashed && stage && (
+                <div className="results__stage-text">
+                  <p>{stage.message}</p>
+                  {stage.details && stage.details.length > 0 && (
+                    <details className="results__stage-details">
+                      <summary>Details</summary>
+                      <pre tabIndex={0} role="region" aria-label="Last lines the render printed">
+                        {stage.details.join('\n')}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
+            </div>
             {skeleton.kind === 'error' && (
               <div className="results__scene-message" role="alert">
                 <p>{skeleton.message}</p>
@@ -319,7 +368,7 @@ export function VersionResults({
                 </button>
               </div>
             )}
-            {webgl && !sceneCrashed && skeleton.kind === 'ready' && <ViewButtons controlsRef={controlsRef} />}
+            {webgl && !sceneCrashed && skeleton.kind !== 'error' && <ViewButtons controlsRef={controlsRef} />}
             {/* the number behind what the pointer is over; keyboard and screen-reader users get the same from the panel */}
             {pointed && <p ref={pointedText} className="results__pointed" aria-hidden="true" />}
             {skeleton.kind === 'ready' && cameraProblem && (
@@ -340,12 +389,14 @@ export function VersionResults({
             )}
           </div>
           {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}
-          <p className="results__keys" id="results-keys">
-            Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period step
-            one frame, arrows on the time bar jump 5 seconds.
-          </p>
+          {skeleton.kind === 'ready' && (
+            <p className="results__keys" id="results-keys">
+              Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period step
+              one frame, arrows on the time bar jump 5 seconds.
+            </p>
+          )}
         </div>
-        {skeleton.kind === 'ready' && (
+        {skeleton.kind === 'ready' && number !== undefined && (
           <CameraTiles
             motionId={motionId}
             number={number}
@@ -397,6 +448,8 @@ export function VersionResults({
 
       <aside className={sideClassName} aria-label="About this version">
         {sideTop}
+        {!pending && (
+          <>
         <AtAGlance
           glance={results?.glance ?? null}
           loading={!results && !resultsProblem}
@@ -438,6 +491,8 @@ export function VersionResults({
         <QualityLegend thresholds={thresholds} hasQuality={table !== null} calibrationGoodPx={results?.calibration_good_px ?? 3} />
         <h2 className="eyebrow">Cameras and calibration error</h2>
         <CameraList cameras={results?.cameras ?? null} problem={cameraProblem} goodPx={results?.calibration_good_px ?? 3} />
+          </>
+        )}
         {sideBottom}
       </aside>
     </>

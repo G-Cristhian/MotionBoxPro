@@ -46,10 +46,15 @@ const MIN_DISTANCE = 0.5
 const MAX_DISTANCE = 60
 const FOV = 45
 
+/** Where a person stands before a take has loaded, metres, so the first view frames a person-sized space. */
+const EMPTY_BOUNDS = { min: [-0.6, 0, -0.6], max: [0.6, 1.8, 0.6] }
+
 /**
- * The results view's 3D scene: the take's skeleton (from out3d.bvh) on the desktop preview's floor
+ * The motion page's one 3D scene: the take's skeleton (from out3d.bvh) on the desktop preview's floor
  * grid, drag to rotate, wheel or pinch to zoom. The clock lives in `playback`; this moves it on each
- * animation frame while playing and draws the pose at its time.
+ * animation frame while playing and draws the pose at its time. Before a render has finished there is
+ * no take (`motion` null): the same scene shows the empty floor, and the skeleton loads into it later
+ * (Gianni, 2026-11-29: "It should load into the scene not replace it").
  */
 export function ResultsScene({
   motion,
@@ -61,8 +66,9 @@ export function ResultsScene({
   selectedJoint,
   onPoint,
 }: {
-  motion: Motion
-  playback: Playback
+  /** null until a finished take has loaded */
+  motion: Motion | null
+  playback: Playback | null
   controlsRef: MutableRefObject<ViewControls | null>
   /** where each camera stood; null when there are none to draw */
   cameras: ViewCamera[] | null
@@ -85,7 +91,9 @@ export function ResultsScene({
       <axesHelper args={[0.5]} />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
-      <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} />
+      {motion && playback && (
+        <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} />
+      )}
       {cameras?.map((camera) => (
         <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} />
       ))}
@@ -104,7 +112,7 @@ function ViewRig({
   cameras,
   controlsRef,
 }: {
-  motion: Motion
+  motion: Motion | null
   cameras: ViewCamera[] | null
   controlsRef: MutableRefObject<ViewControls | null>
 }) {
@@ -112,12 +120,13 @@ function ViewRig({
   const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
   // the skeleton over the whole take, every camera, and the floor under them
   const box = useMemo(() => {
-    const { min, max } = sceneBox(motionBounds(motion), cameras)
+    const { min, max } = sceneBox(motion ? motionBounds(motion) : EMPTY_BOUNDS, cameras)
     return { min: [min[0], Math.min(min[1], 0), min[2]] as Vec3, max: max as Vec3 }
   }, [motion, cameras])
   // the take the start view was last applied for: applied once per take, so a later answer from
   // the cameras call (a Try again) does not throw away the user's view (round 3, 3.7)
-  const framedFor = useRef<Motion | null>(null)
+  // undefined: nothing framed yet; null: the empty floor was framed
+  const framedFor = useRef<Motion | null | undefined>(undefined)
 
   useEffect(() => {
     const apply = (position: Vec3, target: Vec3) => {
@@ -134,7 +143,9 @@ function ViewRig({
     const target = (): Vec3 => (controls ? [controls.target.x, controls.target.y, controls.target.z] : startView().target)
     const position = (): Vec3 => [camera.position.x, camera.position.y, camera.position.z]
 
-    if (framedFor.current !== motion) {
+    // framed once for the empty floor and once for the first take; after that another version keeps the
+    // angle the user chose (the scene stays mounted across versions, scan 1 F4). Reset view still frames it
+    if (framedFor.current === undefined || (framedFor.current === null && motion !== null)) {
       const start = startView()
       apply(start.position, start.target)
       // only counts once the orbit controls exist, since they keep their own target
