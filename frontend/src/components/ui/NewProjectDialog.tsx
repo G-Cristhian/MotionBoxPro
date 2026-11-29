@@ -1,40 +1,21 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
+import type { Project } from '@/types'
 import { Modal } from './Modal'
 
-// Grouped the way sports-science and movement-analysis work is usually organised
-const CATEGORIES: { group: string; options: string[] }[] = [
-  {
-    group: 'Sport',
-    options: [
-      'Athletics',
-      'American football',
-      'Basketball',
-      'Fencing',
-      'Football (soccer)',
-      'Martial arts',
-      'Swimming',
-      'Table tennis',
-      'Tennis',
-      'Other sport',
-    ],
-  },
-  {
-    group: 'Health and rehabilitation',
-    options: ['Gait analysis', 'Rehabilitation', 'Ergonomics'],
-  },
-  {
-    group: 'Research and media',
-    options: ['Animation and games', 'Biomechanics research', 'Dance and performance', 'Other'],
-  },
-]
+/** The longest description the server keeps (projects/models.py) */
+const DESCRIPTION_MAX = 200
 
-export function NewProjectDialog({ onClose }: { onClose: () => void }) {
-  const { createProject } = useStudio()
+/**
+ * Makes a project, or with `project` changes that one's name and short description. The description
+ * replaces the old category (Gianni, 2026-11-29: "chop the category ... include a short description box").
+ */
+export function NewProjectDialog({ project, onClose }: { project?: Project; onClose: () => void }) {
+  const { createProject, updateProject } = useStudio()
   const navigate = useNavigate()
-  const [name, setName] = useState('')
-  const [category, setCategory] = useState('Athletics')
+  const [name, setName] = useState(project?.name ?? '')
+  const [description, setDescription] = useState(project?.description ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -44,19 +25,25 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     setSaving(true)
     setError(null)
     try {
-      const project = await createProject({ name: name.trim(), category })
-      onClose()
-      navigate(`/projects/${project.id}`)
+      const input = { name: name.trim(), description: description.trim() }
+      if (project) {
+        await updateProject(project.id, input)
+        onClose()
+      } else {
+        const made = await createProject(input)
+        onClose()
+        navigate(`/projects/${made.id}`)
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the project.')
+      setError(err instanceof Error ? err.message : project ? 'Could not save the project.' : 'Could not create the project.')
       setSaving(false)
     }
   }
 
   return (
     <Modal
-      title="New project"
-      subtitle="A project groups the recordings of one athlete, exercise or training block."
+      title={project ? 'Edit project' : 'New project'}
+      subtitle="A project groups the motions of one athlete, exercise or training block."
       onClose={onClose}
     >
       <form onSubmit={onSubmit}>
@@ -73,16 +60,19 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         </label>
 
         <label className="field" style={{ marginTop: 18 }}>
-          <span className="field__label">Category</span>
-          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {CATEGORIES.map((group) => (
-              <optgroup key={group.group} label={group.group}>
-                {group.options.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          <span className="field__label">Description (optional)</span>
+          <span className="field__hint" id="project-desc-hint">
+            One line about the project. {DESCRIPTION_MAX - description.length} characters left.
+          </span>
+          <textarea
+            className="input"
+            rows={2}
+            value={description}
+            maxLength={DESCRIPTION_MAX}
+            aria-describedby="project-desc-hint"
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="e.g. Three-iPhone takes for the competition demo"
+          />
         </label>
 
         {error && (
@@ -96,7 +86,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             Cancel
           </button>
           <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
-            {saving ? 'Creating…' : 'Create project'}
+            {saving ? (project ? 'Saving…' : 'Creating…') : project ? 'Save project' : 'Create project'}
           </button>
         </div>
       </form>

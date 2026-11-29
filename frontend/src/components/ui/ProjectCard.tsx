@@ -29,9 +29,8 @@ export function ProjectCard({ project, motions }: { project: Project; motions: M
       <div className="pcard__title">
         <h3>{project.name}</h3>
       </div>
-      <p className="pcard__meta">
-        {project.category} · {countLabel(motions.length)}
-      </p>
+      {project.description && <p className="pcard__desc">{project.description}</p>}
+      <p className="pcard__meta">{countLabel(motions.length)}</p>
       <p className="pcard__meta">Updated {project.updated.toLowerCase()}</p>
     </Link>
   )

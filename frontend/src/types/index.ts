@@ -6,7 +6,8 @@ export type Pose = 'stand' | 'walk' | 'run' | 'lunge' | 'serve' | 'arms-up'
 export interface Project {
   id: string
   name: string
-  category: string
+  /** a short line about the project, shown under its name; empty when none */
+  description: string
   updated: string
 }
 

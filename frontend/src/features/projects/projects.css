@@ -355,3 +355,11 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* a project's short description under its name */
+.project__desc {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+}
