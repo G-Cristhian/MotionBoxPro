@@ -1,7 +1,7 @@
 // The motion page's words for a render's progress (desktop port SPEC done checks 3 and 4).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cameraName, cameraShare, cameraText, stageSteps } from '../src/features/motions/renderProgress.ts'
+import { cameraName, cameraShare, cameraText, stageSteps } from '../src/features/motions/renderProgressText.ts'
 import type { CameraProgress } from '../src/lib/motions.ts'
 
 const cam = (patch: Partial<CameraProgress>): CameraProgress => ({
