@@ -343,15 +343,24 @@ code 1 if anything failed.
   there.
 - **`clap_time(path, threshold, signal)`**. The clap time in seconds (or the
   chirp's, when `signal` is "chirp") using the same functions step 2a uses,
-  or None and the text of the FAIL line: "no clap: " and the reason, or
-  "Audio is unreadable." when the audio track cannot be decoded.
-- **`check(video_paths, threshold, signal)`**. For every video, prints the size, frame rate,
+  or None and the reason, without the "no clap: " prefix. When the audio track
+  cannot be decoded, the reason contains `SOUND_UNREADABLE` ("the sound could
+  not be read"), which the website's wording looks for. An out-of-memory error
+  from ffmpeg is raised, not reported as a reason.
+- **`check_data(video_paths, threshold, signal)`**. The whole check as data,
+  for `check` to print and for the website's "Check videos" button
+  (`motionboxpro/apps/motions/video_check.py`) to word. Each video's entry
+  carries the clap time or `clap_reason`, and `audio_unreadable` when the
+  reason is `SOUND_UNREADABLE`.
+- **`check(video_paths, threshold, signal)`**. Prints `check_data`'s results. For every video, prints the size, frame rate,
   length, lens information (`lens_report`) and clap (or chirp) time, with a warning if the frame rate is
   under 50, if a `.MOV` file lacks iPhone metadata (it was probably
   re-exported), or if the clap sits near the end of the search window. Then
   across cameras: warns if frame rates or resolutions differ, if lengths
   differ by more than 5 seconds, and, for claps only, runs the cross-check from step 2a to
-  show the refined clap times. Returns 1 if any file failed.
+  show the refined clap times. A video with `audio_unreadable` fails with
+  "Audio is unreadable." instead of "no clap: ...", since a lower
+  `--clap-threshold` cannot help it. Returns 1 if any file failed.
 - **`main()`**. Command-line wrapper around `check`, with the same
   `--clap-threshold` and `--sync-signal` flags as the pipeline.
 
