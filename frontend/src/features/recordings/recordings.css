@@ -117,3 +117,14 @@
   display: flex;
   gap: 8px;
 }
+
+/* the motions this clip is in, under its facts */
+.recording__motions {
+  margin-top: 18px;
+}
+.recording__none,
+.recording__note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}

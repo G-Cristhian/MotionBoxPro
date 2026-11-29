@@ -100,10 +100,14 @@ export interface ApiMotion {
   recording_count: number
   /** The cameras: the recordings the motion uses, by camera slot */
   recordings: ApiMotionRecording[]
-  /** The performers in those recordings, each once */
+  /** The motion's performer as a list (empty or one); kept for older pages */
   performers: ApiPerformerRef[]
-  /** The height a render would use and the camera it comes from; null if no recording has one */
-  render_height: { height_m: number; camera_slot: number } | null
+  /** Who performs in the motion, for every camera; null when none is chosen */
+  performer: ApiPerformerRef | null
+  /** The motion's own height in metres, used when it has no performer */
+  performer_height: number | null
+  /** The height a render would use (the performer's, or the motion's own); null when there is none */
+  render_height: { height_m: number } | null
   /** The motion's outputs, oldest first */
   versions: ApiMotionVersion[]
   created_at: string
@@ -257,6 +261,20 @@ export async function setCameraOrder(motionUuid: string, recordings: string[]): 
   return djangoJson<ApiMotion>(`${BASE}${motionUuid}/camera-order/`, {
     method: 'PUT',
     body: JSON.stringify({ recordings }),
+  })
+}
+
+/**
+ * Sets who performs in the motion, for every camera at once: a performer, or none with the motion's own height.
+ * With a performer the motion's own height is kept as it was (Gianni, 2026-11-29: "a performer per motion").
+ */
+export async function setMotionPerformer(
+  motionUuid: string,
+  choice: { performer: number | null; performer_height?: number | null },
+): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${motionUuid}/performer/`, {
+    method: 'PUT',
+    body: JSON.stringify(choice),
   })
 }
 

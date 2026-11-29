@@ -4,7 +4,7 @@ from django.db.models.functions import Right
 from rest_framework import serializers
 
 from motionboxpro.apps.projects.models import Project, ProjectMotion
-from motionboxpro.apps.recordings.models import Recording
+from motionboxpro.apps.recordings.models import Performer, Recording
 
 from .models import Motion, MotionRecording, MotionVersion
 from .render_settings import RenderSettingsSerializer, normalised
@@ -28,16 +28,14 @@ def performer_data(performer):
     return {"id": performer.pk, "full_name": performer.full_name, "height_m": performer.height_m}
 
 
-def render_height_link(links):
-    """The camera a render takes its height from: the first, by camera slot, whose recording has a height. Or None."""
-    return next((link for link in links if link.recording.effective_height is not None), None)
 
 
 class MotionSerializer(serializers.ModelSerializer):
     """
     A motion in the logged-in user's list. It can go into one of the user's projects when
     created, or none; it can be in several projects, listed in `projects`. Its cameras
-    (`recordings`) and the performers in them come from the recordings it uses.
+    (`recordings`) come from the recordings it uses. Its performer, one for every camera, is the motion's
+    own (`performer`, or `performer_height` without one); renders take that height (`render_height`).
     """
 
     # Optional: the project to put the new motion in, by its public id (only the user's own projects, see __init__)
@@ -53,6 +51,7 @@ class MotionSerializer(serializers.ModelSerializer):
     recording_count = serializers.IntegerField(read_only=True)
     recordings = serializers.SerializerMethodField()
     performers = serializers.SerializerMethodField()
+    performer = serializers.SerializerMethodField()
     render_height = serializers.SerializerMethodField()
     versions = serializers.SerializerMethodField()
 
@@ -67,12 +66,15 @@ class MotionSerializer(serializers.ModelSerializer):
             "recording_count",
             "recordings",
             "performers",
+            "performer",
+            "performer_height",
             "render_height",
             "versions",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("uuid", "created_at", "updated_at")
+        # the performer is set with MotionPerformerSerializer (PUT .../performer/), so both are read-only here
+        read_only_fields = ("uuid", "performer_height", "created_at", "updated_at")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -107,20 +109,15 @@ class MotionSerializer(serializers.ModelSerializer):
         ]
 
     def get_performers(self, obj):
-        found = {}
-        for link in self._camera_links(obj):
-            performer = link.recording.performer
-            if performer is not None and performer.pk not in found:
-                found[performer.pk] = performer_data(performer)
+        # kept for older pages: the motion's one performer, as a list
+        return [performer_data(obj.performer)] if obj.performer is not None else []
 
-        return list(found.values())
+    def get_performer(self, obj):
+        return performer_data(obj.performer)
 
     def get_render_height(self, obj):
-        link = render_height_link(self._camera_links(obj))
-        if link is None:
-            return None
-
-        return {"height_m": link.recording.effective_height, "camera_slot": link.camera_slot}
+        height = obj.effective_height
+        return None if height is None else {"height_m": height}
 
     def get_versions(self, obj):
         # this runs on every motion list and every 2-second poll: the large outputs are not read, and of a
@@ -340,11 +337,11 @@ class StartRenderingSerializer(serializers.Serializer):
                 f"You already have {MAX_RENDERS_PER_USER} renders running or waiting. Wait until one has finished."
             )
 
-        link = render_height_link(links)
-        if link is None:
-            raise serializers.ValidationError("Set a height on one of the recordings first.")
+        height = motion.effective_height
+        if height is None:
+            raise serializers.ValidationError("Set the performer's height for this motion first.")
 
-        attrs["height_m"] = link.recording.effective_height
+        attrs["height_m"] = height
 
         return attrs
 
@@ -369,3 +366,31 @@ class StartRenderingSerializer(serializers.Serializer):
             # in line until start_next_renders gives it a slot, which it does at once when one is free
             waiting_for_slot=True,
         )
+
+
+class MotionPerformerSerializer(serializers.Serializer):
+    """
+    Sets who performs in a motion, for every camera at once: one of the user's performers (by id), or
+    none with the motion's own height. With a performer only the performer changes, so the motion's own
+    height stays as it was, as a recording's does (RecordingSerializer).
+    """
+
+    performer = serializers.PrimaryKeyRelatedField(queryset=Performer.objects.none(), allow_null=True)
+    performer_height = serializers.FloatField(required=False, allow_null=True, min_value=1.0, max_value=2.5)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            self.fields["performer"].queryset = Performer.objects.filter(owner=request.user)
+
+    def save(self, **kwargs):
+        motion = self.context["motion"]
+        motion.performer = self.validated_data["performer"]
+        fields = ["performer", "updated_at"]
+        if motion.performer is None and "performer_height" in self.validated_data:
+            motion.performer_height = self.validated_data["performer_height"]
+            fields.append("performer_height")
+        motion.save(update_fields=fields)
+
+        return motion

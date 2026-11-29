@@ -567,3 +567,46 @@ textarea {
   width: 320px;
   max-width: 100%;
 }
+
+/* Tags: the motions a recording is in (recording page, recordings list). A tag can be a link or plain text. */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--purple-50);
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.tag {
+  text-decoration: none;
+}
+a.tag:hover {
+  border-color: var(--purple);
+}
+a.tag:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.tags--small .tag {
+  padding: 2px 8px;
+  font-size: calc(12px * var(--font-scale));
+}
+.tag--more {
+  background: transparent;
+  color: var(--muted);
+}

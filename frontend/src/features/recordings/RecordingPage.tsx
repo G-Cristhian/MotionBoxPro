@@ -4,11 +4,9 @@ import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { StickFigure } from '@/components/ui/StickFigure'
-import { displayName } from '@/lib/auth'
 import { deleteRecording, getRecording, recordingVideoUrl } from '@/lib/recordings'
 import { isNotFound } from '@/lib/django'
 import type { Recording } from '@/types'
-import { PerformerPanel } from './PerformerPanel'
 import './recordings.css'
 
 function clock(seconds: number) {
@@ -81,11 +79,8 @@ export function RecordingPage() {
   }, [isNew, recordingId, user, fetchAttempt])
   const fresh = fetched?.id === recordingId ? fetched : undefined
   const recording = fresh ?? found
-  // The performer form reads its values once, so it waits for the fresh copy (the list's copy if the fetch failed)
-  const performerSource = fresh ?? (fetchError ? found : undefined)
   // the motions this recording is a camera of, as the server listed them
   const inMotions = recording?.motions ?? []
-  const accountName = user ? displayName(user) : ''
 
   const [live, setLive] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -153,11 +148,7 @@ export function RecordingPage() {
       <nav className="recording__crumbs" aria-label="Breadcrumb">
         <Link to="/recordings">Recordings</Link>
         <span style={{ color: 'var(--muted-2)' }}>/</span>
-        {inMotions[0] ? (
-          <Link to={`/motions/${inMotions[0].id}`}>{inMotions[0].name}</Link>
-        ) : (
-          <span>Not in a motion yet</span>
-        )}
+        <b>{title}</b>
       </nav>
 
       <div className="page-head" style={{ marginTop: 16 }}>
@@ -199,30 +190,30 @@ export function RecordingPage() {
             <dd>{formatFrameRate(recording?.fps)}</dd>
             <dt>Duration</dt>
             <dd>{isNew ? '—' : recording?.duration}</dd>
-            <dt>{inMotions.length > 1 ? 'Motions' : 'Motion'}</dt>
-            <dd>
-              {inMotions.length === 0
-                ? 'Not in a motion yet'
-                : inMotions.map((m, i) => (
-                    <span key={m.id}>
-                      {i > 0 && ', '}
-                      <Link to={`/motions/${m.id}`}>{m.name}</Link>
-                    </span>
-                  ))}
-            </dd>
           </dl>
 
-          {performerSource ? (
-            <PerformerPanel
-              key={performerSource.id}
-              recordingId={performerSource.id}
-              performerId={performerSource.performerId ?? null}
-              performerHeight={performerSource.performerHeight ?? null}
-              accountName={accountName}
-              onSaved={setFetched}
-            />
-          ) : (
-            recording && <p style={{ color: 'var(--muted)', fontSize: 14 }}>Loading performer…</p>
+          {/* every motion that uses this clip, as tags (Gianni, 2026-11-29: "It should be something like tags
+              for the motions they are in"); the performer is set on each motion, for all its cameras */}
+          {!isNew && (
+            <section className="recording__motions" aria-labelledby="recording-motions">
+              <h2 className="eyebrow" id="recording-motions">
+                In motions
+              </h2>
+              {inMotions.length === 0 ? (
+                <p className="recording__none">Not in a motion yet.</p>
+              ) : (
+                <ul className="tags">
+                  {inMotions.map((m) => (
+                    <li key={m.id}>
+                      <Link className="tag" to={`/motions/${m.id}`}>
+                        {m.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="recording__note">The performer and their height are set on each motion.</p>
+            </section>
           )}
 
           {isNew && (

@@ -32,6 +32,21 @@ class Motion(models.Model):
         related_name="motions",
     )
     name = models.CharField(max_length=100)
+    # Who performs in this motion: one person for every camera (Gianni, 2026-11-29: "It should be a performer
+    # per motion"). Renders take the height from here (effective_height). Empty until chosen
+    performer = models.ForeignKey(
+        "recordings.Performer",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="motions",
+    )
+    # In metres. Used only when the motion has no performer; kept while one is set (see effective_height)
+    performer_height = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1.0), MaxValueValidator(2.5)],
+    )
     # The highest version number this motion has given out, deleted versions included, so a number is never
     # given twice: "v3" always means one render (its exports are named by it). StartRenderingSerializer
     last_version_number = models.PositiveIntegerField(default=0)
@@ -41,6 +56,14 @@ class Motion(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def effective_height(self):
+        """The height a render of this motion takes: its performer's, which may be empty, or its own if it has no performer."""
+        if self.performer is not None:
+            return self.performer.height_m
+
+        return self.performer_height
 
     @property
     def status(self):
