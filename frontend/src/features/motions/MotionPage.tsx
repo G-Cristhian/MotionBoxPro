@@ -204,7 +204,8 @@ export function MotionPage() {
   // number of finished renders change. A choice no longer offered (its render deleted) goes back to a new one
   const [calibrations, setCalibrations] = useState<ApiReusableCalibrations | null>(null)
   const cameraKey = (detail?.recordings ?? []).map((r) => `${r.recording}:${r.camera_slot}`).join(',')
-  const doneCount = (detail?.versions ?? []).filter((v) => v.status === 'done').length
+  // finished renders (manual edits are not in the comparison)
+  const doneCount = (detail?.versions ?? []).filter((v) => v.status === 'done' && v.source === 'pipeline').length
   useEffect(() => {
     if (!motionId || !detail) return
     let cancelled = false
@@ -481,7 +482,11 @@ export function MotionPage() {
       setCheckResult(null)
       focusAfterMove.current = [moved, by < 0 ? 'up' : 'down']
     } catch (err) {
-      if (motionId === openMotion.current) setRecordingError(err instanceof Error ? err.message : 'Could not change the order.')
+      if (motionId === openMotion.current) {
+        setRecordingError(err instanceof Error ? err.message : 'Could not change the order.')
+        // focus stays on the arrow that was pressed once it is enabled again
+        focusAfterMove.current = [moved, by < 0 ? 'up' : 'down']
+      }
     } finally {
       setOrdering(false)
     }
@@ -692,7 +697,7 @@ export function MotionPage() {
             </button>
             {locked ? (
               <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                Locked: this motion has versions, so its recordings and their order can no longer change.
+                Locked while this motion has versions: delete its versions to change its recordings or their order.
               </p>
             ) : (
               detail.recordings.length > 1 && (
@@ -1017,6 +1022,8 @@ export function MotionPage() {
             setConfirming(null)
             setSelectedVersion(null)
             await reloadDetail('user')
+            // the Delete button may be gone with the version; focus goes to the version picker (fix plan item 18)
+            requestAnimationFrame(() => (document.querySelector('.version__link') as HTMLElement | null)?.focus())
             // the motion cards show the motion's status
             void refreshMotions()
           }}
@@ -1039,6 +1046,8 @@ export function MotionPage() {
           onConfirm={async () => {
             await deleteMotion(motionId)
             void refreshMotions()
+            // the recording cards say which motions each recording is in
+            void refreshRecordings()
             navigate(detail.projects[0] ? `/projects/${detail.projects[0].uuid}` : '/motions', { replace: true })
           }}
         >

@@ -159,7 +159,12 @@ export function RenderSettingsForm({
                   type="button"
                   className="btn btn--ghost btn--sm"
                   disabled={disabled}
-                  onClick={() => set({ clapTimes: form.clapTimes.map(() => '') })}
+                  onClick={(e) => {
+                    set({ clapTimes: form.clapTimes.map(() => '') })
+                    // this button goes away with the times; focus moves to the first box (fix plan item 18)
+                    const box = e.currentTarget.closest('fieldset')?.querySelector('input') as HTMLInputElement | null
+                    requestAnimationFrame(() => box?.focus())
+                  }}
                 >
                   Empty the boxes
                 </button>

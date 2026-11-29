@@ -1,7 +1,7 @@
 // Marks on the quality timeline (SPEC-wave2.md item 9, done check 12, issue #241).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { findMarks, skeletonJointFor, stretches } from '../src/features/results/marks.ts'
+import { clock, findAllMarks, findMarks, MAX_MARKS, skeletonJointFor, stretches } from '../src/features/results/marks.ts'
 import type { QualityFile } from '../src/features/results/qualityFile.ts'
 
 const F = 90 // 3 s at 30 fps
@@ -51,14 +51,26 @@ test('a frame or two lost is not marked, and close stretches join into one mark'
   assert.deepEqual(joined.map((m) => [m.start, m.end]), [[30, 51]])
 })
 
-test('a camera over the bad line gets its own mark, naming the camera, its worst error and joint', () => {
+test('with three cameras, a camera over the bad line gets its own mark, naming the camera, its worst error and joint', () => {
   const cam1 = { LEFT_WRIST: row(150), RIGHT_KNEE: row(150) }
   for (let f = 60; f < 75; f++) cam1.RIGHT_KNEE[f] = f === 70 ? 2340 : 1500
-  const marks = findMarks(file({ per_camera_cpx: { cam0: { LEFT_WRIST: row(150), RIGHT_KNEE: row(150) }, cam1 } }), { cam1: 'Camera 2 · Side' })
+  const ok = () => ({ LEFT_WRIST: row(150), RIGHT_KNEE: row(150) })
+  const marks = findMarks(file({ cameras: ['cam0', 'cam1', 'cam2'], per_camera_cpx: { cam0: ok(), cam1, cam2: ok() } }), { cam1: 'Camera 2 · Side' })
   assert.equal(marks.length, 1)
   assert.deepEqual([marks[0].kind, marks[0].camera, marks[0].start, marks[0].end, marks[0].joint], ['camera', 'cam1', 60, 74, 'RIGHT_KNEE'])
   assert.equal(marks[0].worstPx, 23.4)
   assert.equal(marks[0].sentence, 'Camera 2 · Side disagreed with the others from 0:02.0 to 0:02.5, worst 23.4 px at right knee.')
+})
+
+// fix plan item 11c
+test('with two cameras the mark says the two disagreed and blames neither', () => {
+  const cam1 = { LEFT_WRIST: row(150), RIGHT_KNEE: row(150) }
+  for (let f = 60; f < 75; f++) cam1.RIGHT_KNEE[f] = 1500
+  const marks = findMarks(file({ per_camera_cpx: { cam0: { LEFT_WRIST: row(150), RIGHT_KNEE: row(150) }, cam1 } }), { cam1: 'Camera 2 · Side' })
+  assert.equal(marks.length, 1)
+  assert.equal(marks[0].camera, null)
+  assert.match(marks[0].sentence, /^The two cameras disagreed from 0:02\.0 to 0:02\.5/)
+  assert.doesNotMatch(marks[0].sentence, /Side/)
 })
 
 test('an error exactly on the bad line is not over it', () => {
@@ -71,7 +83,44 @@ test('stretches keep long runs only and close short gaps', () => {
   assert.deepEqual(stretches([0, 1, 0, 0, 1, 1, 1], 3, 1), [[4, 6]])
 })
 
+// fix plan items 11b and 11d
+test('joints lost together, as when the performer walks out, are one mark naming the joints', () => {
+  const marks = findMarks(file({ state: { LEFT_WRIST: states([[30, 59, 'u']]), RIGHT_KNEE: states([[35, 65, 'u']]) } }))
+  assert.equal(marks.length, 1)
+  assert.deepEqual([marks[0].start, marks[0].end], [30, 65])
+  assert.match(marks[0].sentence, /^left wrist and right knee lost from 0:01\.0 to 0:02\.2: mostly because fewer than two cameras saw it\.$/)
+})
+
+test('a joint filled in with no measurement is marked lost and says so', () => {
+  const marks = findMarks(file({ state: { LEFT_WRIST: states([[30, 38, 'f']]), RIGHT_KNEE: states([]) } }))
+  assert.equal(marks.length, 1)
+  assert.match(marks[0].sentence, /not measured and was filled in/)
+})
+
+test('past the cap the total is kept, so the page can say some are not listed', () => {
+  // 45 separate stretches of one joint, 8 frames lost then 8 seen
+  const s = Array(45 * 16).fill('g')
+  for (let k = 0; k < 45; k++) for (let f = k * 16; f < k * 16 + 8; f++) s[f] = 'u'
+  const n = s.length
+  const big = file({ frames: n, state: { LEFT_WRIST: s.join(''), RIGHT_KNEE: 'g'.repeat(n) },
+    error_cpx: { LEFT_WRIST: Array(n).fill(150), RIGHT_KNEE: Array(n).fill(150) },
+    per_camera_cpx: { cam0: { LEFT_WRIST: Array(n).fill(150), RIGHT_KNEE: Array(n).fill(150) }, cam1: { LEFT_WRIST: Array(n).fill(150), RIGHT_KNEE: Array(n).fill(150) } } })
+  const all = findAllMarks(big)
+  assert.equal(all.marks.length, MAX_MARKS)
+  assert.equal(all.total, 45)
+})
+
+test('times are rounded before the minutes are split off', () => {
+  assert.equal(clock(59.97), '1:00.0')
+  assert.equal(clock(3.21), '0:03.2')
+})
+
 test('a mark picks the skeleton joint made from its measured joint', () => {
   assert.equal(skeletonJointFor(file(), ['Hips', 'LeftHand', 'RightLeg'], 'LEFT_WRIST'), 1)
   assert.equal(skeletonJointFor(file(), ['Hips', 'LeftHand'], 'NOSE'), -1)
+})
+
+test('an ear picks the Head, not the Neck that also takes the shoulders', () => {
+  const f = file({ rig_sources: { Neck: ['LEFT_SHOULDER', 'RIGHT_SHOULDER', 'LEFT_EAR', 'RIGHT_EAR'], Head: ['LEFT_EAR', 'RIGHT_EAR'] } })
+  assert.equal(skeletonJointFor(f, ['Hips', 'Neck', 'Head'], 'LEFT_EAR'), 2)
 })

@@ -38,6 +38,7 @@ export function QualityTimeline({
   onToggle,
   onJump,
   marks = [],
+  totalMarks = marks.length,
   onMark,
   children,
 }: {
@@ -51,6 +52,8 @@ export function QualityTimeline({
   onJump: (frame: number, jointIndex: number) => void
   /** stretches where a joint was lost or a camera disagreed (marks.ts, SPEC-wave2.md item 9) */
   marks?: TimelineMark[]
+  /** how many marks there were before the longest were kept (marks.ts MAX_MARKS) */
+  totalMarks?: number
   /** a mark was chosen: jump there and pick its joint (and camera) */
   onMark?: (mark: TimelineMark) => void
   children: ReactNode
@@ -252,7 +255,10 @@ export function QualityTimeline({
                 aria-controls="qtimeline-marks"
                 onClick={() => setMarksOpen((o) => !o)}
               >
-                {marksOpen ? '▾' : '▸'} {marks.length} {marks.length === 1 ? 'stretch' : 'stretches'} to look at
+                {marksOpen ? '▾' : '▸'}{' '}
+                {totalMarks > marks.length
+                  ? `The ${marks.length} longest of ${totalMarks} stretches to look at`
+                  : `${marks.length} ${marks.length === 1 ? 'stretch' : 'stretches'} to look at`}
               </button>
               <ul id="qtimeline-marks" hidden={!marksOpen}>
                 {marks.map((m, i) => (

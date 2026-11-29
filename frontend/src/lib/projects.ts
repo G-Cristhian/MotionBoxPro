@@ -1,4 +1,4 @@
-import { DJANGO_URL, djangoJson } from '@/lib/django'
+import { DJANGO_URL, djangoDelete, djangoJson } from '@/lib/django'
 import type { Project } from '@/types'
 
 /** A project as the Django API returns it. */
@@ -40,7 +40,7 @@ export async function listProjects(): Promise<Project[]> {
 
 /** Deletes one of the user's projects. Its motions stay; they are only taken out of it. */
 export async function deleteProject(uuid: string): Promise<void> {
-  await djangoJson(`${BASE}${uuid}/`, { method: 'DELETE' })
+  await djangoDelete(`${BASE}${uuid}/`)
 }
 
 /** Creates a project in the logged-in user's list. */

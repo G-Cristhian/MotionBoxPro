@@ -806,6 +806,9 @@
   top: 5px;
   height: 5px;
 }
+.qtimeline__marklist ul[hidden] {
+  display: none;
+}
 .qtimeline__marklist ul {
   list-style: none;
   margin: 6px 0 0;

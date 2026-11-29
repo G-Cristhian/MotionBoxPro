@@ -18,7 +18,7 @@ import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { QualityPanel } from './QualityPanel'
 import { QualityTimeline } from './QualityTimeline'
-import { findMarks, skeletonJointFor, type TimelineMark } from './marks'
+import { findAllMarks, skeletonJointFor, type TimelineMark } from './marks'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
 import { clockText, Transport } from './Transport'
@@ -222,8 +222,8 @@ export function VersionResults({
     () => Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label])),
     [results],
   )
-  const marks = useMemo(
-    () => (quality.kind === 'ready' ? findMarks(quality.file, cameraLabelMap) : []),
+  const { marks, total: totalMarks } = useMemo(
+    () => (quality.kind === 'ready' ? findAllMarks(quality.file, cameraLabelMap) : { marks: [], total: 0 }),
     [quality, cameraLabelMap],
   )
   const [pickedCamera, setPickedCamera] = useState<string | null>(null)
@@ -233,7 +233,7 @@ export function VersionResults({
     setPickedCamera(mark.camera)
     if (mark.camera) {
       const tile = document.getElementById(`ctile-${mark.camera}`)
-      tile?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      tile?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth', block: 'nearest' })
     }
   }
   const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
@@ -351,6 +351,7 @@ export function VersionResults({
             onToggle={() => setJointsOpen((o) => !o)}
             onJump={jumpFromTimeline}
             marks={marks}
+            totalMarks={totalMarks}
             onMark={jumpToMark}
           >
             <QualityPanel
