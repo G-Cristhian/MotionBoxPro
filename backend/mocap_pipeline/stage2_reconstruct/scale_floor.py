@@ -25,6 +25,25 @@ def _mid(points, *names):
     return np.mean([points[:, JOINT_INDEX[n]] for n in names], axis=0)
 
 
+# the joints the stance test needs, both sides of each: heels and ears (the heel-to-ear line), knees, hips, shoulders
+_STANCE_JOINTS = [f"{side}_{name}" for name in ("HEEL", "KNEE", "HIP", "SHOULDER", "EAR") for side in ("LEFT", "RIGHT")]
+
+# what can help when the joints were in view: their views may not have lined up (triangulate drops such joints). The
+# height step only runs while a new calibration is made, so "make a new calibration" would repeat the failure.
+_CALIBRATION_CHECK = ("if it was in view, check that no camera moved during the take and that each camera's field of "
+                      "view is right")
+
+
+def _frames(n: int, word: str = "frame") -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _both_sides_seen(points, name):
+    """In how many frames both the left and the right joint `name` were triangulated."""
+    sides = points[:, [JOINT_INDEX[f"LEFT_{name}"], JOINT_INDEX[f"RIGHT_{name}"]]]
+    return int(np.isfinite(sides).all(axis=(1, 2)).sum())
+
+
 def _body_axis(points):
     """Heel-to-ear vectors and which frames are standing upright."""
     heel = _mid(points, "LEFT_HEEL", "RIGHT_HEEL")
@@ -61,11 +80,39 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
     """
     _, length, upright = _body_axis(pose.points)
     metrics.record("scale.upright_frames", int(upright.sum()))
-    if upright.sum() < config.MIN_UPRIGHT_FRAMES:
+    # A frame's stance can only be judged when both ears and both heels (the heel-to-ear line) and both knees, hips
+    # and shoulders (checked against that line) were triangulated: _mid averages left and right, so one missing side
+    # leaves nothing to measure. Telling a performer who stood still only to "stand upright" sends them to fix the
+    # wrong thing when the cameras are what missed (issue #121), so the messages name that cause. They do not guess
+    # which joint was to blame in the frames that were not upright: two code scans (2026-11-29) found ordinary takes
+    # where each such guess was wrong. A joint is also missing when the cameras saw it but their views did not line up,
+    # and the run stops here before the calibration warning is printed, so the messages say what to check for that.
+    measurable = int((np.isfinite(length) & (length > 0)).sum())
+    if measurable < config.MIN_UPRIGHT_FRAMES:
+        ears, heels = _both_sides_seen(pose.points, "EAR"), _both_sides_seen(pose.points, "HEEL")
+        if ears < config.MIN_UPRIGHT_FRAMES <= heels:
+            what, count = "the left and right ears were", ears
+        elif heels < config.MIN_UPRIGHT_FRAMES <= ears:
+            what, count = "the left and right heels were", heels
+        else:
+            what, count = "the ears and heels were all", measurable
         raise ValueError(
-            f"only {int(upright.sum())} frames with the performer standing upright, need "
-            f"{config.MIN_UPRIGHT_FRAMES} to measure their height (stand still for a moment, facing the cameras)")
-    
+            f"{what} seen together by two cameras in only {_frames(count)}, need {config.MIN_UPRIGHT_FRAMES} to measure the "
+            f"performer's height (keep the whole body, head to feet, in view of at least two cameras while standing "
+            f"still; {_CALIBRATION_CHECK})")
+    upright_frames = int(upright.sum())
+    if upright_frames < config.MIN_UPRIGHT_FRAMES:
+        message = (f"only {_frames(upright_frames)} with the performer standing upright, need "
+                   f"{config.MIN_UPRIGHT_FRAMES} to measure their height")
+        if np.isfinite(pose.points[:, [JOINT_INDEX[n] for n in _STANCE_JOINTS]]).all():
+            # every joint the stance test needs was seen in every frame: the stance is the cause
+            raise ValueError(f"{message} (stand still for a moment, facing the cameras)")
+        raise ValueError(
+            f"{message}: either the performer did not stand still, upright and facing the cameras, for long enough, "
+            f"or the cameras did not see the whole body (both ears, heels, knees, hips and shoulders) in at least two "
+            f"views while the performer stood still (stand still for a moment, facing the cameras, with the whole body, head to feet, "
+            f"in view of at least two cameras; {_CALIBRATION_CHECK})")
+
     heel_to_ear_m = performer_height_m - config.HEAD_TOP_ABOVE_EARS_M - config.HEEL_ABOVE_FLOOR_M
 
     return heel_to_ear_m / float(np.median(length[upright]))

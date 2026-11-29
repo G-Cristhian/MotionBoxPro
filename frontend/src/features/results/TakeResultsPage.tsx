@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useParams } from 'react-router-dom'
 import { AlertIcon } from '@/components/ui/Icons'
 import { ApiError } from '@/lib/django'
@@ -90,10 +91,17 @@ export function TakeResultsPage() {
     [motionId, numberParam],
   )
 
+  // Try again keeps the problem and its button ("Trying…") until the answer, so keyboard focus stays (issue #247)
+  const [retrying, setRetrying] = useState(false)
+  const keepProblem = useRef(false)
+  const retryFocus = useRetryFocus()
+  const title = useRef<HTMLHeadingElement>(null)
+
   // the motion, again on "Try again"
   useEffect(() => {
     const signal = { cancelled: false }
-    setLoad({ kind: 'loading' })
+    if (!keepProblem.current) setLoad({ kind: 'loading' })
+    keepProblem.current = false
     // a different motion's name must not stay on screen while this one loads (round 3, 3.9)
     setDetail(null)
     setResults(null)
@@ -140,7 +148,19 @@ export function TakeResultsPage() {
     }
   }, [processing, fetchMotion])
 
-  const retry = () => setAttempt((n) => n + 1)
+  const retry = () => {
+    keepProblem.current = true
+    setRetrying(true)
+    setAttempt((n) => n + 1)
+  }
+  // any new answer ends a retry: the page heading takes keyboard focus once the take loaded, the button when it failed
+  useEffect(() => {
+    setRetrying(false)
+  }, [load])
+  useEffect(() => {
+    if (!retrying) retryFocus.settle(load.kind === 'loaded' ? title.current : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrying])
   const version = detail?.versions.find((v) => String(v.number) === numberParam) ?? null
   const motionLink = motionId ? `/motions/${motionId}` : '/motions'
 
@@ -161,7 +181,7 @@ export function TakeResultsPage() {
       </div>
 
       <div className="results">
-        <h1 className="results__title">
+        <h1 ref={title} className="results__title">
           {detail ? `${detail.name}: version ${numberParam} results` : 'Take results'}
         </h1>
 
@@ -204,9 +224,7 @@ export function TakeResultsPage() {
               <p>
                 <b>{state.message}</b>
               </p>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={retry}>
-                Try again
-              </button>
+              <RetryButton focus={retryFocus} busy={retrying} onRetry={retry} />
             </div>
           </div>
         )}

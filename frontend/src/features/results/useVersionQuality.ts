@@ -1,7 +1,7 @@
 // Loads the per-frame quality for the take results view (docs/specs/take-results/PLAN.md 1.6): the version's stored file
 // when the server has one, the development sample when set, otherwise a reason. The choice itself is
 // chooseQualitySource (qualitySource.ts, tested); this hook only fetches and checks what it picks.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiVersionResults } from '@/lib/motions'
 import { ApiError } from '@/lib/django'
 import { getVersionQuality } from '@/lib/motions'
@@ -44,7 +44,7 @@ export function useVersionQuality(input: {
   frames: number | null
   results: ApiVersionResults | null
   resultsProblem: string | null
-}): { quality: QualityLoad; retry: () => void } {
+}): { quality: QualityLoad; retry: () => void; retrying: boolean } {
   const { motionId, number, frames } = input
   const source = chooseQualitySource({
     frames,
@@ -56,8 +56,17 @@ export function useVersionQuality(input: {
   const key = source.kind === 'sample' ? `sample:${source.url}` : source.kind === 'none' ? `none:${source.reason}` : source.kind
   const [load, setLoad] = useState<QualityLoad>({ kind: 'idle' })
   const [tries, setTries] = useState(0)
+  // a Try again keeps the failure message (and its button, as "Trying…") until the answer, so keyboard focus is not
+  // dropped by a loading line taking its place (issue #247)
+  const [retrying, setRetrying] = useState(false)
+  const keep = useRef(false)
 
   useEffect(() => {
+    // a retry whose source has changed meanwhile (left the version, results came or went) is over
+    if (source.kind !== 'server' && source.kind !== 'sample') {
+      keep.current = false
+      setRetrying(false)
+    }
     if (source.kind === 'idle') {
       setLoad({ kind: 'idle' })
       return
@@ -72,7 +81,7 @@ export function useVersionQuality(input: {
     }
     if (frames === null || !motionId || number === null) return
     const controller = new AbortController()
-    setLoad({ kind: 'loading' })
+    if (!keep.current) setLoad({ kind: 'loading' })
     const from = source.kind
     const fetched: Promise<unknown> =
       source.kind === 'server'
@@ -83,11 +92,15 @@ export function useVersionQuality(input: {
     fetched
       .then((data) => {
         if (controller.signal.aborted) return
+        keep.current = false
+        setRetrying(false)
         const check = checkQualityFile(data, frames)
         setLoad(check.ok ? { kind: 'ready', file: check.file, source: from } : { kind: 'missing', reason: check.reason })
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        keep.current = false
+        setRetrying(false)
         if (from === 'sample') {
           setLoad({ kind: 'missing', reason: `The quality sample file could not be loaded (${message(err)}).` })
           return
@@ -98,5 +111,10 @@ export function useVersionQuality(input: {
     // `source` is summed up by `key`
   }, [key, frames, motionId, number, tries])
 
-  return { quality: load, retry: () => setTries((n) => n + 1) }
+  const retry = () => {
+    keep.current = true
+    setRetrying(true)
+    setTries((n) => n + 1)
+  }
+  return { quality: load, retry, retrying }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { getVersionLog, type ApiMotionVersion } from '@/lib/motions'
 import './renderPanels.css'
 
@@ -16,6 +17,9 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
   const [running, setRunning] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // Try again stays on the page as "Trying…" until the answer, then focus goes to the log (issue #247)
+  const [retrying, setRetrying] = useState(false)
+  const retryFocus = useRetryFocus()
   const box = useRef<HTMLPreElement>(null)
   const atEnd = useRef(true)
   const number = version?.number
@@ -38,11 +42,16 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
         if (controller.signal.aborted) return
         setLines(log.lines)
         setRunning(log.running)
+        // a poll that works takes the message and its Try again away even when nobody pressed it: note whether the
+        // button has focus, so the effect below can move it to the log
+        retryFocus.pressed()
         setProblem(null)
+        setRetrying(false)
         if (log.running) timer = window.setTimeout(load, LOG_POLL_MS)
       } catch (err) {
         if (controller.signal.aborted) return
         setProblem(err instanceof Error ? err.message : 'The log could not be loaded.')
+        setRetrying(false)
         // a running render's log is asked for again; a finished one waits for "Try again"
         if (status === 'queued' || status === 'running') timer = window.setTimeout(load, LOG_POLL_MS)
       }
@@ -54,6 +63,21 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
     }
     // status: a render that finishes while the panel is open is read once more, whole
   }, [open, motionId, number, status, attempt])
+
+  // after a Try again pressed from the keyboard: the log (or its "no log" line) when it came, the button when it failed
+  useEffect(() => {
+    if (retrying) return
+    const body = document.getElementById('logpanel-body')
+    retryFocus.settle(problem ? null : body?.querySelector<HTMLElement>('.logpanel__text, .logpanel__empty'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrying])
+
+  // after a running render's automatic poll worked and took a focused Try again away: the log
+  useEffect(() => {
+    if (problem) return
+    retryFocus.settle(document.getElementById('logpanel-body')?.querySelector<HTMLElement>('.logpanel__text, .logpanel__empty'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [problem])
 
   useLayoutEffect(() => {
     const el = box.current
@@ -118,9 +142,14 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
             {problem && (
               <p className="logpanel__problem" role="alert">
                 {problem}{' '}
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAttempt((n) => n + 1)}>
-                  Try again
-                </button>
+                <RetryButton
+                  focus={retryFocus}
+                  busy={retrying}
+                  onRetry={() => {
+                    setRetrying(true)
+                    setAttempt((n) => n + 1)
+                  }}
+                />
               </p>
             )}
             {lines === null && !problem ? (
