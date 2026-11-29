@@ -106,8 +106,8 @@ export function RenderSettingsForm({
               "It cannot sit inside a settings tab") */}
           {form.syncSignal === 'chirp' && (
             <p className="rsettings__hint">
-              The render listens for the chirp from the speaker button in the top bar. Play it once while every camera
-              records.
+              The render listens for the chirp from the Sync sound button: the speaker in the top bar, or under Menu on a
+              phone. Play it once while every camera records.
             </p>
           )}
 

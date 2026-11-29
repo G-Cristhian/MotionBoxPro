@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { shortcutGroups } from './shortcuts'
 import { useOutsideClick } from '@/components/ui/outsidePress'
@@ -86,6 +86,8 @@ export function TopNav() {
 
   const closeSheet = () => {
     setSheetOpen(false)
+    // the Sync sound section starts folded next time (scan 4 check)
+    setSoundOpen(false)
     menuButtonRef.current?.focus()
   }
 
@@ -195,6 +197,23 @@ export function TopNav() {
   // a whole click outside the open menu and its button (pressed and released outside) closes it (outsidePress.ts)
   const popoverRef = useRef<HTMLDivElement>(null)
   useOutsideClick([popoverRef, soundButtonRef, helpButtonRef, accountButtonRef], () => setPopover(null), popover !== null)
+
+  // An open panel takes keyboard focus (its first control, or itself), so Play is the next stop after the speaker
+  // button rather than four Tabs away; focus leaving the panel closes it, so Tab never lands on controls hidden
+  // under it (scan 4, F1; WCAG 2.2, 2.4.3 and 2.4.11)
+  useEffect(() => {
+    if (!popover) return
+    const panel = popoverRef.current
+    const first = panel?.querySelector<HTMLElement>('a[href], button')
+    ;(first ?? panel)?.focus()
+  }, [popover])
+  const triggers = [soundButtonRef, helpButtonRef, accountButtonRef]
+  const onPanelBlur = (e: FocusEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget as Node | null
+    if (!next) return // focus left the window or went nowhere: keep the panel
+    if (e.currentTarget.contains(next) || triggers.some((t) => t.current?.contains(next))) return
+    setPopover(null)
+  }
 
   useEffect(() => {
     if (!popover) return
@@ -340,21 +359,21 @@ export function TopNav() {
       </button>
 
       {popover === 'sound' && (
-        <div id="topnav-sound" ref={popoverRef} className="topnav__menu topnav__menu--wide" role="dialog" aria-label="Sync sound">
+        <div id="topnav-sound" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu topnav__menu--wide" role="dialog" aria-label="Sync sound">
           <h4>Sync sound</h4>
           <SyncSound />
         </div>
       )}
 
       {popover === 'help' && (
-        <div id="topnav-help" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Help">
+        <div id="topnav-help" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu" role="dialog" aria-label="Help">
           <h4>Keyboard shortcuts</h4>
           <ShortcutList />
         </div>
       )}
 
       {popover === 'account' && user && (
-        <div id="topnav-account" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Account">
+        <div id="topnav-account" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu" role="dialog" aria-label="Account">
           <h4>{displayName}</h4>
           <p style={{ color: 'var(--muted)', fontSize: '13px', marginBottom: 12 }}>{user.email}</p>
           <Link className="menu-item" to="/profile" onClick={() => setPopover(null)}>

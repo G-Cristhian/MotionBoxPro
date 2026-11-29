@@ -7,11 +7,13 @@ import { loadSyncSound } from '@/lib/motions'
 let fileUrl: string | null = null
 let fetching: Promise<string> | null = null
 let audio: HTMLAudioElement | null = null
+// set from the press until the browser has started the sound, so a second press cannot restart it (scan 4, F2)
+let starting = false
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((listener) => listener())
 
 function isPlaying() {
-  return audio !== null && !audio.paused && !audio.ended
+  return starting || (audio !== null && !audio.paused && !audio.ended)
 }
 
 /** The sound file, fetched once and kept for the page's life. */
@@ -43,6 +45,9 @@ export function SyncSound() {
   useEffect(() => {
     const listener = () => rerender((n) => n + 1)
     listeners.add(listener)
+    // fetched as soon as the panel opens, so the press itself plays at once: Safari on an iPhone may refuse a
+    // sound started after waiting for a download (scan 4, not covered). A failure here shows on the next press.
+    getFile().catch(() => {})
     return () => {
       listeners.delete(listener)
     }
@@ -54,23 +59,28 @@ export function SyncSound() {
   async function play() {
     if (loading || playing) return
     setProblem(null)
-    let src: string
+    starting = true
+    notify()
     try {
-      src = await getFile()
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
-      return
-    }
-    audio?.pause()
-    const sound = new Audio(src)
-    audio = sound
-    sound.onended = notify
-    sound.onpause = notify
-    try {
-      await sound.play()
-      notify()
-    } catch {
-      setProblem('The browser did not play the sound. Download it and play it from another device.')
+      let src: string
+      try {
+        src = await getFile()
+      } catch (err) {
+        setProblem(err instanceof Error ? err.message : 'Could not load the sync sound.')
+        return
+      }
+      audio?.pause()
+      const sound = new Audio(src)
+      audio = sound
+      sound.onended = notify
+      sound.onpause = notify
+      try {
+        await sound.play()
+      } catch {
+        setProblem('The browser did not play the sound. Download it and play it from another device.')
+      }
+    } finally {
+      starting = false
       notify()
     }
   }

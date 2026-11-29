@@ -462,3 +462,7 @@
 .topnav__menu--wide {
   width: min(340px, calc(100vw - 24px));
 }
+/* a panel that takes focus itself (it has no control of its own) shows no ring: its content is the point */
+.topnav__menu:focus {
+  outline: none;
+}
