@@ -70,7 +70,7 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 - **Streaming** — add and remove cameras (browser, server USB, phone by QR code, stream address), record
   and process a take, switch Quad / Split / Single layouts or the 3D view, dismiss the alert.
 - **Motion workspace** — pick a version, click a joint in the viewport to highlight its limb,
-  scrub and play the transport, add a recording, set each camera's performer or height, and download a
+  scrub and play the transport, add a recording, set the motion's performer (one for every camera) or a height, and download a
   finished version from the Export panel as BVH (centimetres), JSON or CSV (metres).
 - **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
   reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.

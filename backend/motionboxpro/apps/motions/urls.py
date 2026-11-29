@@ -8,6 +8,7 @@ urlpatterns = [
     path("motions/<uuid:uuid>/", views.MotionDetailView.as_view(), name="motion_detail"),
     path("motions/<uuid:motion_uuid>/recordings/", views.MotionRecordingsView.as_view(), name="motion_recordings"),
     path("motions/<uuid:motion_uuid>/camera-order/", views.MotionCameraOrderView.as_view(), name="motion_camera_order"),
+    path("motions/<uuid:motion_uuid>/performer/", views.MotionPerformerView.as_view(), name="motion_performer"),
     path("motions/<uuid:motion_uuid>/calibrations/", views.MotionCalibrationsView.as_view(), name="motion_calibrations"),
     path("motions/<uuid:motion_uuid>/compare/", views.MotionCompareView.as_view(), name="motion_compare"),
     path("motions/<uuid:motion_uuid>/projects/", views.MotionProjectCreateView.as_view(), name="motion_project_add"),

@@ -150,7 +150,7 @@ textarea {
 }
 .btn--primary {
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 6px 16px rgba(109, 74, 255, 0.28);
 }
 .btn--primary:hover {
@@ -159,7 +159,7 @@ textarea {
 /* white on the darker brand pink: 5.8:1 (white on --pink is 4.46:1, under WCAG AA's 4.5; checks of 2026-11-29) */
 .btn--pink {
   background: var(--pink-strong);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 6px 16px rgba(227, 28, 121, 0.28);
 }
 .btn--pink:hover {
@@ -173,9 +173,10 @@ textarea {
 .btn--ghost:hover {
   border-color: var(--muted-2);
 }
+/* for dark surfaces such as the 3D view, which stay dark in both themes: fixed colours */
 .btn--white {
   background: #fff;
-  color: var(--ink);
+  color: #0b0b12;
 }
 .btn--outline-white {
   background: transparent;
@@ -201,26 +202,26 @@ textarea {
 }
 /* Reusable: "New recording" and "New project" buttons on any page. No default background. */
 .btn-recording {
-  color: #000;
+  color: var(--ink);
   background: transparent;
-  border-color: #e31c79;
+  border-color: var(--pink);
 }
 .btn-recording:hover {
   background: var(--pink-50);
 }
 .btn-recording:active {
-  background: #fbd0e4;
+  background: var(--pink-press);
 }
 .btn-project {
-  color: #000;
+  color: var(--ink);
   background: transparent;
-  border-color: #9595b0;
+  border-color: var(--line-control);
 }
 .btn-project:hover {
   background: var(--line);
 }
 .btn-project:active {
-  background: #d6d6e1;
+  background: var(--ink-press);
 }
 .btn:focus-visible {
   outline: 2px solid var(--purple);
@@ -264,7 +265,7 @@ textarea {
 }
 .badge--review {
   background: var(--amber-50);
-  color: #96620a;
+  color: var(--amber-text);
 }
 
 .chip {
@@ -282,7 +283,7 @@ textarea {
 .chip[aria-pressed='true'] {
   background: var(--ink);
   border-color: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 .chip--static {
   cursor: default;
@@ -389,7 +390,8 @@ textarea {
   content: '';
   width: 10px;
   height: 6px;
-  border: 2px solid #fff;
+  /* dark in dark mode, where the purple box is light (scan 1, F7) */
+  border: 2px solid var(--on-accent);
   border-top: 0;
   border-right: 0;
   transform: rotate(-45deg) translate(1px, -1px);
@@ -495,7 +497,7 @@ textarea {
   align-items: center;
   gap: 14px;
   background: var(--pink-50);
-  border: 1px solid #f8cfe0;
+  border: 1px solid var(--pink-line);
   border-radius: var(--r-lg);
   padding: 14px 16px;
 }
@@ -568,4 +570,52 @@ textarea {
   display: block;
   width: 320px;
   max-width: 100%;
+}
+
+/* Tags: the motions a recording is in (recording page, recordings list). A tag can be a link or plain text. */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--purple-50);
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.tag {
+  text-decoration: none;
+}
+a.tag:hover {
+  border-color: var(--purple);
+}
+a.tag:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+/* a long motion name ends in an ellipsis instead of stretching the page (scan 2, F2) */
+.tags > li {
+  min-width: 0;
+  max-width: 100%;
+}
+.tags--small .tag {
+  padding: 2px 8px;
+  font-size: calc(12px * var(--font-scale));
+}
+.tag--more {
+  background: transparent;
+  color: var(--muted);
 }

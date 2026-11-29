@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '@/app/AuthProvider'
 import { createMotion as apiCreateMotion, listMotions } from '@/lib/motions'
-import { createProject as apiCreateProject, listProjects } from '@/lib/projects'
+import { createProject as apiCreateProject, listProjects, updateProject as apiUpdateProject } from '@/lib/projects'
 import { listRecordings } from '@/lib/recordings'
 import type { Motion, Project, Recording } from '@/types'
 
 interface NewProjectInput {
   name: string
-  category: string
+  description: string
 }
 
 interface NewMotionInput {
@@ -24,6 +24,8 @@ interface Ctx {
   recordingsError: string | null
   refreshRecordings: () => Promise<void>
   createProject: (input: NewProjectInput) => Promise<Project>
+  /** Changes a project's name and description, and the cached list with it */
+  updateProject: (id: string, input: NewProjectInput) => Promise<Project>
   createMotion: (input: NewMotionInput) => Promise<Motion>
   /** Reloads the motion list, e.g. after a motion is added to a project */
   refreshMotions: () => Promise<void>
@@ -142,6 +144,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       createProject: async (input) => {
         const project = await apiCreateProject(input)
         setProjects((list) => [project, ...list])
+        return project
+      },
+      updateProject: async (id, input) => {
+        const project = await apiUpdateProject(id, input)
+        // a change moves it to the top, as the server orders by last change
+        setProjects((list) => [project, ...list.filter((p) => p.id !== id)])
         return project
       },
       createMotion: async (input) => {

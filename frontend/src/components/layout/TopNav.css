@@ -92,7 +92,7 @@
   border-radius: 50%;
   border: 0;
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 700;
   cursor: pointer;
   display: grid;
@@ -396,7 +396,7 @@
   min-height: 48px;
   border-radius: var(--r-sm);
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 700;
 }
 

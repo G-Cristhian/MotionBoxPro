@@ -32,7 +32,7 @@
   padding: 10px;
 }
 .ws__left .ws__performers {
-  background: #eee;
+  background: var(--surface-3);
 }
 .ws__center {
   padding: 22px;
@@ -121,7 +121,7 @@
 }
 .viewport {
   position: relative;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   flex: 1;
@@ -142,7 +142,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
   border-radius: 8px;
   padding: 6px 11px;
@@ -186,7 +186,7 @@
   border-radius: 50%;
   border: 0;
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -354,4 +354,12 @@
 .takelist button.takelist__action:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* a project's short description under its name */
+.project__desc {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  max-width: 70ch;
+  overflow-wrap: anywhere;
 }

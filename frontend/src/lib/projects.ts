@@ -5,7 +5,8 @@ import type { Project } from '@/types'
 export interface ApiProject {
   uuid: string
   name: string
-  category: string
+  /** a short line about the project; empty when none */
+  description: string
   created_at: string
   updated_at: string
 }
@@ -28,7 +29,7 @@ function updatedText(iso: string): string {
 }
 
 function toProject(api: ApiProject): Project {
-  return { id: api.uuid, name: api.name, category: api.category, updated: updatedText(api.updated_at) }
+  return { id: api.uuid, name: api.name, description: api.description ?? '', updated: updatedText(api.updated_at) }
 }
 
 /** The logged-in user's projects, most recently changed first. */
@@ -44,8 +45,15 @@ export async function deleteProject(uuid: string): Promise<void> {
 }
 
 /** Creates a project in the logged-in user's list. */
-export async function createProject(input: { name: string; category: string }): Promise<Project> {
+export async function createProject(input: { name: string; description: string }): Promise<Project> {
   const body = await djangoJson<ApiProject>(BASE, { method: 'POST', body: JSON.stringify(input) })
+
+  return toProject(body)
+}
+
+/** Changes a project's name and short description. */
+export async function updateProject(uuid: string, changes: { name: string; description: string }): Promise<Project> {
+  const body = await djangoJson<ApiProject>(`${BASE}${uuid}/`, { method: 'PATCH', body: JSON.stringify(changes) })
 
   return toProject(body)
 }

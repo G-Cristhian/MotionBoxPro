@@ -1,10 +1,8 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { useSettings } from '@/app/SettingsProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
-import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   cancelRender,
@@ -12,7 +10,6 @@ import {
   deleteVersion,
   getMotion,
   getVersionResults,
-  loadVersionBvh,
   MOTION_STATUS_LABEL,
   listReusableCalibrations,
   setCameraOrder,
@@ -31,21 +28,21 @@ import { RenderSettingsSummary } from './RenderSettingsSummary'
 import { checkSettings, followCameras, formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
-import { LIMBS } from './limbs'
 import { LogPanel } from './LogPanel'
 import { PerformerDialog } from './PerformerDialog'
 import { RenderProgress } from './RenderProgress'
 import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults } from '@/features/results/VersionResults'
-import type { MotionInfo } from '@/features/viewer/MotionViewport'
-import type { ViewerState } from '@/features/viewer/viewerState'
 import '@/features/projects/projects.css'
 
-// the 3D viewer pulls in three.js, so it loads only when a motion is opened
-const MotionViewport = lazy(() =>
-  import('@/features/viewer/MotionViewport').then((m) => ({ default: m.MotionViewport })),
-)
+/** What the 3D scene says before a finished take is in it: a status, and a failed render's last log lines. */
+interface ViewerState {
+  message?: string
+  /** lines shown under the message in a collapsed "Details" */
+  details?: string[]
+}
+
 
 /** One camera's device line under its recording: its size and frame rate, as far as the recording knows them. */
 function cameraSpec(r: ApiMotionRecording) {
@@ -72,7 +69,6 @@ function waitingMessage(position: number) {
 
 export function MotionPage() {
   const { motionId } = useParams()
-  const { settings } = useSettings()
   const { refreshRecordings, refreshMotions } = useStudio()
   const navigate = useNavigate()
   // which delete is waiting for its confirmation (SPEC-wave2.md item 1)
@@ -88,7 +84,7 @@ export function MotionPage() {
   const loadFocus = useRetryFocus()
   const [addingRecording, setAddingRecording] = useState(false)
   // the motion recording whose performer is being set, if any
-  const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
+  const [choosingPerformer, setChoosingPerformer] = useState(false)
   // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
   // "More settings" for the next render (SPEC-wave2.md item 3): from the last render's settings until edited
@@ -136,17 +132,8 @@ export function MotionPage() {
   const renderHeight = detail?.render_height ?? null
   // a render needs at least two cameras, a height, and no other render going
   const canRender = !busy && !rendering && (detail?.recordings.length ?? 0) >= 2 && renderHeight !== null
-  // recordings without a height don't count as a different one
-  const heightsDiffer =
-    new Set(detail?.recordings.map((r) => r.performer_height).filter((h) => h !== null)).size > 1
   const motionName = detail?.name ?? ''
   const [viewer, setViewer] = useState<ViewerState>({ message: 'Loading motion…' })
-  // the limb picked by clicking a joint in the viewer, highlighted there; none at first
-  const [selectedPart, setSelectedPart] = useState('')
-  const [playing, setPlaying] = useState(false)
-  const [frozen, setFrozen] = useState(settings.freezeViewport)
-  const [position, setPosition] = useState(0)
-  const [motion, setMotion] = useState<MotionInfo | null>(null)
   // a finished version's results (cameras, quality, at a glance), shown in place of the plain viewer
   const [results, setResults] = useState<ApiVersionResults | null>(null)
   const [resultsProblem, setResultsProblem] = useState<string | null>(null)
@@ -334,30 +321,9 @@ export function MotionPage() {
       return
     }
 
-    // a finished version shows its results (VersionResults), which load the skeleton themselves (scan C-F9)
-    if (currentStatus === 'done') return
-
-    let url: string | null = null
-    let cancelled = false
-    setViewer({ message: 'Loading the skeleton…' })
-    loadVersionBvh(motionId, currentNumber)
-      .then((objectUrl) => {
-        if (cancelled) {
-          URL.revokeObjectURL(objectUrl)
-          return
-        }
-        url = objectUrl
-        setViewer({ src: { url: objectUrl, name: `${motionName}-v${currentNumber}.bvh` } })
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setViewer({ message: err instanceof Error ? err.message : 'Could not load the skeleton.' })
-      })
-
-    return () => {
-      cancelled = true
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, motionName, lostWhilePending])
+    // a finished version: VersionResults loads its skeleton into the same scene (scan C-F9)
+    setViewer({})
+  }, [motionId, currentNumber, currentStatus, currentError, currentLog, currentQueuePosition, lostWhilePending])
 
   // a finished version's results: asked once per version, and again on "Try again"
   const showResults = currentStatus === 'done' && currentNumber !== undefined
@@ -557,19 +523,6 @@ export function MotionPage() {
       if (motionId === openMotion.current) setRendering(false)
     }
   }
-  // the loaded skeleton's length. Until one loads there is nothing to play, so the transport is off
-  const length = motion?.duration ?? 0
-
-  useEffect(() => setFrozen(settings.freezeViewport), [settings.freezeViewport])
-
-  // a different skeleton (another version, or none) starts stopped at the beginning
-  useEffect(() => {
-    if (!viewer.src) {
-      setMotion(null)
-      setPlaying(false)
-      setPosition(0)
-    }
-  }, [viewer.src])
 
   if (!detail && loadError === null) {
     return (
@@ -616,12 +569,6 @@ export function MotionPage() {
     )
   }
 
-  const clock = (seconds: number) => {
-    const n = Math.floor(seconds)
-    return `${Math.floor(n / 60)
-      .toString()
-      .padStart(2, '0')}:${(n % 60).toString().padStart(2, '0')}`
-  }
 
   return (
     <>
@@ -764,49 +711,31 @@ export function MotionPage() {
             )}
           </section>
 
+          {/* one performer for every camera (Gianni, 2026-11-29: "It should be a performer per motion") */}
           <section className="ws__performers">
-            <p className="eyebrow">Performer height</p>
-            {renderHeight === null && detail.recordings.length > 0 && (
-              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                No height yet. Use a camera's button below to pick a performer or set a height.
-              </p>
-            )}
+            <p className="eyebrow">Performer</p>
             <div className="takelist">
-              {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row takelist__row--action">
-                  <div className="takelist__text">
-                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
-                    <p
-                      className="takelist__name"
-                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
-                    >
-                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
-                    </p>
-                    <p className="takelist__specs">
-                      {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
-                    </p>
-                  </div>
-                  {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
-                  <button
-                    type="button"
-                    className="takelist__action"
-                    aria-label={`${r.performer || r.performer_height !== null ? 'Change' : 'Set'} performer for Cam ${r.camera_slot + 1}`}
-                    onClick={() => setPerformerFor(r)}
-                  >
-                    {r.performer || r.performer_height !== null ? 'Change' : 'Set performer'}
-                  </button>
+              <div className="takelist__row takelist__row--action">
+                <div className="takelist__text">
+                  <p className="takelist__name" title={detail.performer?.full_name ?? undefined}>
+                    {detail.performer?.full_name ?? (detail.performer_height !== null ? 'Height only' : 'No performer yet')}
+                  </p>
+                  <p className="takelist__specs">
+                    {renderHeight !== null ? `${renderHeight.height_m.toFixed(2)} m, used for every camera` : 'height not set'}
+                  </p>
                 </div>
-              ))}
-            </div>
-            {heightsDiffer && renderHeight && (
-              <div className="alert" style={{ alignItems: 'flex-start', fontSize: 13, marginTop: 10 }}>
-                <AlertIcon />
-                <span>
-                  <b>Heights don't match.</b> Rendering uses {renderHeight.height_m.toFixed(2)} m from Cam{' '}
-                  {renderHeight.camera_slot + 1}. Set the same height on every recording if that's wrong.
-                </span>
+                {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
+                <button
+                  type="button"
+                  className="takelist__action"
+                  // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
+                  aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
+                  onClick={() => setChoosingPerformer(true)}
+                >
+                  {detail.performer || detail.performer_height !== null ? 'Change' : 'Set performer'}
+                </button>
               </div>
-            )}
+            </div>
           </section>
 
           <section id="processing">
@@ -855,7 +784,10 @@ export function MotionPage() {
                   )}
                   {renderHeight === null && (
                     <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      Set a height on one of the recordings to render.
+                      {/* a performer without a height needs only the height (scan 2, F3) */}
+                      {detail.performer
+                        ? `Add a height for ${detail.performer.full_name} to render.`
+                        : 'Set the performer (or a height) to render.'}
                     </p>
                   )}
                   {busy && (
@@ -894,165 +826,82 @@ export function MotionPage() {
           </section>
         </aside>
 
-        {showResults && motionId && currentNumber !== undefined ? (
-          // a finished version: its results in place of the plain viewer (desktop port SPEC, "B, inside the
-          // motion page"), with the Export panel at the top of the side column
-          <VersionResults
-            key={`${motionId}-${currentNumber}`}
-            motionId={motionId}
-            number={currentNumber}
-            results={results}
-            resultsProblem={resultsProblem}
-            onRetryResults={() => {
-              keepResultsProblem.current = true
-              setRetryingResults(true)
-              setResultsAttempt((n) => n + 1)
-            }}
-            retryingResults={retryingResults}
-            mainClassName="ws__center results__inpage"
-            above={
-              <CompareVersions
-                motionId={motionId}
-                doneCount={doneCount}
-                doneKey={doneKey}
-                currentUuid={current?.uuid ?? null}
-                onSelect={setSelectedVersion}
-              />
-            }
-            notice={
-              current?.cancel_requested
-                ? 'Cancel arrived after this render had finished, so its result is kept.'
-                : null
-            }
-            sideClassName="ws__right results__side"
-            sideTop={
-              <>
-                {motionId && (
-                  // keyed on the version, so a download still running for another version can't leave its
-                  // message or its busy button on this one
-                  <ExportPanel
-                    key={current?.uuid ?? 'none'}
-                    motionUuid={motionId}
-                    motionName={motionName}
-                    version={current}
-                    latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
-                    format={exportFormat}
-                    onFormatChange={setExportFormat}
-                  />
-                )}
-                {current && (
-                  <RenderSettingsSummary
-                    version={current}
-                    cameraNames={cameraNames}
-                    onRerun={() => void onRerunOtherSmoother()}
-                    currentHeight={renderHeight?.height_m ?? null}
-                    rerunDisabled={busy || lost}
-                    rerunning={rendering}
-                  />
-                )}
-              </>
-            }
-          />
-        ) : (
-          <>
-          {/* ---------------- viewport ---------------- */}
-          <section className="ws__center">
-            {/* where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4) */}
-            {current && (current.status === 'queued' || current.status === 'running' || current.progress) && (
-              <RenderProgress
-                key={current.uuid}
-                lost={lost}
-                onReconnect={() => void reloadDetail('user', setRenderError)}
-                version={current}
-                recordings={detail.recordings}
-                waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
-                onCancel={onCancelRender}
-              />
-            )}
-            <div className="viewport">
-              <Suspense fallback={<span style={{ color: 'var(--muted)' }}>Loading the 3D viewer…</span>}>
-                <MotionViewport
-                  parts={LIMBS}
-                  selectedId={selectedPart}
-                  onSelect={setSelectedPart}
-                  playing={playing && !frozen}
-                  time={position}
-                  onTimeChange={setPosition}
-                  onMotionLoaded={(info) => {
-                    setMotion(info)
-                    setPosition(0)
-                    // nothing loaded (a local file cleared, or no skeleton yet): nothing is playing, so the next
-                    // skeleton doesn't start on its own
-                    if (!info) setPlaying(false)
-                  }}
-                  src={viewer.src}
-                  message={viewer.message}
-                  details={viewer.details}
+        {motionId && (
+          // one 3D scene for every state: before a render finishes it shows the empty floor and the status,
+          // and the finished skeleton loads into the same scene (Gianni, 2026-11-29: "Get rid of the preview")
+            <VersionResults
+              // keyed on the motion only, so the scene stays through a first render, a rerun, a switch to
+              // another version or a deletion; VersionResults resets its per-version state itself (scan 1, F4)
+              key={motionId}
+              motionId={motionId}
+              number={currentNumber}
+              stage={showResults ? null : { message: viewer.message ?? '', details: viewer.details }}
+              results={results}
+              resultsProblem={resultsProblem}
+              onRetryResults={() => {
+                keepResultsProblem.current = true
+                setRetryingResults(true)
+                setResultsAttempt((n) => n + 1)
+              }}
+              retryingResults={retryingResults}
+              mainClassName="ws__center results__inpage"
+              above={
+                <>
+              {/* where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4); a finished one shows its results instead */}
+              {!showResults && current && (current.status === 'queued' || current.status === 'running' || current.progress) && (
+                <RenderProgress
+                  key={current.uuid}
+                  lost={lost}
+                  onReconnect={() => void reloadDetail('user', setRenderError)}
+                  version={current}
+                  recordings={detail.recordings}
+                  waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
+                  onCancel={onCancelRender}
                 />
-              </Suspense>
-
-              {/* only once a skeleton has loaded: before that there is nothing to play */}
-              {frozen && motion && (
-                <div className="viewport__frozen">
-                  <span>The viewport is frozen until you press play.</span>
-                  <button
-                    className="btn btn--primary btn--sm"
-                    onClick={() => {
-                      setFrozen(false)
-                      setPlaying(true)
-                    }}
-                  >
-                    Play the take
-                  </button>
-                </div>
               )}
-            </div>
-
-            <div className="transport">
-              <button
-                className="transport__play"
-                disabled={!motion}
-                aria-label={playing ? 'Pause' : 'Play'}
-                onClick={() => {
-                  setFrozen(false)
-                  setPlaying((p) => !p)
-                }}
-              >
-                {playing ? <PauseIcon /> : <PlayIcon />}
-              </button>
-              <span className="transport__name">{motionName}</span>
-              <input
-                type="range"
-                min={0}
-                max={length}
-                step={0.01}
-                disabled={!motion}
-                value={position}
-                aria-label="Playhead"
-                onChange={(e) => setPosition(Number(e.target.value))}
-                style={{ flex: 1 }}
-              />
-              <span className="transport__time">{motion ? `${clock(position)} / ${clock(length)}` : '--:-- / --:--'}</span>
-            </div>
-          </section>
-
-          {/* ---------------- inspector ---------------- */}
-          <aside className="ws__right">
-            {motionId && (
-              // keyed on the version, so a download still running for another version can't leave its
-              // message or its busy button on this one
-              <ExportPanel
-                key={current?.uuid ?? 'none'}
-                motionUuid={motionId}
-                motionName={motionName}
-                version={current}
-                latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
-                format={exportFormat}
-                onFormatChange={setExportFormat}
-              />
-            )}
-          </aside>
-          </>
+                <CompareVersions
+                  motionId={motionId}
+                  doneCount={doneCount}
+                  doneKey={doneKey}
+                  currentUuid={current?.uuid ?? null}
+                  onSelect={setSelectedVersion}
+                />
+                </>
+              }
+              notice={
+                current?.cancel_requested
+                  ? 'Cancel arrived after this render had finished, so its result is kept.'
+                  : null
+              }
+              sideClassName="ws__right results__side"
+              sideTop={
+                <>
+                  {motionId && (
+                    // keyed on the version, so a download still running for another version can't leave its
+                    // message or its busy button on this one
+                    <ExportPanel
+                      key={current?.uuid ?? 'none'}
+                      motionUuid={motionId}
+                      motionName={motionName}
+                      version={current}
+                      latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+                      format={exportFormat}
+                      onFormatChange={setExportFormat}
+                    />
+                  )}
+                  {current && showResults && (
+                    <RenderSettingsSummary
+                      version={current}
+                      cameraNames={cameraNames}
+                      onRerun={() => void onRerunOtherSmoother()}
+                      currentHeight={renderHeight?.height_m ?? null}
+                      rerunDisabled={busy || lost}
+                      rerunning={rendering}
+                    />
+                  )}
+                </>
+              }
+            />
         )}
       </div>
 
@@ -1107,13 +956,13 @@ export function MotionPage() {
         </ConfirmDeleteDialog>
       )}
 
-      {performerFor && (
+      {choosingPerformer && motionId && (
         <PerformerDialog
-          key={performerFor.recording}
-          recordingId={performerFor.recording}
-          cameraLabel={`Cam ${performerFor.camera_slot + 1}`}
-          onSaved={reloadDetail}
-          onClose={() => setPerformerFor(null)}
+          motionId={motionId}
+          performerId={detail.performer?.id ?? null}
+          performerHeight={detail.performer_height}
+          onSaved={() => void reloadDetail('user')}
+          onClose={() => setChoosingPerformer(false)}
         />
       )}
 

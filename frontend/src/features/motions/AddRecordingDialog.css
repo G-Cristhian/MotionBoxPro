@@ -39,7 +39,7 @@
   height: 24px;
   border-radius: 50%;
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
 }
 .pick__name {
   overflow: hidden;

@@ -24,6 +24,7 @@ from .render_settings import normalised
 from .website_words import website_words
 from .serializers import (
     CameraOrderSerializer,
+    MotionPerformerSerializer,
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
     MotionSerializer,
@@ -136,6 +137,22 @@ class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
             serializer = self.get_serializer(motion, data=request.data)
             serializer.is_valid(raise_exception=True)
             serializer.save()
+
+        return Response(MotionSerializer(motion, context={"request": request}).data)
+
+
+class MotionPerformerView(OneMotionMixin, generics.GenericAPIView):
+    """PUT: set who performs in the motion, for every camera (a performer, or none with a height). Returns the motion."""
+
+    serializer_class = MotionPerformerSerializer
+
+    def put(self, request, *args, **kwargs):
+        with transaction.atomic():
+            # the same lock as starting a render: the height can't change while a render's settings are checked
+            lock_user(request.user)
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            motion = serializer.save()
 
         return Response(MotionSerializer(motion, context={"request": request}).data)
 
