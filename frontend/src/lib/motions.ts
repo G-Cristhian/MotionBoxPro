@@ -320,6 +320,25 @@ export async function loadVersionBvhText(motionUuid: string, number: number, sig
 }
 
 /** What the take results view needs about one version besides its skeleton (GET .../versions/<n>/results/). */
+/**
+ * A render kept with a calibration error over the limit (backend views.calibration_warning, issue #191). kind "mean":
+ * the cameras' average is over it (the pipeline's flag); "camera": one camera is, though the average is not. Errors
+ * in px, null when a camera's error was not a number.
+ */
+export interface ApiCalibrationWarning {
+  kind: 'mean' | 'camera'
+  mean_px: number | null
+  worst_px: number | null
+  /** "Camera 2 · Left phone"; null without numbers */
+  worst_camera: string | null
+  /** the limit the render was judged by */
+  limit_px: number
+  /** the render reused an earlier calibration */
+  reused: boolean
+  /** a camera without iPhone lens data took its field of view from More settings; null when not recorded */
+  fov_used: boolean | null
+}
+
 export interface ApiVersionResults {
   number: number
   status: string
@@ -347,6 +366,8 @@ export interface ApiVersionResults {
   rig_sources: Record<string, string[]>
   /** the desktop tester's at-a-glance numbers (backend views.glance); null unless the version is done with metrics */
   glance: ApiGlance | null
+  /** set when a finished render's calibration error is over the limit (backend views.calibration_warning, #191) */
+  calibration_warning: ApiCalibrationWarning | null
   /** true when the version has its per-camera 2D points stored (GET .../points2d/) */
   has_points2d: boolean
   /** why it has none, in words for the page; null when it has them or is not finished */

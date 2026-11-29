@@ -3,7 +3,9 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import { useSettings } from '@/app/SettingsProvider'
 import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
+import { AlertIcon } from '@/components/ui/Icons'
 import { AtAGlance } from './AtAGlance'
+import { calibrationNoticeFor } from './calibrationWarning'
 import { CameraTiles } from './CameraTiles'
 import { CameraList } from './CameraList'
 import { JointSummary } from './JointSummary'
@@ -95,6 +97,8 @@ export function VersionResults({
   const [sceneCrashed, setSceneCrashed] = useState(false)
   const webgl = useMemo(hasWebGL, [])
   const lessMotion = wantsLessMotion(settings.animation)
+  // a render kept with a calibration error over the limit says so above the player (issue #191)
+  const calibration = calibrationNoticeFor(results, number)
 
   // the skeleton
   useEffect(() => {
@@ -246,6 +250,17 @@ export function VersionResults({
           <p className="results__notice" role="status">
             {notice}
           </p>
+        )}
+        {calibration && (
+          <div className="results__notice results__notice--problem" role="status">
+            <AlertIcon />
+            <div>
+              <p>
+                <b>{calibration.headline}</b>
+              </p>
+              <p>{calibration.detail}</p>
+            </div>
+          </div>
         )}
         <div
           className="results__viewer"
