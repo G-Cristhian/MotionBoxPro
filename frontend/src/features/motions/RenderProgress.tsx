@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApiMotionRecording, ApiMotionVersion } from '@/lib/motions'
-import { cameraName, cameraShare, cameraText, stageSteps } from './renderProgress'
+import { cameraName, cameraShare, cameraText, stageSteps } from './renderProgressText'
 import './renderPanels.css'
 
 const STEP_MARK = { done: '✓', current: '●', stopped: '✕', todo: '○' } as const
