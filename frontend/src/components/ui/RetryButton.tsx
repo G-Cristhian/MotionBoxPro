@@ -36,8 +36,12 @@ export function useRetryFocus() {
         ? button.current
         : (document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main'))
     if (!destination) return
-    // a heading or a box of text can take focus from a script without joining the Tab order
-    if (!destination.matches(FOCUSABLE)) destination.setAttribute('tabindex', '-1')
+    // a heading or a box of text can take focus from a script without joining the Tab order; the tabindex goes again
+    // once focus leaves it, so a later click on blank space inside it does not move the Tab starting point
+    if (!destination.matches(FOCUSABLE)) {
+      destination.setAttribute('tabindex', '-1')
+      destination.addEventListener('blur', () => destination.removeAttribute('tabindex'), { once: true })
+    }
     destination.focus({ preventScroll: true })
   }, [])
 

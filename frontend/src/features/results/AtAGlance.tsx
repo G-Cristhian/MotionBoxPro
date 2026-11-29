@@ -20,17 +20,19 @@ export function AtAGlance({
   onRetry?: () => void
   retrying?: boolean
 }) {
-  // after a Try again pressed from the keyboard: the numbers when they came, the button when it failed (issue #247)
+  // after a Try again pressed from the keyboard: the numbers when they came, the section's heading when the answer
+  // had none ("no measurements"), the button when it failed (issue #247)
   const retryFocus = useRetryFocus()
   const list = useRef<HTMLDListElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    if (!retrying) retryFocus.settle(glance ? list.current : null)
+    if (!retrying) retryFocus.settle(glance ? list.current : failed ? null : heading.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrying])
 
   return (
     <section className="glance" aria-labelledby="glance-title">
-      <h2 id="glance-title" className="eyebrow">
+      <h2 ref={heading} id="glance-title" className="eyebrow">
         At a glance
       </h2>
       {glance ? (

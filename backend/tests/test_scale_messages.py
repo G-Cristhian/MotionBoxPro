@@ -96,7 +96,7 @@ def test_knees_not_seen_while_standing_still_are_named_instead_of_only_blaming_t
         scale_factor_from_height(_pose(points), 1.75)
 
     message = str(caught.value)
-    assert "knees" in message
+    assert "left knee" in message and "right knee" not in message
     assert "two cameras" in message
 
 
@@ -111,3 +111,49 @@ def test_a_few_unseen_frames_do_not_hide_that_the_performer_never_stood_upright(
     message = str(caught.value)
     assert "standing upright" in message
     assert "shoulders" not in message
+
+
+def test_a_performer_who_never_stood_still_is_not_told_the_cameras_missed_their_joints():
+    """The rescan's case: no still pose at all (the README's example of a take that starts in a fighting stance), plus
+    the ordinary gaps of a real take. The cause is the stance, so the cameras must not be blamed."""
+    points = _standing(600)
+    points[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # knees off the line in every frame
+    points[:35, JOINT_INDEX["LEFT_SHOULDER"]] = np.nan
+    points[100:120, JOINT_INDEX["RIGHT_KNEE"]] = np.nan
+    points[200:212, JOINT_INDEX["LEFT_HIP"]] = np.nan
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "standing upright" in message
+    assert "two cameras" not in message and "shoulder" not in message
+
+
+def test_one_frame_reads_as_one_frame():
+    points = _standing(11)
+    points[0, JOINT_INDEX["LEFT_EAR"]] = np.nan   # could have been upright, but the left ear is missing
+    points[1, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # seen, not upright: 9 upright left
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "only 9 frames" in message and "1 other frame " in message and "1 frames" not in message
+    assert "left ear (1 frame) was not seen" in message and "did not line up" in message
+
+
+def test_the_message_says_a_poor_calibration_can_be_the_cause():
+    """Joints the cameras saw but that did not line up between them (a poor calibration) are dropped too, and the run
+    stops before the calibration warning is printed, so the message itself names that cause."""
+    points = _standing()
+    points[:, JOINT_INDEX["LEFT_EAR"]] = np.nan
+    points[:, JOINT_INDEX["RIGHT_EAR"]] = np.nan
+    points[:5, JOINT_INDEX["LEFT_EAR"]] = points[:5, JOINT_INDEX["RIGHT_EAR"]] = (0.0, 1.6, 0.0)   # 5 measurable
+    points[:5, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "lined up between them" in message and "calibration may be off" in message and "--recalibrate" in message
