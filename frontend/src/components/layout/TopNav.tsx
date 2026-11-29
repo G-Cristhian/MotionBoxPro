@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { shortcutGroups } from './shortcuts'
+import { useOutsideClick } from '@/components/ui/outsidePress'
 import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon } from '@/components/ui/Icons'
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
@@ -181,6 +182,10 @@ export function TopNav() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [sheetOpen])
 
+  // a whole click outside the open menu and its button (pressed and released outside) closes it (outsidePress.ts)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  useOutsideClick([popoverRef, helpButtonRef, accountButtonRef], () => setPopover(null), popover !== null)
+
   useEffect(() => {
     if (!popover) return
     const trigger = popover === 'help' ? helpButtonRef : accountButtonRef
@@ -306,14 +311,14 @@ export function TopNav() {
       </button>
 
       {popover === 'help' && (
-        <div id="topnav-help" className="topnav__menu" role="dialog" aria-label="Help">
+        <div id="topnav-help" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Help">
           <h4>Keyboard shortcuts</h4>
           <ShortcutList />
         </div>
       )}
 
       {popover === 'account' && user && (
-        <div id="topnav-account" className="topnav__menu" role="dialog" aria-label="Account">
+        <div id="topnav-account" ref={popoverRef} className="topnav__menu" role="dialog" aria-label="Account">
           <h4>{displayName}</h4>
           <p style={{ color: 'var(--muted)', fontSize: '13px', marginBottom: 12 }}>{user.email}</p>
           <Link className="menu-item" to="/profile" onClick={() => setPopover(null)}>

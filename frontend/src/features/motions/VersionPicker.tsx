@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { POSE_LABEL, SOURCE_LABEL, type ApiMotionVersion } from '@/lib/motions'
+import { useOutsideClick } from '@/components/ui/outsidePress'
 import './versions.css'
 
 /**
@@ -43,16 +44,8 @@ export function VersionPicker({
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
-  // a click anywhere else closes the list
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
+  // a whole click anywhere else (pressed and released outside) closes the list (outsidePress.ts)
+  useOutsideClick([ref], () => setOpen(false), open)
 
   return (
     <div className="version" ref={ref}>

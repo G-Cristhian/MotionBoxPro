@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MOTION_STATUS_LABEL, motionStatusLabel } from '@/lib/motions'
 import type { Motion } from '@/types'
 import { AddToProjectDialog } from './AddToProjectDialog'
 import { AlertIcon, CheckIcon, MoreIcon } from './Icons'
 import { StickFigure } from './StickFigure'
+import { useOutsideClick } from '@/components/ui/outsidePress'
 import './cards.css'
 
 /** The motion's status as a chip on the stage: the word, plus an icon for done and failed. */
@@ -29,16 +30,8 @@ export function MotionCard({ motion }: { motion: Motion }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
 
-  // a click anywhere else closes the menu
-  useEffect(() => {
-    if (!menuOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [menuOpen])
+  // a whole click anywhere else (pressed and released outside) closes the menu (outsidePress.ts)
+  useOutsideClick([menuRef], () => setMenuOpen(false), menuOpen)
 
   return (
     <div className="mcard-wrap">
