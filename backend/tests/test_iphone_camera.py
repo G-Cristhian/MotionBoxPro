@@ -9,7 +9,9 @@ import pytest
 from mocap_pipeline import check_videos, run_pipeline
 from mocap_pipeline.stage2_reconstruct import calibrate
 from mocap_pipeline.stage2_reconstruct import iphone_camera as ic
-from tests.apple_metadata import add_apple_metadata, trak_box, write_mov
+import struct
+
+from tests.apple_metadata import add_apple_metadata, box, trak_box, write_mov
 from tests.synthetic_video import write_video
 
 MOVIE = {ic.MAKE_KEY: "Apple", ic.MODEL_KEY: "iPhone 17 Pro Max", ic.SOFTWARE_KEY: "26.6.2"}
@@ -88,6 +90,35 @@ def test_a_cut_iphone_file_falls_back_to_fov(tmp_path, capsys):
     np.testing.assert_array_equal(K, calibrate.initial_intrinsics(1920, 1080, 60.0))
     out = capsys.readouterr().out
     assert "has damaged QuickTime metadata" in out and "Falling back to --fov 60.0" in out
+
+
+FTYP = box(b"ftyp", b"qt  \0\0\0\0qt  ")
+MOOV_PAYLOAD = box(b"moov", trak_box(b"vide", MAIN))[8:]
+
+
+def test_a_keys_entry_smaller_than_its_header_is_damaged(tmp_path):
+    # a size-0 entry used to stop the loop's position while it ran `count` times (up to 4 billion);
+    # a million keeps this test quick if the guard is ever lost
+    keys = box(b"keys", struct.pack(">II", 0, 1_000_000) + struct.pack(">I4s", 0, b"mdta"))
+    path = tmp_path / "keys.MOV"
+    path.write_bytes(FTYP + box(b"moov", box(b"meta", keys + box(b"ilst"))))
+    with pytest.raises(ic.IPhoneMetadataError, match="damaged QuickTime metadata"):
+        ic.read_metadata(str(path))
+
+
+@pytest.mark.parametrize("bits, size", [(32, size) for size in range(2, 8)] + [(64, size) for size in range(1, 16)])
+def test_a_moov_smaller_than_its_header_is_damaged(tmp_path, bits, size):
+    header = struct.pack(">I4s", size, b"moov") if bits == 32 else struct.pack(">I4sQ", 1, b"moov", size)
+    path = tmp_path / "small_moov.MOV"
+    path.write_bytes(FTYP + header + MOOV_PAYLOAD)
+    with pytest.raises(ic.IPhoneMetadataError, match="damaged QuickTime metadata"):
+        ic.read_metadata(str(path))     # was ValueError from fp.read() with a negative length
+
+
+def test_a_moov_of_size_zero_runs_to_the_end_of_the_file(tmp_path):
+    path = tmp_path / "last_moov.MOV"
+    path.write_bytes(FTYP + struct.pack(">I4s", 0, b"moov") + MOOV_PAYLOAD)
+    assert ic.focal_35mm(ic.read_metadata(str(path))) == 25.0
 
 
 @pytest.mark.parametrize("value, expected", [("25", 25.0), ("50.00mm", 50.0), (" 13.5 mm", 13.5), (26, 26.0),
