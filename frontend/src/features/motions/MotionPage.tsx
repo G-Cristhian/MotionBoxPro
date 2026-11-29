@@ -696,7 +696,13 @@ export function MotionPage() {
                   </p>
                 </div>
                 {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
-                <button type="button" className="takelist__action" onClick={() => setChoosingPerformer(true)}>
+                <button
+                  type="button"
+                  className="takelist__action"
+                  // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
+                  aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
+                  onClick={() => setChoosingPerformer(true)}
+                >
                   {detail.performer || detail.performer_height !== null ? 'Change' : 'Set performer'}
                 </button>
               </div>
@@ -749,7 +755,10 @@ export function MotionPage() {
                   )}
                   {renderHeight === null && (
                     <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      Set the performer (or a height) to render.
+                      {/* a performer without a height needs only the height (scan 2, F3) */}
+                      {detail.performer
+                        ? `Add a height for ${detail.performer.full_name} to render.`
+                        : 'Set the performer (or a height) to render.'}
                     </p>
                   )}
                   {busy && (

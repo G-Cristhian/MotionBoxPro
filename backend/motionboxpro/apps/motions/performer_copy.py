@@ -8,8 +8,10 @@ marked for one camera and not all ... It should be a performer per motion"). Use
 def copy_performer_from_cameras(Motion, MotionRecording):
     """
     Gives every motion without a performer or height the one its renders used until now: from the first
-    camera, by slot, whose recording has a height (its performer's, or its own). A performer without a
-    height still counts, as it did. Motions where no camera has one are left empty. Returns how many changed.
+    camera, by slot, whose recording has a height (its performer's, or its own). As before (D-084), a
+    recording with a performer counts with the performer's height only, so a performer without a height hides
+    the recording's own height and that camera is passed over. Motions where no camera has one are left empty.
+    Returns how many changed.
     """
     changed = 0
     for motion in Motion.objects.filter(performer__isnull=True, performer_height__isnull=True):

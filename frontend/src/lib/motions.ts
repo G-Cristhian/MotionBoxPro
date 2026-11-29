@@ -22,9 +22,6 @@ export interface ApiMotionRecording {
   height: number | null
   fps: number | null
   duration_s: number | null
-  performer: ApiPerformerRef | null
-  /** The height this recording counts with: its performer's if it has one, otherwise its own */
-  performer_height: number | null
 }
 
 /** One output of a motion: a pipeline run, or a manual edit of one. */

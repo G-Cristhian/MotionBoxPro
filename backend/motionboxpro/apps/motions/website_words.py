@@ -45,7 +45,7 @@ _RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?:re)?run with --recalibrate \((?:and|with) --height-m\)|add --recalibrate \((?:and|with) --height-m\)|add --recalibrate"),
      f'render again with "Make a new calibration" chosen {_SETTINGS}'),
     (re.compile(r"--height-m \(performer height in metres\) is needed to calibrate"),
-     "A performer height is needed to calibrate: set one on one of the motion's recordings"),
+     "A performer height is needed to calibrate: set the motion's performer or a height on the motion page"),
     # "Falling back to --fov 65.0 for this camera"
     (re.compile(r"--fov ([\d.]+) for this camera"),
      rf"a field of view of \1° for this camera; you can enter the camera's own {_SETTINGS}"),

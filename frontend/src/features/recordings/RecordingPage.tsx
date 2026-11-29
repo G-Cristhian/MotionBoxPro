@@ -205,7 +205,7 @@ export function RecordingPage() {
                 <ul className="tags">
                   {inMotions.map((m) => (
                     <li key={m.id}>
-                      <Link className="tag" to={`/motions/${m.id}`}>
+                      <Link className="tag" to={`/motions/${m.id}`} title={m.name}>
                         {m.name}
                       </Link>
                     </li>

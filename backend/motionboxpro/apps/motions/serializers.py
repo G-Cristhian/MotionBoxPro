@@ -102,8 +102,7 @@ class MotionSerializer(serializers.ModelSerializer):
                 "height": link.recording.height,
                 "fps": link.recording.fps,
                 "duration_s": link.recording.duration_s,
-                "performer": performer_data(link.recording.performer),
-                "performer_height": link.recording.effective_height,
+                # no performer per camera: the motion has one for all (MotionSerializer.performer; scan 2, F4)
             }
             for link in self._camera_links(obj)
         ]

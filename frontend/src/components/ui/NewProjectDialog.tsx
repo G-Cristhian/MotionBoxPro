@@ -26,6 +26,11 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
     setError(null)
     try {
       const input = { name: name.trim(), description: description.trim() }
+      // nothing changed: close without saving, so the project is not marked as just updated (scan 2, F5)
+      if (project && input.name === project.name && input.description === project.description) {
+        onClose()
+        return
+      }
       if (project) {
         await updateProject(project.id, input)
         onClose()
@@ -59,12 +64,17 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
           />
         </label>
 
-        <label className="field" style={{ marginTop: 18 }}>
-          <span className="field__label">Description (optional)</span>
+        {/* the hint and its counter are outside the label, so the field's name stays "Description (optional)"
+            and the hint is read once, as its description (scan 2 check, flag B) */}
+        <div className="field" style={{ marginTop: 18 }}>
+          <label className="field__label" htmlFor="project-desc">
+            Description (optional)
+          </label>
           <span className="field__hint" id="project-desc-hint">
             One line about the project. {DESCRIPTION_MAX - description.length} characters left.
           </span>
           <textarea
+            id="project-desc"
             className="input"
             rows={2}
             value={description}
@@ -73,7 +83,7 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
             onChange={(e) => setDescription(e.target.value)}
             placeholder="e.g. Three-iPhone takes for the competition demo"
           />
-        </label>
+        </div>
 
         {error && (
           <p role="alert" style={{ color: 'var(--pink)', fontSize: 14, marginTop: 14 }}>

@@ -121,6 +121,7 @@
 /* the motions this clip is in, under its facts */
 .recording__motions {
   margin-top: 18px;
+  min-width: 0;
 }
 .recording__none,
 .recording__note {

@@ -38,7 +38,7 @@ export function RecordingCard({ recording }: { recording: Recording }) {
       ) : (
         <ul className="tags tags--small" aria-label="In motions">
           {recording.motions.slice(0, CARD_TAGS).map((m) => (
-            <li key={m.id} className="tag">
+            <li key={m.id} className="tag" title={m.name}>
               {m.name}
             </li>
           ))}

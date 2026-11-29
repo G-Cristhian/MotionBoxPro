@@ -55,7 +55,8 @@ export function ProjectDetailPage() {
             {projectMotions.length} {projectMotions.length === 1 ? 'motion' : 'motions'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        {/* wraps on a phone, so the page never scrolls sideways (WCAG 1.4.10; scan 2, F1) */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <button type="button" className="btn btn--ghost" onClick={() => setEditing(true)}>
             Edit project
           </button>

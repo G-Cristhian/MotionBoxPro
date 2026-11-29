@@ -602,6 +602,11 @@ a.tag:focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: 2px;
 }
+/* a long motion name ends in an ellipsis instead of stretching the page (scan 2, F2) */
+.tags > li {
+  min-width: 0;
+  max-width: 100%;
+}
 .tags--small .tag {
   padding: 2px 8px;
   font-size: calc(12px * var(--font-scale));
