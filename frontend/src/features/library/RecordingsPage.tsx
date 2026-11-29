@@ -105,6 +105,8 @@ export function RecordingsPage() {
       }
       const uploaded = await uploadRecording(file)
       setRecordings((list) => [uploaded, ...(list ?? [])])
+      // other pages read the app's shared list, as after an upload from a motion (scan 3 check)
+      void refreshRecordings()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed. Try again.')
     } finally {

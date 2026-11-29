@@ -88,7 +88,15 @@ export function ResultsScene({
       <hemisphereLight args={[0xffffff, 0x222233, 1.0]} />
       <directionalLight position={[3, 6, 4]} intensity={0.8} />
       <gridHelper key={theme} args={[6, 12, GRID[theme].main, GRID[theme].cell]} />
-      <axesHelper args={[0.5]} />
+      {/* the small x, y, z marker: darker red, green and blue on the light background, where the library's pure
+          green up line nearly vanished (scan 3 check) */}
+      <axesHelper
+        key={`axes-${theme}`}
+        args={[0.5]}
+        ref={(axes) => {
+          if (axes && theme === 'light') axes.setColors('#c62828', '#1b7f3a', '#1f4fbf')
+        }}
+      />
       <OrbitControls makeDefault enableDamping minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <ViewRig motion={motion} cameras={cameras} controlsRef={controlsRef} />
       {motion && playback && (

@@ -328,9 +328,9 @@
   flex: none;
   color: var(--muted);
 }
-/* Row hover is shown by colour; the underline setting in Accessibility still applies */
-:root:not([data-underline-links='true']) .topnav__sheet-link:hover,
-:root:not([data-underline-links='true']) .topnav__sheet-utility:hover {
+/* Row hover is shown by colour, not an underline */
+.topnav__sheet-link:hover,
+.topnav__sheet-utility:hover {
   text-decoration: none;
 }
 .topnav__sheet-utility-label {
