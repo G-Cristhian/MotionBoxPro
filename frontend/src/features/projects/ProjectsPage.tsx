@@ -13,7 +13,7 @@ export function ProjectsPage() {
   const searchText = searchBox.trim()
   const searchDisplay = searchText
     ? projects.filter((project) => project.name.toLowerCase().includes(searchText.toLowerCase())
-    || (project.category ?? '').toLowerCase().startsWith(searchText.toLowerCase())) : projects
+    || (project.description ?? '').toLowerCase().includes(searchText.toLowerCase())) : projects
 
   return (
     <div className="page">
@@ -33,7 +33,7 @@ export function ProjectsPage() {
           <SearchIcon />
           <input
             type = "search"
-            placeholder = "Search by name or category."
+            placeholder = "Search by name or description."
             aria-label = "Search box for projects"
             value = {searchBox}
             onChange = {(event) => setSearchBox(event.target.value)}

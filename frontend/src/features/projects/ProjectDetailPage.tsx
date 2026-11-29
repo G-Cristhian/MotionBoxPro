@@ -4,6 +4,7 @@ import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { MotionCard } from '@/components/ui/MotionCard'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
+import { NewProjectDialog } from '@/components/ui/NewProjectDialog'
 import { PlusIcon } from '@/components/ui/Icons'
 import { motionsInProject } from '@/lib/motions'
 import { deleteProject } from '@/lib/projects'
@@ -19,6 +20,7 @@ export function ProjectDetailPage() {
     void refreshMotions()
   }, [refreshMotions])
   const [dialog, setDialog] = useState(false)
+  const [editing, setEditing] = useState(false)
 
   const project = projects.find((p) => p.id === projectId)
   const projectMotions = motionsInProject(motions, projectId ?? '')
@@ -48,11 +50,16 @@ export function ProjectDetailPage() {
       <div className="page-head" style={{ marginTop: 16 }}>
         <div>
           <h1 className="page-title">{project.name}</h1>
+          {project.description && <p className="project__desc">{project.description}</p>}
           <p className="page-sub">
-            {project.category} · {projectMotions.length} {projectMotions.length === 1 ? 'motion' : 'motions'}
+            {projectMotions.length} {projectMotions.length === 1 ? 'motion' : 'motions'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        {/* wraps on a phone, so the page never scrolls sideways (WCAG 1.4.10; scan 2, F1) */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <button type="button" className="btn btn--ghost" onClick={() => setEditing(true)}>
+            Edit project
+          </button>
           <button className="btn btn-project" onClick={() => setDialog(true)}>
             <PlusIcon />
             New motion
@@ -74,6 +81,7 @@ export function ProjectDetailPage() {
       )}
 
       {dialog && <NewMotionDialog projectId={project.id} onClose={() => setDialog(false)} />}
+      {editing && <NewProjectDialog project={project} onClose={() => setEditing(false)} />}
 
       {confirmingDelete && (
         <ConfirmDeleteDialog

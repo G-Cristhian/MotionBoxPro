@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
-import { AlertIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   cancelRender,
@@ -80,7 +79,7 @@ export function MotionPage() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [addingRecording, setAddingRecording] = useState(false)
   // the motion recording whose performer is being set, if any
-  const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
+  const [choosingPerformer, setChoosingPerformer] = useState(false)
   // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
   // "More settings" for the next render (SPEC-wave2.md item 3): from the last render's settings until edited
@@ -128,9 +127,6 @@ export function MotionPage() {
   const renderHeight = detail?.render_height ?? null
   // a render needs at least two cameras, a height, and no other render going
   const canRender = !busy && !rendering && (detail?.recordings.length ?? 0) >= 2 && renderHeight !== null
-  // recordings without a height don't count as a different one
-  const heightsDiffer =
-    new Set(detail?.recordings.map((r) => r.performer_height).filter((h) => h !== null)).size > 1
   const motionName = detail?.name ?? ''
   const [viewer, setViewer] = useState<ViewerState>({ message: 'Loading motion…' })
   // a finished version's results (cameras, quality, at a glance), shown in place of the plain viewer
@@ -686,49 +682,31 @@ export function MotionPage() {
             )}
           </section>
 
+          {/* one performer for every camera (Gianni, 2026-11-29: "It should be a performer per motion") */}
           <section className="ws__performers">
-            <p className="eyebrow">Performer height</p>
-            {renderHeight === null && detail.recordings.length > 0 && (
-              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                No height yet. Use a camera's button below to pick a performer or set a height.
-              </p>
-            )}
+            <p className="eyebrow">Performer</p>
             <div className="takelist">
-              {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row takelist__row--action">
-                  <div className="takelist__text">
-                    {/* a long name wraps (projects.css .takelist__name), so all of it shows */}
-                    <p
-                      className="takelist__name"
-                      title={`Cam ${r.camera_slot + 1} · ${r.performer?.full_name ?? 'No performer'}`}
-                    >
-                      Cam {r.camera_slot + 1} · {r.performer?.full_name ?? 'No performer'}
-                    </p>
-                    <p className="takelist__specs">
-                      {r.performer_height !== null ? `${r.performer_height.toFixed(2)} m` : 'height not set'}
-                    </p>
-                  </div>
-                  {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
-                  <button
-                    type="button"
-                    className="takelist__action"
-                    aria-label={`${r.performer || r.performer_height !== null ? 'Change' : 'Set'} performer for Cam ${r.camera_slot + 1}`}
-                    onClick={() => setPerformerFor(r)}
-                  >
-                    {r.performer || r.performer_height !== null ? 'Change' : 'Set performer'}
-                  </button>
+              <div className="takelist__row takelist__row--action">
+                <div className="takelist__text">
+                  <p className="takelist__name" title={detail.performer?.full_name ?? undefined}>
+                    {detail.performer?.full_name ?? (detail.performer_height !== null ? 'Height only' : 'No performer yet')}
+                  </p>
+                  <p className="takelist__specs">
+                    {renderHeight !== null ? `${renderHeight.height_m.toFixed(2)} m, used for every camera` : 'height not set'}
+                  </p>
                 </div>
-              ))}
-            </div>
-            {heightsDiffer && renderHeight && (
-              <div className="alert" style={{ alignItems: 'flex-start', fontSize: 13, marginTop: 10 }}>
-                <AlertIcon />
-                <span>
-                  <b>Heights don't match.</b> Rendering uses {renderHeight.height_m.toFixed(2)} m from Cam{' '}
-                  {renderHeight.camera_slot + 1}. Set the same height on every recording if that's wrong.
-                </span>
+                {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
+                <button
+                  type="button"
+                  className="takelist__action"
+                  // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
+                  aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
+                  onClick={() => setChoosingPerformer(true)}
+                >
+                  {detail.performer || detail.performer_height !== null ? 'Change' : 'Set performer'}
+                </button>
               </div>
-            )}
+            </div>
           </section>
 
           <section id="processing">
@@ -777,7 +755,10 @@ export function MotionPage() {
                   )}
                   {renderHeight === null && (
                     <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      Set a height on one of the recordings to render.
+                      {/* a performer without a height needs only the height (scan 2, F3) */}
+                      {detail.performer
+                        ? `Add a height for ${detail.performer.full_name} to render.`
+                        : 'Set the performer (or a height) to render.'}
                     </p>
                   )}
                   {busy && (
@@ -945,13 +926,13 @@ export function MotionPage() {
         </ConfirmDeleteDialog>
       )}
 
-      {performerFor && (
+      {choosingPerformer && motionId && (
         <PerformerDialog
-          key={performerFor.recording}
-          recordingId={performerFor.recording}
-          cameraLabel={`Cam ${performerFor.camera_slot + 1}`}
-          onSaved={reloadDetail}
-          onClose={() => setPerformerFor(null)}
+          motionId={motionId}
+          performerId={detail.performer?.id ?? null}
+          performerHeight={detail.performer_height}
+          onSaved={() => void reloadDetail('user')}
+          onClose={() => setChoosingPerformer(false)}
         />
       )}
 

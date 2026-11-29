@@ -53,11 +53,8 @@ def _cameras(motion) -> list:
 
 
 def render_height(motion) -> float | None:
-    """The height a render of `motion` takes now (StartRenderingSerializer: the first camera with a height)."""
-    from .serializers import render_height_link
-
-    link = render_height_link(_cameras(motion))
-    return link.recording.effective_height if link else None
+    """The height a render of `motion` takes now: its performer's (StartRenderingSerializer)."""
+    return motion.effective_height
 
 
 def matching_calibrations(motion, user) -> list[tuple]:

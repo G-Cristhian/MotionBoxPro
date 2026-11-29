@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPerformer, listPerformers, updatePerformer, type Performer } from '@/lib/performers'
-import { updateRecordingPerformer } from '@/lib/recordings'
-import type { Recording } from '@/types'
 
 const NONE = ''
 const NEW = 'new'
@@ -15,14 +13,21 @@ interface Draft {
   phone: string
 }
 
+/** What Save performer sends: a performer, or none with an own height */
+export interface PerformerChoice {
+  performer: number | null
+  performer_height?: number | null
+}
+
 interface Props {
-  recordingId: string
   performerId: number | null
-  /** The recording's own height, used when it has no performer */
+  /** The motion's own height, used when it has no performer */
   performerHeight: number | null
   /** The logged-in user's name, used to pre-fill the name of a new performer */
   accountName: string
-  onSaved: (recording: Recording) => void
+  /** Saves the choice (on the motion: one performer for every camera) and returns the own height kept */
+  save: (choice: PerformerChoice) => Promise<{ performerHeight: number | null }>
+  onSaved: () => void
   /** Called after the chosen performer's own details (name, height, contact) are saved, so a page that shows them can reload */
   onDetailsSaved?: () => void
 }
@@ -66,12 +71,12 @@ function RequiredMark() {
   )
 }
 
-/** Who is in this recording: pick someone from your list, or add a new performer, then save. */
-export function PerformerPanel({ recordingId, performerId, performerHeight, accountName, onSaved, onDetailsSaved }: Props) {
+/** Who performs in the motion: pick someone from your list, or add a new performer, then save. */
+export function PerformerPanel({ performerId, performerHeight, accountName, save, onSaved, onDetailsSaved }: Props) {
   const [performers, setPerformers] = useState<Performer[] | null>(null)
   const [choice, setChoice] = useState<string>(performerId != null ? String(performerId) : NONE)
   const [savedId, setSavedId] = useState<number | null>(performerId)
-  // The recording's own height: text while typing, empty means no height
+  // The motion's own height: text while typing, empty means no height
   const [ownHeight, setOwnHeight] = useState(performerHeight != null ? String(performerHeight) : '')
   const [savedHeight, setSavedHeight] = useState<number | null>(performerHeight)
   const [name, setName] = useState(accountName)
@@ -194,11 +199,8 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
 
       // Refresh the list first, so a failure here can't report a save the server already made as unsaved
       setPerformers(await listPerformers())
-      // With a performer only the performer is sent, so the recording's own height stays as it is
-      const saved = await updateRecordingPerformer(
-        recordingId,
-        target == null ? { performer: null, performer_height: ownHeightValue } : { performer: target },
-      )
+      // With a performer only the performer is sent, so the motion's own height stays as it is
+      const saved = await save(target == null ? { performer: null, performer_height: ownHeightValue } : { performer: target })
       setChoice(target == null ? NONE : String(target))
       setNewChecked(false)
       setSavedId(target)
@@ -206,7 +208,7 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
       setOwnHeight(saved.performerHeight != null ? String(saved.performerHeight) : '')
       // Save turns itself off once saved, which would drop focus out of the dialog: it goes to the dropdown
       selectRef.current?.focus()
-      onSaved(saved)
+      onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the performer.')
       // Save was off while saving, so focus may have dropped out of the panel: it goes to the dropdown
@@ -227,7 +229,7 @@ export function PerformerPanel({ recordingId, performerId, performerHeight, acco
     setEditing(true)
   }
 
-  // Saves the chosen performer's details. Separate from Save performer, which only assigns them to this recording.
+  // Saves the chosen performer's details. Separate from Save performer, which only assigns them to this motion.
   async function onSaveDetails() {
     if (!selected) return
     // A number field reports text it can't read ("1.75m", "175cm") as empty. Now that the height is optional

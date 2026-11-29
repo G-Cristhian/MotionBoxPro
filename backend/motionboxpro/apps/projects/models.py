@@ -18,7 +18,10 @@ class Project(models.Model):
         related_name="projects",
     )
     name = models.CharField(max_length=100)
+    # No longer shown or set by the website (Gianni, 2026-11-29: "chop the category"); kept so no data is lost
     category = models.CharField(max_length=60, blank=True, default="Other")
+    # A short line about the project, shown under its name (replaces the category on the website)
+    description = models.CharField(max_length=200, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

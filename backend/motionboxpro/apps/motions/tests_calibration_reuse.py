@@ -37,7 +37,7 @@ class ReuseTestCase(RenderFailureTestCase):
 
     def take(self, name="Warm-up", sizes=((1920, 1080), (1280, 720)), owner=None):
         owner = owner or self.user
-        motion = Motion.objects.create(owner=owner, name=name)
+        motion = Motion.objects.create(owner=owner, name=name, performer_height=1.75)
         for slot, (w, h) in enumerate(sizes):
             r = Recording.objects.create(owner=owner, name=f"{name} cam{slot}", performer_height=1.75, width=w, height=h)
             r.video.name = f"recording/{r.uuid}/cam{slot}.mp4"

@@ -62,7 +62,7 @@ STALE_MESSAGE = (
 
 def make_motion(owner, name="Motion", cameras=2):
     """A motion with its cameras and a height, so only the busy check can stop a render."""
-    motion = Motion.objects.create(owner=owner, name=name)
+    motion = Motion.objects.create(owner=owner, name=name, performer_height=1.8)
     for slot in range(cameras):
         recording = Recording.objects.create(owner=owner, video=f"videos/{name}-{slot}.mp4", performer_height=1.8)
         MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=slot)
@@ -725,7 +725,7 @@ class RenderFailureTestCase(TestCase):
         self.client.force_authenticate(self.user)
 
     def make_take(self, names=("Front", "Side wall")):
-        motion = Motion.objects.create(owner=self.user, name="Warm-up")
+        motion = Motion.objects.create(owner=self.user, name="Warm-up", performer_height=1.75)
         for slot, name in enumerate(names):
             recording = Recording.objects.create(owner=self.user, name=name, performer_height=1.75)
             recording.video.name = f"recording/{recording.uuid}/cam{slot}.mp4"
@@ -1423,11 +1423,16 @@ class ExportTests(TestCase):
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class RenderHeightTests(TestCase):
-    """Which height a render uses: the first camera, by slot, whose recording has one."""
+    """
+    Which height a render uses: the motion's own performer's, for every camera (Gianni, 2026-11-29: "The
+    performer height is only marked for one camera and not all ... It should be a performer per motion").
+    """
 
     def setUp(self):
         self.user = get_user_model().objects.create_user(email="owner@example.com", password="x")
         self.motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
 
     def add_camera(self, slot, performer=None, own_height=None):
         recording = Recording(owner=self.user, name=f"Cam {slot}", performer=performer, performer_height=own_height)
@@ -1438,6 +1443,9 @@ class RenderHeightTests(TestCase):
     def start_render(self):
         return StartRenderingSerializer(data={}, context={"motion": self.motion})
 
+    def set_performer(self, body):
+        return self.client.put(reverse("motion_performer", args=[self.motion.uuid]), body, format="json")
+
     def test_no_height_blocks_the_render(self):
         self.add_camera(0)
         self.add_camera(1)
@@ -1445,32 +1453,143 @@ class RenderHeightTests(TestCase):
         serializer = self.start_render()
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn("Set a height on one of the recordings first.", str(serializer.errors))
+        self.assertIn("Set the performer's height for this motion first.", str(serializer.errors))
         self.assertIsNone(MotionSerializer(self.motion).data["render_height"])
 
-    def test_recording_without_performer_uses_its_own_height(self):
+    def test_one_performer_on_the_motion_sets_the_height_for_every_camera(self):
+        performer = Performer.objects.create(owner=self.user, full_name="Alex", height_m=1.8)
         self.add_camera(0)
-        self.add_camera(1, own_height=1.8)
+        self.add_camera(1)
 
+        res = self.set_performer({"performer": performer.pk})
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["performer"], {"id": performer.pk, "full_name": "Alex", "height_m": 1.8})
+        self.assertEqual(res.data["render_height"], {"height_m": 1.8})
+        self.motion.refresh_from_db()
         serializer = self.start_render()
-
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(serializer.validated_data["height_m"], 1.8)
-        self.assertEqual(MotionSerializer(self.motion).data["render_height"], {"height_m": 1.8, "camera_slot": 1})
 
-    def test_lowest_camera_slot_with_a_height_wins(self):
+    def test_no_performer_uses_the_motions_own_height(self):
+        self.add_camera(0)
+        self.add_camera(1)
+
+        res = self.set_performer({"performer": None, "performer_height": 1.72})
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["render_height"], {"height_m": 1.72})
+        self.motion.refresh_from_db()
+        self.assertTrue(self.start_render().is_valid())
+
+    def test_choosing_a_performer_keeps_the_motions_own_height_for_later(self):
         performer = Performer.objects.create(owner=self.user, full_name="Alex", height_m=1.6)
-        self.add_camera(0, own_height=1.9)
-        self.add_camera(1, performer=performer)
+        self.set_performer({"performer": None, "performer_height": 1.9})
 
-        serializer = self.start_render()
+        self.set_performer({"performer": performer.pk})
+        self.motion.refresh_from_db()
 
-        self.assertTrue(serializer.is_valid(), serializer.errors)
-        self.assertEqual(serializer.validated_data["height_m"], 1.9)
+        self.assertEqual((self.motion.performer_height, self.motion.effective_height), (1.9, 1.6))
 
-    def test_performer_without_height_hides_the_recordings_own_height(self):
+    def test_a_performer_without_a_height_blocks_the_render(self):
         performer = Performer.objects.create(owner=self.user, full_name="Alex", height_m=None)
-        self.add_camera(0, performer=performer, own_height=1.7)
+        self.add_camera(0)
+        self.add_camera(1)
+        self.set_performer({"performer": performer.pk})
+        self.motion.refresh_from_db()
+
+        self.assertFalse(self.start_render().is_valid())
+
+    def test_the_recordings_own_performers_no_longer_decide_the_height(self):
+        # before 2026-11-29 the first camera with a height won; now only the motion's performer counts
+        self.add_camera(0, own_height=1.9)
         self.add_camera(1)
 
         self.assertFalse(self.start_render().is_valid())
+
+    def test_someone_elses_performer_is_refused(self):
+        stranger = get_user_model().objects.create_user(email="stranger@example.com", password="x")
+        theirs = Performer.objects.create(owner=stranger, full_name="Not mine", height_m=1.7)
+
+        res = self.set_performer({"performer": theirs.pk})
+
+        self.assertEqual(res.status_code, 400)
+        self.motion.refresh_from_db()
+        self.assertIsNone(self.motion.performer)
+
+    def test_a_height_out_of_range_is_refused(self):
+        res = self.set_performer({"performer": None, "performer_height": 3.2})
+
+        self.assertEqual(res.status_code, 400)
+
+    def test_only_the_owner_can_set_the_performer(self):
+        stranger = APIClient()
+        stranger.force_authenticate(get_user_model().objects.create_user(email="other@example.com", password="x"))
+
+        res = stranger.put(reverse("motion_performer", args=[self.motion.uuid]), {"performer": None, "performer_height": 1.7}, format="json")
+
+        self.assertEqual(res.status_code, 404)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class PerformerCopyTests(TestCase):
+    """Migration 0007: every motion takes the performer or height its renders used until now."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(email="owner@example.com", password="x")
+
+    def camera(self, motion, slot, performer=None, own_height=None):
+        recording = Recording(owner=self.user, name=f"Cam {slot}", performer=performer, performer_height=own_height)
+        recording.video.save(f"cam{slot}.mp4", ContentFile(b"video"), save=False)
+        recording.save()
+        MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=slot)
+
+    def copy(self):
+        from .performer_copy import copy_performer_from_cameras
+
+        return copy_performer_from_cameras(Motion, MotionRecording)
+
+    def test_the_first_camera_with_a_height_gives_the_motion_its_performer(self):
+        alex = Performer.objects.create(owner=self.user, full_name="Alex", height_m=1.6)
+        motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.camera(motion, 0)
+        self.camera(motion, 1, performer=alex)
+        self.camera(motion, 2, own_height=1.9)
+
+        self.assertEqual(self.copy(), 1)
+        motion.refresh_from_db()
+        self.assertEqual((motion.performer, motion.effective_height), (alex, 1.6))
+
+    def test_a_cameras_own_height_is_copied_when_it_has_no_performer(self):
+        motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.camera(motion, 0, own_height=1.75)
+
+        self.copy()
+        motion.refresh_from_db()
+
+        self.assertEqual((motion.performer, motion.performer_height), (None, 1.75))
+
+    def test_a_performer_without_a_height_is_skipped_as_renders_skipped_it(self):
+        nobody = Performer.objects.create(owner=self.user, full_name="No height", height_m=None)
+        motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.camera(motion, 0, performer=nobody, own_height=1.7)
+        self.camera(motion, 1, own_height=1.8)
+
+        self.copy()
+        motion.refresh_from_db()
+
+        self.assertEqual((motion.performer, motion.effective_height), (None, 1.8))
+
+    def test_a_motion_that_already_has_one_is_left_alone(self):
+        motion = Motion.objects.create(owner=self.user, name="Walk", performer_height=1.5)
+        self.camera(motion, 0, own_height=1.9)
+
+        self.assertEqual(self.copy(), 0)
+        motion.refresh_from_db()
+        self.assertEqual(motion.performer_height, 1.5)
+
+    def test_a_motion_without_any_height_stays_empty(self):
+        motion = Motion.objects.create(owner=self.user, name="Walk")
+        self.camera(motion, 0)
+
+        self.assertEqual(self.copy(), 0)

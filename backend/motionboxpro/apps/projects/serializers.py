@@ -8,7 +8,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Project
-        fields = ("uuid", "name", "category", "created_at", "updated_at")
+        fields = ("uuid", "name", "description", "category", "created_at", "updated_at")
         read_only_fields = ("uuid", "created_at", "updated_at")
 
     def create(self, validated_data):
