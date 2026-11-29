@@ -24,18 +24,24 @@ test('one camera over the limit is named though the average is within it', () =>
 
 test('a reused calibration is told to make a new one, not to change the field of view', () => {
   const { detail } = calibrationWarningText({ ...over, reused: true, fov_used: true }, 3)
-  assert.match(detail, /reused an earlier calibration/)
+  assert.match(detail, /reused an earlier calibration that was itself over the limit/)
   assert.match(detail, /"Make a new calibration"/)
   assert.doesNotMatch(detail, /field of view|phone may have moved/)
 })
 
 test('the field of view is named only when a camera used one, and softly when unknown', () => {
-  assert.match(calibrationWarningText({ ...over, fov_used: true }, 3).detail, /a field of view under the motion's More settings may be wrong/)
-  assert.match(calibrationWarningText({ ...over, fov_used: null }, 3).detail, /for a camera without iPhone lens data/)
+  const fov = calibrationWarningText({ ...over, fov_used: true }, 3).detail
+  assert.match(fov, /If a field of view under the motion's More settings is wrong, correct it and render again\./)
+  // filming again is offered for a moved phone or a switched lens, not as the fix for a field of view
+  assert.match(fov, /lens may have switched: if so, film the take again/)
+  assert.match(calibrationWarningText({ ...over, fov_used: null }, 3).detail, /If a camera has no iPhone lens data, check its field of view/)
 })
 
-test('a mean just over the limit never reads as the limit itself', () => {
-  assert.match(calibrationWarningText({ ...over, mean_px: 10.04 }, 3).detail, /10\.04 px on average/)
+test('a number near the limit never reads as the limit or on its other side', () => {
+  assert.match(calibrationWarningText({ ...over, mean_px: 10.03, worst_px: 10.04 }, 3).detail, /10\.03 px on average, worst 10\.04 px/)
+  assert.match(calibrationWarningText({ ...over, mean_px: 10.004 }, 3).detail, /10\.004 px on average/)
+  const camera = calibrationWarningText({ ...over, kind: 'camera', mean_px: 9.96, worst_px: 12 }, 3).detail
+  assert.match(camera, /though the cameras average 9\.96 px/)
 })
 
 test('without usable numbers it still warns, naming the limit', () => {

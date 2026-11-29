@@ -430,14 +430,20 @@ def calibration_warning(version) -> dict | None:
     errors = calibrate.get("reprojection_error_px")
     flag = calibrate.get("over_max_error")
     limit = calibrate.get("max_error_px")
-    if not (_is_number(limit) and limit > 0):
+    if not (_is_number(limit) and limit >= 0):
         limit = config.CALIB_MAX_ERROR_PX
     if not calibrate:
         # no run metrics (a metrics file that could not be read): the calibration keeps the same errors
         stored = source.calibration if isinstance(source.calibration, dict) else {}
         errors = stored.get("reprojection_error_px")
         flag = None
-    values = list(errors.values()) if isinstance(errors, dict) else []
+    # in camera-slot order, as the calibration lists its cameras (the camera list does the same, view_cameras.py):
+    # the errors are a JSON object, and PostgreSQL's jsonb does not keep the order of an object's keys
+    order = _camera_order(version.calibration if isinstance(version.calibration, dict) else source.calibration)
+    if isinstance(errors, dict) and order and set(order) >= set(errors):
+        values = [errors.get(camera_id) for camera_id in order]
+    else:
+        values = list(errors.values()) if isinstance(errors, dict) else []
     numbers = [e for e in values if _is_number(e)] if values and all(_is_number(e) for e in values) else []
     if flag is None and numbers:
         flag = sum(numbers) / len(numbers) > limit
@@ -460,6 +466,14 @@ def calibration_warning(version) -> dict | None:
         "reused": bool(settings.get("calibration_from")),
         "fov_used": any(k != "iphone" for k in kinds) if kinds else None,
     }
+
+
+def _camera_order(calibration) -> list[str]:
+    """The calibration's camera ids in camera-slot order (rendering.py saves them so), or [] when it has none."""
+    cameras = calibration.get("cameras") if isinstance(calibration, dict) else None
+    if not isinstance(cameras, list):
+        return []
+    return [str(c.get("camera_id")) for c in cameras if isinstance(c, dict) and c.get("camera_id") is not None]
 
 
 def _is_number(value) -> bool:

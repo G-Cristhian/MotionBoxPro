@@ -179,6 +179,13 @@ class ResultsEndpointTests(TestCase):
         self.assertEqual((warning["kind"], warning["worst_camera"], warning["worst_px"]),
                          ("camera", "Camera 3 · Right phone", 27.0))
 
+    def test_the_worst_camera_is_named_by_its_slot_whatever_order_the_errors_are_stored_in(self):
+        # PostgreSQL's jsonb sorts an object's keys (by length, then bytes); the calibration lists cameras by slot
+        self.version(status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": False,
+                                            "reprojection_error_px": {"cam2": 1.0, "cam0": 1.0, "cam1": 27.0}}})
+        self.assertEqual(self.warning()["worst_camera"], "Camera 2 · Left phone")
+
     def test_a_normal_render_or_one_whose_calibration_quality_is_unknown_has_no_warning(self):
         self.version(1, status="done", calibration=calibration({}),
                      metrics={"calibrate": {"over_max_error": False, "reprojection_error_px": {"cam0": 2.0}}})
