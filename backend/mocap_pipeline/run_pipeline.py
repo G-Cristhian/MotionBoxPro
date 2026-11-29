@@ -969,6 +969,8 @@ def _run_stages(
     # a reused file is checked too: its errors are saved with it (None: a file without them, unknown)
     warning = calibration_warning(rig, max_error_px)
     metrics.record("calibrate.over_max_error", (warning is not None) if rig.reprojection_error_px else None)
+    # the limit it was judged by, so a page that shows the warning later shows the same number (issue #191)
+    metrics.record("calibrate.max_error_px", float(max_error_px))
     if warning:
         print(warning, flush=True)
     metrics.record("calibrate.camera_types", dict(zip(ids, types)))

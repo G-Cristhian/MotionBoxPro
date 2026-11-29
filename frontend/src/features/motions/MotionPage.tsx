@@ -354,7 +354,7 @@ export function MotionPage() {
       .catch((err: unknown) => {
         if (!cancelled) {
           setResultsProblem(
-            `Camera positions and quality numbers could not be loaded (${err instanceof Error ? err.message : String(err)}).`,
+            `Camera positions, quality numbers and whether this animation may be inaccurate could not be loaded (${err instanceof Error ? err.message : String(err)}).`,
           )
         }
       })

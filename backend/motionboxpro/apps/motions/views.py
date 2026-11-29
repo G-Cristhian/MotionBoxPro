@@ -407,32 +407,63 @@ def _metric(metrics: dict, path: str):
 
 def calibration_warning(version) -> dict | None:
     """
-    Issue #191: a render whose calibration error is over the pipeline's limit is kept, not failed (D-128), and the
-    pipeline records it as metrics calibrate.over_max_error (run_pipeline.py, calibration_warning). Answers the
-    average and worst camera's error (px, one decimal; None when the run saved no numbers) and the limit, for a
-    finished render flagged True; None when the flag is False or null (a reused calibration file without saved
-    errors: unknown, so no warning). A manual edit, which has no run of its own, takes its parent's.
+    Issue #191: a render whose calibration error is over the limit is kept, not failed (D-128). The pipeline flags
+    it as metrics calibrate.over_max_error when the cameras' average error is over the limit. The page also warns
+    when a single camera is over the limit though the average is not (Gianni, 2026-11-29, "3 a"; website only, the
+    pipeline's rule is unchanged). None for a render that is not finished, one within the limit, and one whose
+    quality is unknown (a reused calibration file without saved errors). A manual edit, which has no run of its
+    own, takes its parent's.
+
+    kind: "mean" (the pipeline's flag) or "camera" (one camera over the limit); mean_px, worst_px: px, None when a
+    camera's error is not a number; worst_camera: the worst camera's name ("Camera 2 · Left phone"); limit_px: the
+    limit the render was judged by (older renders: today's); reused: the render reused an earlier calibration;
+    fov_used: a camera without iPhone lens data took its field of view from More settings (None: not recorded).
     """
     from mocap_pipeline import config
 
     if version.status != MotionVersion.Status.DONE:
         return None
     source = version
-    if not _calibrate_metrics(version) and version.parent is not None:
+    if not _calibrate_metrics(version) and version.calibration is None and version.parent is not None:
         source = version.parent
     calibrate = _calibrate_metrics(source)
-    if calibrate.get("over_max_error") is not True:
-        return None
     errors = calibrate.get("reprojection_error_px")
-    numbers = [e for e in errors.values()
-               if isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e)] if isinstance(
-        errors, dict) else []
+    flag = calibrate.get("over_max_error")
+    limit = calibrate.get("max_error_px")
+    if not (_is_number(limit) and limit > 0):
+        limit = config.CALIB_MAX_ERROR_PX
+    if not calibrate:
+        # no run metrics (a metrics file that could not be read): the calibration keeps the same errors
+        stored = source.calibration if isinstance(source.calibration, dict) else {}
+        errors = stored.get("reprojection_error_px")
+        flag = None
+    values = list(errors.values()) if isinstance(errors, dict) else []
+    numbers = [e for e in values if _is_number(e)] if values and all(_is_number(e) for e in values) else []
+    if flag is None and numbers:
+        flag = sum(numbers) / len(numbers) > limit
+    one_camera = bool(numbers) and max(numbers) > limit
+    if flag is not True and not one_camera:
+        return None
+    worst_camera = None
+    if numbers:
+        labels = camera_labels(version.motion, len(numbers))
+        worst_camera = labels[numbers.index(max(numbers))]
+    types = calibrate.get("camera_types")
+    kinds = list(types.values()) if isinstance(types, dict) else []
+    settings = normalised(source.settings)
     return {
-        # the pipeline judges the average over the cameras (run_pipeline.calibration_warning)
-        "mean_px": round(sum(numbers) / len(numbers), 1) if numbers else None,
-        "worst_px": round(max(numbers), 1) if numbers else None,
-        "limit_px": config.CALIB_MAX_ERROR_PX,
+        "kind": "mean" if flag is True else "camera",
+        "mean_px": sum(numbers) / len(numbers) if numbers else None,
+        "worst_px": max(numbers) if numbers else None,
+        "worst_camera": worst_camera,
+        "limit_px": float(limit),
+        "reused": bool(settings.get("calibration_from")),
+        "fov_used": any(k != "iphone" for k in kinds) if kinds else None,
     }
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _calibrate_metrics(version) -> dict:

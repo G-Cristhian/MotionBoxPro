@@ -5,7 +5,7 @@ import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { AlertIcon } from '@/components/ui/Icons'
 import { AtAGlance } from './AtAGlance'
-import { calibrationWarningText } from './calibrationWarning'
+import { calibrationNoticeFor } from './calibrationWarning'
 import { CameraTiles } from './CameraTiles'
 import { CameraList } from './CameraList'
 import { JointSummary } from './JointSummary'
@@ -98,7 +98,7 @@ export function VersionResults({
   const webgl = useMemo(hasWebGL, [])
   const lessMotion = wantsLessMotion(settings.animation)
   // a render kept with a calibration error over the limit says so above the player (issue #191)
-  const calibration = results?.calibration_warning ? calibrationWarningText(results.calibration_warning) : null
+  const calibration = calibrationNoticeFor(results, number)
 
   // the skeleton
   useEffect(() => {

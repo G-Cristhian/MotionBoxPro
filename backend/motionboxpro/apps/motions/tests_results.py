@@ -156,12 +156,28 @@ class ResultsEndpointTests(TestCase):
         self.assertIsNone(self.results(3).json()["glance"])
 
     # issue #191: since #188 a render whose calibration is over the limit is kept, not failed, and the page must say so
+    def warning(self, number=1):
+        return self.results(number).json()["calibration_warning"]
+
     def test_a_render_with_a_calibration_over_the_limit_tells_the_user_its_animation_may_be_inaccurate(self):
         self.version(status="done", calibration=calibration({}),
-                     metrics={"calibrate": {"over_max_error": True,
-                                            "reprojection_error_px": {"cam0": 11.0, "cam1": 15.5, "cam2": 13.0}}})
-        self.assertEqual(self.results().json()["calibration_warning"],
-                         {"mean_px": 13.2, "worst_px": 15.5, "limit_px": 10.0})
+                     metrics={"calibrate": {"over_max_error": True, "max_error_px": 10.0,
+                                            "reprojection_error_px": {"cam0": 11.0, "cam1": 15.5, "cam2": 13.0},
+                                            "camera_types": {"cam0": "iphone", "cam1": "iphone", "cam2": "iphone"}}})
+        warning = self.warning()
+        self.assertEqual(warning["kind"], "mean")
+        self.assertAlmostEqual(warning["mean_px"], 13.1667, places=3)
+        self.assertEqual((warning["worst_px"], warning["worst_camera"]), (15.5, "Camera 2 · Left phone"))
+        self.assertEqual((warning["limit_px"], warning["reused"], warning["fov_used"]), (10.0, False, False))
+
+    def test_one_camera_over_the_limit_warns_though_the_average_is_within_it(self):
+        # Gianni, 2026-11-29 ("3 a"): cameras at 1, 1 and 27 px average 9.7, under the pipeline's limit
+        self.version(status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": False,
+                                            "reprojection_error_px": {"cam0": 1.0, "cam1": 1.0, "cam2": 27.0}}})
+        warning = self.warning()
+        self.assertEqual((warning["kind"], warning["worst_camera"], warning["worst_px"]),
+                         ("camera", "Camera 3 · Right phone", 27.0))
 
     def test_a_normal_render_or_one_whose_calibration_quality_is_unknown_has_no_warning(self):
         self.version(1, status="done", calibration=calibration({}),
@@ -172,15 +188,42 @@ class ResultsEndpointTests(TestCase):
         self.version(3, status="done", calibration=calibration({}))
         self.version(4, status="failed", metrics={"calibrate": {"over_max_error": True}})
         for number in (1, 2, 3, 4):
-            self.assertIsNone(self.results(number).json()["calibration_warning"], number)
+            self.assertIsNone(self.warning(number), number)
 
-    def test_an_over_limit_flag_without_numbers_still_warns_and_a_manual_edit_keeps_its_parents_warning(self):
+    def test_an_over_limit_flag_without_usable_numbers_still_warns_and_a_manual_edit_keeps_its_parents_warning(self):
+        # the pipeline writes null for a camera error that was not a number (metrics._clean)
         parent = self.version(1, status="done", calibration=calibration({"cam0": 1.0}),
-                              metrics={"calibrate": {"over_max_error": True, "reprojection_error_px": "x"}})
+                              metrics={"calibrate": {"over_max_error": True,
+                                                     "reprojection_error_px": {"cam0": 3.0, "cam1": None}}})
         self.version(2, status="done", source="manual", parent=parent, calibration=None)
-        expected = {"mean_px": None, "worst_px": None, "limit_px": 10.0}
-        self.assertEqual(self.results(1).json()["calibration_warning"], expected)
-        self.assertEqual(self.results(2).json()["calibration_warning"], expected)
+        self.version(3, status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": True, "reprojection_error_px": {}}})
+        for number in (1, 2, 3):
+            warning = self.warning(number)
+            self.assertEqual((warning["kind"], warning["mean_px"], warning["worst_px"]), ("mean", None, None), number)
+
+    def test_a_reused_calibration_and_a_camera_without_lens_data_are_said(self):
+        self.version(status="done", calibration=calibration({}),
+                     settings={"calibration_from": "abc", "calibration_from_label": '"Walk" version 2'},
+                     metrics={"calibrate": {"over_max_error": True, "reprojection_error_px": {"cam0": 12.0},
+                                            "camera_types": {"cam0": "webcam"}}})
+        warning = self.warning()
+        self.assertEqual((warning["reused"], warning["fov_used"]), (True, True))
+
+    def test_the_limit_the_render_was_judged_by_is_shown_and_older_renders_show_todays(self):
+        self.version(1, status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": True, "max_error_px": 15.0,
+                                            "reprojection_error_px": {"cam0": 16.0}}})
+        self.version(2, status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": True, "reprojection_error_px": {"cam0": 12.0}}})
+        self.assertEqual(self.warning(1)["limit_px"], 15.0)
+        self.assertEqual(self.warning(2)["limit_px"], 10.0)
+
+    def test_without_readable_run_metrics_the_calibrations_own_errors_still_warn(self):
+        # a metrics file that could not be read leaves metrics empty (rendering._keep_metrics)
+        self.version(status="done", calibration=calibration({"cam0": 14.0, "cam1": 12.0, "cam2": 13.0}))
+        warning = self.warning()
+        self.assertEqual((warning["kind"], warning["mean_px"]), ("mean", 13.0))
 
     def test_the_colour_cut_offs_come_from_the_pipeline_config(self):
         self.version(status="done", calibration=calibration({}))
