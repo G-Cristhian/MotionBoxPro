@@ -18,6 +18,7 @@ import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { QualityPanel } from './QualityPanel'
 import { QualityTimeline } from './QualityTimeline'
+import { findAllMarks, skeletonJointFor, type TimelineMark } from './marks'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
 import { clockText, Transport } from './Transport'
@@ -66,6 +67,7 @@ export function VersionResults({
   sideTop,
   sideBottom,
   notice,
+  above,
 }: {
   motionId: string
   number: number
@@ -82,6 +84,8 @@ export function VersionResults({
   sideBottom?: ReactNode
   /** a line above the player, such as why a cancel did not stop this version */
   notice?: string | null
+  /** what the main column starts with, above the player (the motion page's version comparison) */
+  above?: ReactNode
 }) {
   const { settings } = useSettings()
   const [attempt, setAttempt] = useState(0)
@@ -213,11 +217,31 @@ export function VersionResults({
   // why no cameras are drawn, if none are
   const cameraProblem = results ? results.cameras_problem : resultsProblem
   const jointNames = skeleton.kind === 'ready' ? skeleton.motion.joints : []
+  // the timeline's marks (SPEC-wave2.md item 9) and the camera a mark picked in the 2D view
+  const cameraLabelMap = useMemo(
+    () => Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label])),
+    [results],
+  )
+  const { marks, total: totalMarks } = useMemo(
+    () => (quality.kind === 'ready' ? findAllMarks(quality.file, cameraLabelMap) : { marks: [], total: 0 }),
+    [quality, cameraLabelMap],
+  )
+  const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  const jumpToMark = (mark: TimelineMark) => {
+    if (quality.kind !== 'ready') return
+    jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
+    setPickedCamera(mark.camera)
+    if (mark.camera) {
+      const tile = document.getElementById(`ctile-${mark.camera}`)
+      tile?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth', block: 'nearest' })
+    }
+  }
   const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
 
   return (
     <>
       <div className={mainClassName}>
+        {above}
         {notice && (
           <p className="results__notice" role="status">
             {notice}
@@ -314,6 +338,7 @@ export function VersionResults({
             resultsProblem={resultsProblem}
             onRetryResults={onRetryResults}
             playback={skeleton.playback}
+            picked={pickedCamera}
           />
         )}
         {skeleton.kind === 'ready' && (
@@ -325,6 +350,9 @@ export function VersionResults({
             open={jointsOpen}
             onToggle={() => setJointsOpen((o) => !o)}
             onJump={jumpFromTimeline}
+            marks={marks}
+            totalMarks={totalMarks}
+            onMark={jumpToMark}
           >
             <QualityPanel
               rows={rows}

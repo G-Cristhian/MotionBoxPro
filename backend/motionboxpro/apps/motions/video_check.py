@@ -6,9 +6,10 @@ detector, so it takes seconds.
 """
 from __future__ import annotations
 
-import re
 import threading
 import time
+
+from .website_words import website_words
 
 # a check is about one motion's files; the same motion is checked once at a time (per server process)
 _running: set[int] = set()
@@ -28,11 +29,10 @@ def _note(level: str, text: str) -> dict:
 
 
 def _plain_reason(reason: str | None) -> str:
-    """The clap detector's reason without its command-line advice (sentences that name a --flag)."""
+    """The clap detector's reason with its command-line advice in website words (website_words.py)."""
     if not reason:
         return ""
-    sentences = re.split(r"(?<=[.;])\s+", reason.strip())
-    return " ".join(s for s in sentences if "--" not in s).strip()
+    return website_words(reason.strip())
 
 
 def _without_paths(text: str | None, data: dict) -> str | None:
@@ -52,11 +52,13 @@ LENS_WORDS = {
     "telephoto": "Filmed zoomed in (2x or more). Film with the 1x lens, so the whole body fits and the cameras "
                  "can be matched.",
     "apple_no_focal": "This iPhone video has no focal length in its camera data, so the server has to guess the "
-                      "field of view, and the result may be less accurate.",
+                      "field of view, and the result may be less accurate. If you know the camera's field of view, "
+                      "enter it under \"More settings\".",
     "mov_no_metadata": "This .MOV file has no iPhone camera data; it may have been exported or edited. Upload the "
                        "original file from the phone if you can.",
     "not_iphone": "This video has no lens data (it is not from an iPhone), so the server has to guess the field of "
-                  "view, and the result may be less accurate.",
+                  "view, and the result may be less accurate. If you know the camera's field of view, enter it "
+                  "under \"More settings\".",
 }
 
 
@@ -82,7 +84,8 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
         notes = []
         entry = {"slot": slot, "name": name or v["name"], "file": v["name"], "readable": v["readable"],
                  "width": v.get("width"), "height": v.get("height"), "fps": v.get("fps"),
-                 "duration_s": v.get("duration_s"), "clap_s": v.get("clap_s"), "lens": None, "notes": notes}
+                 "duration_s": v.get("duration_s"), "clap_s": v.get("clap_s"), "typed": bool(v.get("typed")),
+                 "lens": None, "notes": notes}
         videos.append(entry)
         if not v["readable"]:
             notes.append(_note(PROBLEM, "This video's picture can't be read on the server (the file may be damaged or "
@@ -117,6 +120,12 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
                                            "clap once, loudly, where every phone can hear it,")
                                         + " in the first few seconds."
                                         + (f" ({detail})" if detail else "")))
+        elif v.get("typed_past_end"):
+            notes.append(_note(PROBLEM, f"The {sound} time typed under \"More settings\", {v['clap_s']:.2f} s, is at or "
+                                        f"past the end of this video ({v['duration_s']:.1f} s long). Fix the time."))
+        elif v.get("typed"):
+            notes.append(_note(INFO, f"{sound.capitalize()} time typed under \"More settings\": {v['clap_s']:.2f} s. "
+                                     "The sound is not searched."))
         elif v["clap_late"]:
             notes.append(_note(WARNING, f"The {sound} is near the end of the first {window_s:.0f} seconds the server "
                                         f"listens to. Next time, {sound} sooner after pressing record."))
@@ -165,11 +174,30 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
     else:
         verdict = "ok"
         summary = "The videos can be rendered. Nothing to fix."
-    return {"verdict": verdict, "summary": summary, "videos": videos, "across": together}
+    return {"verdict": verdict, "summary": summary, "videos": videos, "across": together, "signal": signal}
 
 
-def check_motion(motion) -> dict:
-    """Runs the check on the motion's recordings in camera order. Raises AlreadyChecking if one is running."""
+def _use_typed_times(data: dict, clap_times: list[float]) -> None:
+    """
+    Typed clap times (More settings) stand in for the ones found from the sound, as they do in a render (the
+    pipeline skips the clap search when times are given): each readable video takes its typed time, and what the
+    sound search said about it (not found, late, not lining up across cameras) no longer applies.
+    """
+    for v, t in zip(data["videos"], clap_times):
+        if v["readable"]:
+            v["clap_s"], v["clap_reason"], v["clap_late"], v["typed"] = float(t), None, False, True
+            length = v.get("duration_s")
+            v["typed_past_end"] = bool(length and float(t) >= length)
+    data["across"]["disagreements"] = []
+    data["across"]["cross_check_error"] = None
+
+
+def check_motion(motion, settings: dict | None = None) -> dict:
+    """
+    Runs the check on the motion's recordings in camera order, with the clap loudness, sync signal and typed clap
+    times chosen under "More settings" (render_settings.py; the defaults when left out). Raises AlreadyChecking if
+    one is running.
+    """
     from mocap_pipeline import config
     from mocap_pipeline.check_videos import check_data
 
@@ -183,7 +211,10 @@ def check_motion(motion) -> dict:
         names = [link.recording.name for link in links]
         slots = [link.camera_slot for link in links]
         started = time.perf_counter()
-        data = check_data(paths)
+        settings = settings or {}
+        data = check_data(paths, float(settings.get("clap_loudness") or 1.0), settings.get("sync_signal") or "clap")
+        if settings.get("clap_times"):
+            _use_typed_times(data, settings["clap_times"])
         result = words(data, names, config.CLAP_SEARCH_WINDOW_S, slots)
         result["seconds"] = round(time.perf_counter() - started, 1)
         return result

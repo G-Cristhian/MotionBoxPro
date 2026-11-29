@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { checkVideos, type ApiVideoCheck, type CheckNote } from '@/lib/motions'
+import { CLAP_LOUDNESS, type RenderSettings } from './renderSettings'
 import './renderPanels.css'
 
 const LEVEL_WORD = { problem: 'Problem', warning: 'Warning', info: 'Note' } as const
@@ -23,8 +24,31 @@ function Notes({ notes }: { notes: CheckNote[] }) {
  * video's size, frame rate, length, lens data and clap, and says what to fix before anyone waits for a render.
  * The answer is dropped when the motion's recordings change.
  */
-export function VideoCheck({ motionId, recordingKey, count }: { motionId: string; recordingKey: string; count: number }) {
-  const [result, setResult] = useState<ApiVideoCheck | null>(null)
+export function VideoCheck({
+  motionId,
+  recordingKey,
+  count,
+  settings,
+  partial = false,
+  onResult,
+}: {
+  motionId: string
+  recordingKey: string
+  count: number
+  /** what "More settings" has now, so the check listens as the render will (renderSettings.checkSettings) */
+  settings: Pick<RenderSettings, 'clap_loudness' | 'sync_signal' | 'clap_times'>
+  /** the typed times were left out because a box has a mistake */
+  partial?: boolean
+  /** the latest answer (null when it is dropped), for the settings' "Use the video check's times" */
+  onResult?: (result: ApiVideoCheck | null) => void
+}) {
+  const [result, setResultState] = useState<ApiVideoCheck | null>(null)
+  // the settings the answer on screen was checked with, said under it
+  const [checkedWith, setCheckedWith] = useState<string>('')
+  const setResult = (r: ApiVideoCheck | null) => {
+    setResultState(r)
+    onResult?.(r)
+  }
   const [checking, setChecking] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   // the recordings shown now, for an answer that comes back after they changed
@@ -41,8 +65,17 @@ export function VideoCheck({ motionId, recordingKey, count }: { motionId: string
     setProblem(null)
     const asked = recordingKey
     try {
-      const answer = await checkVideos(motionId)
-      if (asked === current.current) setResult(answer)
+      const used = settings
+      const answer = await checkVideos(motionId, used)
+      if (asked === current.current) {
+        setResult(answer)
+        const loud = CLAP_LOUDNESS.find((c) => c.value === used.clap_loudness)?.label ?? String(used.clap_loudness)
+        setCheckedWith(
+          `Listened for the ${used.sync_signal === 'chirp' ? 'chirp' : 'clap'} (loudness ${loud})` +
+            (used.clap_times ? ', with the typed times' : '') +
+            (partial ? ', without the typed times: fix the boxes under "More settings" to check with them.' : '.'),
+        )
+      }
     } catch (err) {
       if (asked === current.current) setProblem(err instanceof Error ? err.message : 'The videos could not be checked.')
     } finally {
@@ -70,6 +103,7 @@ export function VideoCheck({ motionId, recordingKey, count }: { motionId: string
           <p className="vcheck__summary" role="status">
             {result.summary}
           </p>
+          {checkedWith && <p className="vcheck__specs">{checkedWith}</p>}
           <ul className="vcheck__videos">
             {result.videos.map((v) => (
               <li key={v.slot} className="vcheck__video">
@@ -82,7 +116,9 @@ export function VideoCheck({ motionId, recordingKey, count }: { motionId: string
                     <br />
                     {v.lens ? `${v.lens} (iPhone lens data)` : 'No iPhone lens data'}
                     <br />
-                    {v.clap_s !== null ? `Clap at ${v.clap_s.toFixed(2)} s` : 'No clap found'}
+                    {v.clap_s !== null
+                      ? `${result.signal === 'chirp' ? 'Chirp' : 'Clap'} at ${v.clap_s.toFixed(2)} s`
+                      : `No ${result.signal === 'chirp' ? 'chirp' : 'clap'} found`}
                   </p>
                 )}
                 <Notes notes={v.notes} />

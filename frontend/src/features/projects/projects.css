@@ -339,3 +339,19 @@
     transform: rotate(1.1deg) translateY(-4px);
   }
 }
+/* a camera row with its up and down buttons (camera order, SPEC-wave2.md item 5) */
+.takelist__row--order {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.takelist__move {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.takelist button.takelist__action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

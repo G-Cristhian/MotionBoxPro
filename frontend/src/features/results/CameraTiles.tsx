@@ -40,6 +40,7 @@ export function CameraTiles({
   resultsProblem,
   onRetryResults,
   playback,
+  picked = null,
 }: {
   motionId: string
   number: number
@@ -48,6 +49,8 @@ export function CameraTiles({
   resultsProblem: string | null
   onRetryResults: () => void
   playback: Playback
+  /** the camera a timeline mark picked (SPEC-wave2.md item 9), outlined; null for none */
+  picked?: string | null
 }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -133,6 +136,7 @@ export function CameraTiles({
                 camera={camera}
                 video={results?.video_cameras[camera.id] ?? null}
                 playback={playback}
+                picked={picked === camera.id}
               />
             ))}
           </div>
@@ -207,11 +211,13 @@ function CameraTile({
   camera,
   video,
   playback,
+  picked = false,
 }: {
   file: Points2dFile
   camera: CameraPoints
   video: { recording: string; slot: number; label: string } | null
   playback: Playback
+  picked?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const videoEl = useRef<HTMLVideoElement>(null)
@@ -385,8 +391,11 @@ function CameraTile({
   const listed = listOpen ? pointsAt(file, camera, listFrame) : null
 
   return (
-    <figure className="ctile">
-      <figcaption className="ctile__name">{title}</figcaption>
+    <figure className={picked ? 'ctile ctile--picked' : 'ctile'} id={`ctile-${camera.id}`}>
+      <figcaption className="ctile__name">
+        {title}
+        {picked && <span className="ctile__picked"> · picked from the timeline</span>}
+      </figcaption>
       <div
         className="ctile__screen"
         ref={box}

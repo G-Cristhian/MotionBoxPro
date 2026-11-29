@@ -4,11 +4,20 @@ from . import views
 
 urlpatterns = [
     path("motions/", views.MotionListCreateView.as_view(), name="motion_list"),
+    path("sync-sound/", views.SyncSoundView.as_view(), name="sync_sound"),
     path("motions/<uuid:uuid>/", views.MotionDetailView.as_view(), name="motion_detail"),
     path("motions/<uuid:motion_uuid>/recordings/", views.MotionRecordingsView.as_view(), name="motion_recordings"),
+    path("motions/<uuid:motion_uuid>/camera-order/", views.MotionCameraOrderView.as_view(), name="motion_camera_order"),
+    path("motions/<uuid:motion_uuid>/calibrations/", views.MotionCalibrationsView.as_view(), name="motion_calibrations"),
+    path("motions/<uuid:motion_uuid>/compare/", views.MotionCompareView.as_view(), name="motion_compare"),
     path("motions/<uuid:motion_uuid>/projects/", views.MotionProjectCreateView.as_view(), name="motion_project_add"),
     path("motions/<uuid:motion_uuid>/versions/", views.StartRenderingView.as_view(), name="motion_version_start"),
     path("motions/<uuid:motion_uuid>/check/", views.MotionCheckVideosView.as_view(), name="motion_check_videos"),
+    path(
+        "motions/<uuid:motion_uuid>/versions/<int:number>/",
+        views.MotionVersionDetailView.as_view(),
+        name="motion_version_detail",
+    ),
     path(
         "motions/<uuid:motion_uuid>/versions/<int:number>/bvh/",
         views.MotionVersionBvhView.as_view(),

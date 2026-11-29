@@ -1,3 +1,5 @@
+import { errorSentences } from './errorText'
+
 // Shared by the Django API clients (auth, recordings, performers). Django runs on port 8000 by default;
 // set VITE_DJANGO_URL to point somewhere else.
 
@@ -29,15 +31,10 @@ export async function csrfHeaderFor(method: string): Promise<Record<string, stri
   return token ? { 'X-CSRFToken': token } : {}
 }
 
-/** Field errors look like { email: ["..."] }, other errors like { detail: "..." }. */
+/** Field errors look like { email: ["..."] }, other errors like { detail: "..." }, nested ones deeper (errorText.ts). */
 export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
-    const data = body as Record<string, unknown>
-    if (typeof data.detail === 'string') return data.detail
-
-    const messages = Object.values(data)
-      .flat()
-      .filter((m): m is string => typeof m === 'string')
+    const messages = errorSentences(body)
     if (messages.length > 0) return messages.join(' ')
   }
 
@@ -61,6 +58,22 @@ export class ApiError extends Error {
 /** True when the server says this thing does not exist (or is not yours, which the API reports the same way). */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
+}
+
+/**
+ * A DELETE that gives up after 30 seconds instead of waiting for ever (fix plan item 19), saying what to do then:
+ * the server may or may not have done it.
+ */
+export async function djangoDelete(url: string): Promise<void> {
+  const signal = AbortSignal.timeout(30_000)
+  try {
+    await djangoJson(url, { method: 'DELETE', signal })
+  } catch (err) {
+    if (signal.aborted) {
+      throw new ApiError('The server did not answer within 30 seconds. Reload the page to see whether it was deleted.')
+    }
+    throw err
+  }
 }
 
 let sessionLostHandler: (() => void) | null = null

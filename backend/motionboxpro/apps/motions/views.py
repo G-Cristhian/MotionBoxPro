@@ -10,7 +10,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from rest_framework import generics
-from rest_framework.exceptions import NotFound, ParseError
+from rest_framework.exceptions import APIException, NotFound, ParseError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,12 +20,34 @@ from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 from . import points_files, quality_files
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
+from .render_settings import normalised
+from .website_words import website_words
 from .serializers import (
+    CameraOrderSerializer,
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
     MotionSerializer,
     StartRenderingSerializer,
 )
+
+
+class Conflict(APIException):
+    """409: the request clashes with the thing's current state (a render still going)."""
+
+    status_code = 409
+    default_detail = "This can't be done right now."
+
+
+ACTIVE = (MotionVersion.Status.QUEUED, MotionVersion.Status.RUNNING)
+
+
+def lock_user(user) -> None:
+    """
+    Holds the user's row until the transaction ends. Starting a render takes the same lock (StartRenderingView),
+    so a delete and a start for one user never pass their checks at the same time: a render can't start on a
+    motion or recording that is being deleted.
+    """
+    get_user_model().objects.select_for_update().get(pk=user.pk)
 
 
 class OwnMotionsMixin:
@@ -57,8 +79,12 @@ class MotionListCreateView(OwnMotionsMixin, generics.ListCreateAPIView):
         return context
 
 
-class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
-    """GET one of the logged-in user's motions, with its projects, cameras, performers and versions."""
+class MotionDetailView(OwnMotionsMixin, generics.RetrieveDestroyAPIView):
+    """
+    GET one of the logged-in user's motions, with its projects, cameras, performers and versions. DELETE it with
+    its renders (their stored files go too, signals.py); its recordings stay. Refused (409) while one of its
+    renders waits or runs: cancel it first.
+    """
 
     lookup_field = "uuid"
 
@@ -66,9 +92,20 @@ class MotionDetailView(OwnMotionsMixin, generics.RetrieveAPIView):
         motion = super().get_object()
         # a render whose process died shows as failed, so the motion can render again, and a free slot
         # goes to the next render in line. The page polls this while a render waits or runs
-        start_next_renders()
+        if self.request.method == "GET":
+            start_next_renders()
 
         return motion
+
+    def destroy(self, request, *args, **kwargs):
+        with transaction.atomic():
+            lock_user(request.user)
+            motion = self.get_object()
+            if motion.versions.filter(status__in=ACTIVE).exists():
+                raise Conflict("A render of this motion is waiting or running. Cancel it first, then delete the motion.")
+            motion.delete()
+
+        return Response(status=204)
 
 
 class OneMotionMixin:
@@ -92,12 +129,67 @@ class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
     serializer_class = MotionRecordingsSetSerializer
 
     def put(self, request, *args, **kwargs):
-        motion = self.get_motion()
-        serializer = self.get_serializer(motion, data=request.data)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+        with transaction.atomic():
+            # the same lock as starting a render: the cameras can't change while a render's settings are checked
+            lock_user(request.user)
+            motion = self.get_motion()
+            serializer = self.get_serializer(motion, data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
 
         return Response(MotionSerializer(motion, context={"request": request}).data)
+
+
+class MotionCameraOrderView(OneMotionMixin, generics.GenericAPIView):
+    """PUT: put the motion's cameras in order, the first being the reference camera (SPEC-wave2.md item 5). Returns the motion."""
+
+    serializer_class = CameraOrderSerializer
+
+    def put(self, request, *args, **kwargs):
+        with transaction.atomic():
+            # the same lock as starting a render, so the order can't change while a render is being started
+            lock_user(request.user)
+            motion = self.get_motion()
+            serializer = self.get_serializer(motion, data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+
+        return Response(MotionSerializer(motion, context={"request": request}).data)
+
+
+class MotionCalibrationsView(OneMotionMixin, APIView):
+    """
+    GET: the calibrations a render of this motion can reuse (SPEC-wave2.md item 7): the user's finished renders with
+    the same number of cameras and the same video sizes camera by camera, newest first (render_settings.py).
+    """
+
+    def get(self, request, motion_uuid):
+        from .render_settings import calibration_label, camera_sizes, matching_calibrations
+
+        motion = self.get_motion()
+        result = []
+        for v, why_not in matching_calibrations(motion, request.user):
+            errors = v.calibration.get("reprojection_error_px") if isinstance(v.calibration, dict) else None
+            values = errors.values() if isinstance(errors, dict) else (errors if isinstance(errors, list) else [])
+            numbers = [e for e in values if isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e)]
+            result.append({
+                "uuid": str(v.uuid),
+                "label": calibration_label(v),
+                "same_motion": v.motion_id == motion.pk,
+                "number": v.number,
+                "pose_model": v.pose_model,
+                "created_at": v.created_at.isoformat(),
+                # the worst camera's calibration error, px; None when the calibration does not say
+                "worst_error_px": round(max(numbers), 2) if numbers else None,
+                # the source take's cameras in order, so the user can see they are the same cameras
+                "cameras": getattr(v.motion, "_camera_names", None),
+                "height_m": v.height_m,
+                "usable": why_not is None,
+                "why_not": why_not or "",
+            })
+        sizes = camera_sizes(motion)
+        # sizes_known false: a video's size is not known, so nothing can be matched (fix plan item 26)
+        return Response({"calibrations": result, "sizes_known": bool(sizes) and None not in sizes})
 
 
 class MotionProjectCreateView(OneMotionMixin, generics.CreateAPIView):
@@ -142,6 +234,24 @@ class MotionVersionBvhView(OneMotionMixin, APIView):
         return HttpResponse(version.bvh, content_type="text/plain; charset=utf-8")
 
 
+class MotionVersionDetailView(OneMotionMixin, APIView):
+    """
+    DELETE one render (version) of the user's motion, whatever its result, with its stored files (signals.py).
+    Refused (409) while it waits or runs: cancel it first. Once a motion has no renders left, its recordings
+    can change again (MotionRecordingsSetSerializer). SPEC-wave2.md item 1.
+    """
+
+    def delete(self, request, motion_uuid, number):
+        with transaction.atomic():
+            lock_user(request.user)
+            version = get_object_or_404(MotionVersion, motion=self.get_motion(), number=number)
+            if version.status in ACTIVE:
+                raise Conflict("This render is waiting or running. Cancel it first, then delete it.")
+            version.delete()
+
+        return Response(status=204)
+
+
 class MotionVersionLogView(OneMotionMixin, APIView):
     """
     GET: what one version's render printed, for the log panel at the bottom of the motion page (desktop port
@@ -173,11 +283,19 @@ class MotionCheckVideosView(OneMotionMixin, APIView):
     def post(self, request, motion_uuid):
         from .video_check import AlreadyChecking, check_motion
 
+        from .render_settings import RenderSettingsSerializer
+
         motion = self.get_motion()
-        if motion.motion_recordings.count() == 0:
+        cameras = motion.motion_recordings.count()
+        if cameras == 0:
             return Response({"detail": "Add recordings to this motion first."}, status=400)
+        # the clap loudness, sync signal and typed clap times from "More settings", so the check hears what the
+        # render will (SPEC-wave2.md item 3); an empty body checks with the defaults
+        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras, "motion": motion,
+                                                                               "for_check": True})
+        settings.is_valid(raise_exception=True)
         try:
-            return Response(check_motion(motion))
+            return Response(check_motion(motion, dict(settings.validated_data)))
         except AlreadyChecking:
             return Response({"detail": "These videos are being checked already. Wait a moment."}, status=409)
 
@@ -199,6 +317,36 @@ class MotionVersionCancelView(OneMotionMixin, APIView):
             return Response({"detail": "This render has already ended, so there is nothing to cancel."}, status=409)
         motion.refresh_from_db()
         return Response(MotionSerializer(motion, context={"request": request}).data, status=202)
+
+
+_sync_sound: bytes | None = None
+
+
+class SyncSoundView(APIView):
+    """
+    GET: the sync sound as a WAV file (SPEC-wave2.md item 6): the half-second sweep the pipeline listens for when a
+    render's sync signal is "chirp", made by the pipeline's own code (stage2_reconstruct/chirp.write_chirp_wav), so
+    the sound played on set is exactly the one searched for. Played once from one speaker while every camera
+    records. Made once per server process.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        global _sync_sound
+        if _sync_sound is None:
+            import tempfile
+
+            from mocap_pipeline.stage2_reconstruct.chirp import write_chirp_wav
+
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "sync-chirp.wav"
+                write_chirp_wav(str(path))
+                _sync_sound = path.read_bytes()
+        response = HttpResponse(_sync_sound, content_type="audio/wav")
+        response["Content-Disposition"] = 'inline; filename="sync-chirp.wav"'
+        response["Cache-Control"] = "private, max-age=86400"
+        return response
 
 
 def camera_labels(motion, count: int) -> list[str]:
@@ -284,6 +432,32 @@ def glance(version) -> dict | None:
     }
 
 
+class MotionCompareView(OneMotionMixin, APIView):
+    """
+    GET: one row per finished render of the motion, oldest first, for the "Compare versions" table (SPEC-wave2.md
+    item 8, issue #240): its pose model, settings and at-a-glance numbers (glance), which the page grades as the
+    results do. Only those numbers are read out of each render's metrics.
+    """
+
+    def get(self, request, motion_uuid):
+        motion = self.get_motion()
+        versions = (
+            motion.versions.filter(status=MotionVersion.Status.DONE, source=MotionVersion.Source.PIPELINE)
+            .only("uuid", "number", "pose_model", "settings", "metrics", "created_at", "motion")
+            .order_by("number")
+        )
+        return Response([
+            {
+                "uuid": str(v.uuid),
+                "number": v.number,
+                "pose_model": v.pose_model,
+                "settings": normalised(v.settings),
+                "glance": glance(v),
+            }
+            for v in versions
+        ])
+
+
 def points2d_reason(version) -> str | None:
     """Why a finished version has no 2D points file, in words for the page; None while it is not finished."""
     if version.status != MotionVersion.Status.DONE:
@@ -360,7 +534,9 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "status": version.status,
             "stage": version.stage,
             "stage_label": version.get_stage_display() if version.stage else None,
-            "error": version.error,
+            "error": website_words(version.error),
+            # what "More settings" chose for this render (render_settings.py)
+            "settings": normalised(version.settings),
             "fps": version.fps,
             "frame_count": version.frame_count,
             "duration_s": version.duration_s,

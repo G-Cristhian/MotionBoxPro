@@ -1,8 +1,9 @@
-import { ApiError, DJANGO_URL, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
+import { ApiError, DJANGO_URL, djangoDelete, djangoJson, errorMessage, reportSessionLost, SOMETHING_WENT_WRONG } from '@/lib/django'
 import type { ApiGlance } from '@/features/results/glance'
 import type { QualitySummary } from '@/features/results/summary'
 import type { Accent, Motion } from '@/types'
 import type { ViewCamera } from '@/features/results/cameras'
+import type { RenderSettings } from '@/features/motions/renderSettings'
 
 /** A performer, as a motion lists them. */
 export interface ApiPerformerRef {
@@ -33,6 +34,10 @@ export interface ApiMotionVersion {
   source: string
   label: string
   pose_model: string
+  /** what "More settings" chose for this render (backend render_settings.py); the defaults for older renders */
+  settings: RenderSettings
+  /** the performer height the render used, m */
+  height_m: number | null
   status: string
   /** the pipeline stage a render is in or ended in ("detecting"), and its label; null before it starts */
   stage: string | null
@@ -182,14 +187,104 @@ export async function createMotion(input: { name: string; projectId: string | nu
   return toMotion(body)
 }
 
+/** One finished render as the "Compare versions" table shows it (GET .../compare/, SPEC-wave2.md item 8). */
+export interface ApiCompareRow {
+  uuid: string
+  number: number
+  pose_model: string
+  settings: RenderSettings
+  glance: ApiGlance | null
+}
+
+/** The motion's finished renders, oldest first, with their settings and at-a-glance numbers. */
+export async function listCompareRows(motionUuid: string, signal?: AbortSignal): Promise<ApiCompareRow[]> {
+  return djangoJson<ApiCompareRow[]>(`${BASE}${motionUuid}/compare/`, { signal })
+}
+
+/** A calibration a render of a motion can reuse (GET .../calibrations/, SPEC-wave2.md item 7). */
+export interface ApiReusableCalibration {
+  uuid: string
+  /** '"Arm raise" version 5' */
+  label: string
+  same_motion: boolean
+  number: number
+  pose_model: string
+  created_at: string
+  /** the worst camera's calibration error, px; null when unknown */
+  worst_error_px: number | null
+  /** the source take's cameras in order */
+  cameras: string[] | null
+  height_m: number | null
+  /** false when it fits the cameras but can't be reused (made at another height); why_not says why */
+  usable: boolean
+  why_not: string
+}
+
+export interface ApiReusableCalibrations {
+  calibrations: ApiReusableCalibration[]
+  /** false when a video's size is unknown, so nothing can be matched */
+  sizes_known: boolean
+}
+
+/** The user's finished renders whose calibration fits this motion's cameras (same count and video sizes), newest first. */
+export async function listReusableCalibrations(motionUuid: string): Promise<ApiReusableCalibrations> {
+  return djangoJson<ApiReusableCalibrations>(`${BASE}${motionUuid}/calibrations/`)
+}
+
+/**
+ * The sync sound (the chirp a render listens for when its sync signal is "chirp"), as a local object URL to play
+ * or download. Free it when done.
+ */
+export async function loadSyncSound(): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${DJANGO_URL}/api/v1/sync-sound/`, { credentials: 'include' })
+  } catch {
+    throw new ApiError(SOMETHING_WENT_WRONG)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) reportSessionLost()
+    throw new ApiError(`Could not load the sync sound (HTTP ${response.status})`, response.status)
+  }
+  return URL.createObjectURL(await response.blob())
+}
+
+/**
+ * Puts the motion's cameras in this order (recording uuids), the first being the reference camera. Only while the
+ * motion has no versions. Returns the motion.
+ */
+export async function setCameraOrder(motionUuid: string, recordings: string[]): Promise<ApiMotion> {
+  return djangoJson<ApiMotion>(`${BASE}${motionUuid}/camera-order/`, {
+    method: 'PUT',
+    body: JSON.stringify({ recordings }),
+  })
+}
+
+/** Deletes one of the user's motions with its renders; its recordings stay. Refused while a render waits or runs. */
+export async function deleteMotion(uuid: string): Promise<void> {
+  await djangoDelete(`${BASE}${uuid}/`)
+}
+
+/** Deletes one render (version) of a motion, whatever its result. Refused while it waits or runs. */
+export async function deleteVersion(motionUuid: string, number: number): Promise<void> {
+  await djangoDelete(`${BASE}${motionUuid}/versions/${number}/`)
+}
+
 /**
  * Renders the motion as a new version with the given pose model. Answers at once; the version's
  * status (queued, running, done or failed) says how the render is going.
  */
-export async function startRendering(motionUuid: string, poseModel: string): Promise<void> {
+export async function startRendering(
+  motionUuid: string,
+  poseModel: string,
+  settings?: RenderSettings,
+  /** the recordings, in camera order, the per-camera settings were filled for; the server refuses an older order */
+  cameras?: string[],
+): Promise<void> {
+  const sent = settings ? { ...settings, ...(cameras ? { cameras } : {}) } : null
   await djangoJson(`${BASE}${motionUuid}/versions/`, {
     method: 'POST',
-    body: JSON.stringify({ pose_model: poseModel }),
+    body: JSON.stringify(sent ? { pose_model: poseModel, settings: sent } : { pose_model: poseModel }),
   })
 }
 
@@ -302,6 +397,8 @@ export interface CheckNote {
 /** The video check's answer (POST /motions/<uuid>/check/, backend video_check.py). */
 export interface ApiVideoCheck {
   verdict: 'ok' | 'warnings' | 'problems'
+  /** what was listened for: the clap, or the played chirp */
+  signal: 'clap' | 'chirp'
   summary: string
   videos: {
     slot: number
@@ -313,6 +410,8 @@ export interface ApiVideoCheck {
     fps: number | null
     duration_s: number | null
     clap_s: number | null
+    /** the time is the one typed under More settings, not found from the sound */
+    typed?: boolean
     /** "iPhone 16 Pro Max, 25 mm lens", when the file says */
     lens: string | null
     notes: CheckNote[]
@@ -323,8 +422,18 @@ export interface ApiVideoCheck {
 }
 
 /** Checks the motion's videos before a render: sizes, frame rates, lengths, lens and clap. Takes seconds. */
-export async function checkVideos(motionUuid: string): Promise<ApiVideoCheck> {
-  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, { method: 'POST' })
+/**
+ * The video check, listening as the next render will: with the clap loudness, sync signal and typed clap times
+ * from "More settings" (SPEC-wave2.md item 3); the defaults when none are given.
+ */
+export async function checkVideos(
+  motionUuid: string,
+  settings?: Pick<RenderSettings, 'clap_loudness' | 'sync_signal' | 'clap_times'>,
+): Promise<ApiVideoCheck> {
+  return djangoJson<ApiVideoCheck>(`${BASE}${motionUuid}/check/`, {
+    method: 'POST',
+    body: JSON.stringify(settings ?? {}),
+  })
 }
 
 /** What one version's render printed so far, without server paths or tracebacks. */

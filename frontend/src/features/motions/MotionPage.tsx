@@ -1,22 +1,33 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useSettings } from '@/app/SettingsProvider'
 import { useStudio } from '@/app/StudioProvider'
+import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { AlertIcon, PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { isNotFound } from '@/lib/django'
 import {
   cancelRender,
+  deleteMotion,
+  deleteVersion,
   getMotion,
   getVersionResults,
   loadVersionBvh,
   MOTION_STATUS_LABEL,
+  listReusableCalibrations,
+  setCameraOrder,
   POSE_LABEL,
   startRendering,
   type ApiMotion,
   type ApiMotionRecording,
   type ApiVersionResults,
+  type ApiReusableCalibrations,
+  type ApiVideoCheck,
   type ExportFormat,
 } from '@/lib/motions'
+import { CompareVersions } from './CompareVersions'
+import { RenderSettingsForm } from './RenderSettingsForm'
+import { RenderSettingsSummary } from './RenderSettingsSummary'
+import { checkSettings, followCameras, formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
 import { LIMBS } from './limbs'
@@ -61,7 +72,10 @@ function waitingMessage(position: number) {
 export function MotionPage() {
   const { motionId } = useParams()
   const { settings } = useSettings()
-  const { refreshRecordings } = useStudio()
+  const { refreshRecordings, refreshMotions } = useStudio()
+  const navigate = useNavigate()
+  // which delete is waiting for its confirmation (SPEC-wave2.md item 1)
+  const [confirming, setConfirming] = useState<'version' | 'motion' | null>(null)
 
   const [detail, setDetail] = useState<ApiMotion | null>(null)
   // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
@@ -72,6 +86,14 @@ export function MotionPage() {
   const [performerFor, setPerformerFor] = useState<ApiMotionRecording | null>(null)
   // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
+  // "More settings" for the next render (SPEC-wave2.md item 3): from the last render's settings until edited
+  const [settingsForm, setSettingsForm] = useState<SettingsForm>(() => formFrom(null, []))
+  // the motion and the newest render the form was last filled from, and whether the user has edited it since
+  const settingsFor = useRef<{ motion: string; newest: string | null; edited: boolean } | null>(null)
+  // the video check's latest answer, for "Use the video check's times" and which cameras have lens data
+  const [checkResult, setCheckResult] = useState<ApiVideoCheck | null>(null)
+  // the cameras (recording ids in order) that answer is for
+  const [checkedOrder, setCheckedOrder] = useState<string[] | null>(null)
   // once a version exists, the motion's recordings are fixed
   const locked = (detail?.versions.length ?? 0) > 0
   const [recordingError, setRecordingError] = useState<string | null>(null)
@@ -158,6 +180,66 @@ export function MotionPage() {
       cancelled = true
     }
   }, [motionId, loadAttempt])
+
+  // the next render's settings start from the newest render's (done check 6), or the defaults, and are filled again
+  // when a newer render appears (a rerun) unless the user has edited them. When the cameras are moved, added or
+  // removed, each camera's boxes go with it and every other choice stays (fix plan items 1, 6 and 16)
+  const order = (detail?.recordings ?? []).map((r) => r.recording)
+  const orderKey = order.join(',')
+  const newestPipeline = [...(detail?.versions ?? [])].reverse().find((v) => v.source === 'pipeline') ?? null
+  useEffect(() => {
+    if (!detail) return
+    const was = settingsFor.current
+    const newest = newestPipeline?.uuid ?? null
+    if (!was || was.motion !== detail.uuid || (!was.edited && was.newest !== newest)) {
+      settingsFor.current = { motion: detail.uuid, newest, edited: false }
+      setSettingsForm(formFrom(newestPipeline?.settings ?? null, order))
+    } else {
+      settingsFor.current = { ...was, newest }
+      setSettingsForm((f) => followCameras(f, order))
+    }
+    // not on every poll: only when the motion, its cameras or its newest render change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.uuid, orderKey, newestPipeline?.uuid])
+  const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
+  // the calibrations a render of this motion can reuse (SPEC-wave2.md item 7); asked again when the cameras or the
+  // number of finished renders change. A choice no longer offered (its render deleted) goes back to a new one
+  const [calibrations, setCalibrations] = useState<ApiReusableCalibrations | null>(null)
+  const cameraKey = (detail?.recordings ?? []).map((r) => `${r.recording}:${r.camera_slot}`).join(',')
+  // finished renders (manual edits are not in the comparison)
+  const doneVersions = (detail?.versions ?? []).filter((v) => v.status === 'done' && v.source === 'pipeline')
+  const doneCount = doneVersions.length
+  // which renders are finished, so a delete plus a new render (same count) still reloads the comparison
+  const doneKey = doneVersions.map((v) => v.uuid).join(',')
+  useEffect(() => {
+    if (!motionId || !detail) return
+    let cancelled = false
+    // the previous list stays while this one loads, so a chosen calibration keeps its option on screen
+    listReusableCalibrations(motionId)
+      .then((list) => {
+        if (cancelled) return
+        setCalibrations(list)
+        setSettingsForm((f) =>
+          f.calibrationFrom && !list.calibrations.some((c) => c.uuid === f.calibrationFrom && c.usable)
+            ? { ...f, calibrationFrom: null }
+            : f,
+        )
+      })
+      .catch(() => {
+        if (cancelled) return
+        // nothing offered, and no choice kept that the list could not confirm (fix plan item 26)
+        setCalibrations({ calibrations: [], sizes_known: true })
+        setSettingsForm((f) => (f.calibrationFrom ? { ...f, calibrationFrom: null } : f))
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [motionId, detail?.uuid, cameraKey, doneKey, renderHeight?.height_m])
+  // the cameras the video check found iPhone lens data for (its answer is dropped when the cameras change)
+  const hasLens = checkResult && checkResult.videos.length === order.length ? checkResult.videos.map((v) => Boolean(v.lens)) : []
+  const settingsCheck = toRequest(settingsForm, cameraNames, hasLens)
+  const forCheck = checkSettings(settingsForm, settingsCheck)
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
@@ -354,7 +436,12 @@ export function MotionPage() {
           return
         }
       }
-      await startRendering(motionId, poseModel)
+      if (!settingsCheck.ok) {
+        setRenderError(settingsCheck.problems.join(' '))
+        return
+      }
+      // with the camera order the boxes were filled for, so a start for an older order is refused (fix plan item 1)
+      await startRendering(motionId, poseModel, settingsCheck.settings, settingsForm.cameras)
       // switched to another motion while the request was out: the render has started, but the page
       // now belongs to the other motion, so nothing here is touched
       if (motionId !== openMotion.current) return
@@ -366,6 +453,85 @@ export function MotionPage() {
       }
     } finally {
       // after a switch, `rendering` belongs to the other motion (cleared on the switch, maybe set again)
+      if (motionId === openMotion.current) setRendering(false)
+    }
+  }
+  // camera order while the motion has no versions (SPEC-wave2.md item 5): moves one camera up or down, the first
+  // being the reference camera. Focus stays on the same button of the camera that moved
+  const [ordering, setOrdering] = useState(false)
+  // the button to focus once the moved camera's row is back on the page and enabled: [recording, direction]
+  const focusAfterMove = useRef<[string, 'up' | 'down'] | null>(null)
+  useEffect(() => {
+    if (ordering || !focusAfterMove.current) return
+    const [recording, direction] = focusAfterMove.current
+    focusAfterMove.current = null
+    const same = document.getElementById(`cam-${recording}-${direction}`) as HTMLButtonElement | null
+    const other = document.getElementById(`cam-${recording}-${direction === 'up' ? 'down' : 'up'}`) as HTMLButtonElement | null
+    // at the top or bottom the same arrow is off, so the other one takes focus
+    ;(same && !same.disabled ? same : other)?.focus()
+  }, [ordering, detail])
+  async function moveCamera(index: number, by: -1 | 1) {
+    if (!motionId || !detail) return
+    const order = detail.recordings.map((r) => r.recording)
+    const to = index + by
+    if (to < 0 || to >= order.length) return
+    const moved = order[index]
+    ;[order[index], order[to]] = [order[to], order[index]]
+    setOrdering(true)
+    setRecordingError(null)
+    try {
+      const fresh = await setCameraOrder(motionId, order)
+      if (motionId !== openMotion.current) return
+      reloadSeq.current += 1
+      setDetail(fresh)
+      setCheckResult(null)
+      focusAfterMove.current = [moved, by < 0 ? 'up' : 'down']
+    } catch (err) {
+      if (motionId === openMotion.current) {
+        setRecordingError(err instanceof Error ? err.message : 'Could not change the order.')
+        // focus stays on the arrow that was pressed once it is enabled again
+        focusAfterMove.current = [moved, by < 0 ? 'up' : 'down']
+      }
+    } finally {
+      setOrdering(false)
+    }
+  }
+
+  // "Rerun with <the other smoother>" on a finished render (SPEC-wave2.md item 4): a new render with the same pose
+  // model and settings but the other smoother
+  async function onRerunOtherSmoother() {
+    if (!motionId || !current) return
+    const source = current
+    const settings = rerunSettings(source.settings)
+    // a reused calibration whose render has been deleted can't be reused again (fix plan item 26)
+    if (settings.calibration_from) {
+      const listed = calibrations?.calibrations.find((c) => c.uuid === settings.calibration_from)
+      const problem = !calibrations
+        ? 'The calibrations are still loading. Try again in a moment.'
+        : !listed
+          ? 'This render reused the calibration of a render that is no longer there (or no longer fits these cameras). Choose a calibration under "More settings" and start rendering there.'
+          : !listed.usable
+            ? `This render's calibration can't be reused now: ${listed.why_not}. Choose another under "More settings" and start rendering there.`
+            : null
+      if (problem) {
+        setRenderError(problem)
+        showProcessing()
+        return
+      }
+    }
+    setRendering(true)
+    setRenderError(null)
+    try {
+      await startRendering(motionId, source.pose_model, settings)
+      if (motionId !== openMotion.current) return
+      setSelectedVersion(null)
+      await reloadDetail('user')
+    } catch (err) {
+      if (motionId === openMotion.current) {
+        setRenderError(err instanceof Error ? err.message : 'Could not start the render.')
+        showProcessing()
+      }
+    } finally {
       if (motionId === openMotion.current) setRendering(false)
     }
   }
@@ -455,6 +621,17 @@ export function MotionPage() {
           onSelect={setSelectedVersion}
           onNewVersion={showProcessing}
         />
+        {/* any render that is not waiting or running can go (SPEC-wave2.md item 1) */}
+        {current && current.status !== 'queued' && current.status !== 'running' && (
+          <button
+            type="button"
+            className="btn btn--danger btn--sm"
+            style={{ marginLeft: 8 }}
+            onClick={() => setConfirming('version')}
+          >
+            Delete v{current.number}
+          </button>
+        )}
       </div>
 
       <div className="ws">
@@ -468,14 +645,42 @@ export function MotionPage() {
               {detail.recording_count === 1 ? 'recording' : 'recordings'}
             </p>
             <div className="takelist">
-              {detail.recordings.map((r) => (
-                <div key={r.uuid} className="takelist__row">
-                  <p className="takelist__specs">
-                    Cam {r.camera_slot + 1} · {cameraSpec(r)}
-                  </p>
-                  <p className="takelist__name">
-                    <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
-                  </p>
+              {detail.recordings.map((r, i) => (
+                <div key={r.uuid} className="takelist__row takelist__row--order">
+                  <div className="takelist__text">
+                    <p className="takelist__specs">
+                      Cam {r.camera_slot + 1}
+                      {i === 0 && detail.recordings.length > 1 ? ' · reference camera' : ''} · {cameraSpec(r)}
+                    </p>
+                    <p className="takelist__name">
+                      <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                    </p>
+                  </div>
+                  {/* the order is locked with the recordings once a version exists */}
+                  {!locked && detail.recordings.length > 1 && (
+                    <div className="takelist__move">
+                      <button
+                        type="button"
+                        id={`cam-${r.recording}-up`}
+                        className="takelist__action"
+                        disabled={i === 0 || ordering}
+                        aria-label={`Move Cam ${r.camera_slot + 1} up${i === 1 ? ', making it the reference camera' : ''}`}
+                        onClick={() => void moveCamera(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        id={`cam-${r.recording}-down`}
+                        className="takelist__action"
+                        disabled={i === detail.recordings.length - 1 || ordering}
+                        aria-label={`Move Cam ${r.camera_slot + 1} down`}
+                        onClick={() => void moveCamera(i, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -503,16 +708,29 @@ export function MotionPage() {
             >
               Choose recordings
             </button>
-            {locked && (
+            {locked ? (
               <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                Locked: this motion has versions, so its recordings can no longer change.
+                Locked while this motion has versions: delete its versions to change its recordings or their order.
               </p>
+            ) : (
+              detail.recordings.length > 1 && (
+                <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
+                  The first camera is the reference: the others are placed relative to it. Use the arrows to change the
+                  order.
+                </p>
+              )
             )}
             {motionId && (
               <VideoCheck
                 motionId={motionId}
                 recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
                 count={detail.recordings.length}
+                settings={forCheck.settings}
+                partial={forCheck.partial}
+                onResult={(result) => {
+                  setCheckResult(result)
+                  setCheckedOrder(result ? order : null)
+                }}
               />
             )}
           </section>
@@ -576,7 +794,31 @@ export function MotionPage() {
                       ))}
                     </select>
                   </label>
-                  <button type="button" className="btn btn--primary" disabled={!canRender} onClick={onStartRendering}>
+                  <RenderSettingsForm
+                    form={settingsForm}
+                    onChange={(next) => {
+                      if (settingsFor.current) settingsFor.current = { ...settingsFor.current, edited: true }
+                      setSettingsForm(next)
+                    }}
+                    cameraNames={cameraNames}
+                    check={checkResult}
+                    checkedCameras={checkResult ? checkedOrder : null}
+                    hasLens={hasLens}
+                    calibrations={calibrations}
+                  />
+                  {!settingsCheck.ok && (
+                    <ul role="alert" style={{ color: 'var(--pink)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
+                      {settingsCheck.problems.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={!canRender || !settingsCheck.ok}
+                    onClick={onStartRendering}
+                  >
                     {rendering ? 'Starting…' : 'Start rendering'}
                   </button>
                   {(detail.recordings.length < 2) && (
@@ -605,6 +847,22 @@ export function MotionPage() {
               </>
             </div>
           </section>
+
+          <section>
+            <button
+              type="button"
+              className="btn btn--danger btn--sm"
+              disabled={busy}
+              onClick={() => setConfirming('motion')}
+            >
+              Delete motion
+            </button>
+            {busy && (
+              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 8 }}>
+                A render is waiting or running. Cancel it first to delete the motion.
+              </p>
+            )}
+          </section>
         </aside>
 
         {showResults && motionId && currentNumber !== undefined ? (
@@ -622,6 +880,15 @@ export function MotionPage() {
             }}
             retryingResults={retryingResults}
             mainClassName="ws__center results__inpage"
+            above={
+              <CompareVersions
+                motionId={motionId}
+                doneCount={doneCount}
+                doneKey={doneKey}
+                currentUuid={current?.uuid ?? null}
+                onSelect={setSelectedVersion}
+              />
+            }
             notice={
               current?.cancel_requested
                 ? 'Cancel arrived after this render had finished, so its result is kept.'
@@ -641,6 +908,16 @@ export function MotionPage() {
                     latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
                     format={exportFormat}
                     onFormatChange={setExportFormat}
+                  />
+                )}
+                {current && (
+                  <RenderSettingsSummary
+                    version={current}
+                    cameraNames={cameraNames}
+                    onRerun={() => void onRerunOtherSmoother()}
+                    currentHeight={renderHeight?.height_m ?? null}
+                    rerunDisabled={busy || lost}
+                    rerunning={rendering}
                   />
                 )}
               </>
@@ -751,6 +1028,54 @@ export function MotionPage() {
 
       {/* the run's log, closed until opened (desktop port SPEC done check 6) */}
       {motionId && <LogPanel motionId={motionId} version={current} />}
+
+      {confirming === 'version' && current && motionId && (
+        <ConfirmDeleteDialog
+          title={`Delete version ${current.number}?`}
+          confirmLabel={`Delete v${current.number}`}
+          onClose={() => setConfirming(null)}
+          onConfirm={async () => {
+            await deleteVersion(motionId, current.number)
+            setConfirming(null)
+            setSelectedVersion(null)
+            await reloadDetail('user')
+            // the Delete button may be gone with the version; focus goes to the version picker (fix plan item 18)
+            requestAnimationFrame(() => (document.querySelector('.version__link') as HTMLElement | null)?.focus())
+            // the motion cards show the motion's status
+            void refreshMotions()
+          }}
+        >
+          <p>
+            Version {current.number} ({current.status === 'done' ? 'finished' : current.status}) and all its results
+            go: the 3D motion, its quality data and its log. This can't be undone.
+          </p>
+          {versions.length === 1 && (
+            <p style={{ marginTop: 8 }}>It is this motion's only version, so its recordings can be changed again afterwards.</p>
+          )}
+        </ConfirmDeleteDialog>
+      )}
+
+      {confirming === 'motion' && motionId && (
+        <ConfirmDeleteDialog
+          title={`Delete the motion "${detail.name}"?`}
+          confirmLabel="Delete motion"
+          onClose={() => setConfirming(null)}
+          onConfirm={async () => {
+            await deleteMotion(motionId)
+            void refreshMotions()
+            // the recording cards say which motions each recording is in
+            void refreshRecordings()
+            navigate(detail.projects[0] ? `/projects/${detail.projects[0].uuid}` : '/motions', { replace: true })
+          }}
+        >
+          <p>
+            {versions.length === 0
+              ? 'The motion goes (it has no versions yet).'
+              : `The motion and its ${versions.length === 1 ? 'version' : `${versions.length} versions`} go.`}{' '}
+            Its recordings stay in Recordings. This can't be undone.
+          </p>
+        </ConfirmDeleteDialog>
+      )}
 
       {performerFor && (
         <PerformerDialog

@@ -630,18 +630,79 @@ def _run_pipeline(version, folder: Path, log) -> None:
     # imported here: the pipeline pulls in mediapipe, which only a render needs
     from mocap_pipeline.run_pipeline import run
 
+    from .render_settings import normalised, run_kwargs
+
     videos = _video_paths(version)
+    # a reused calibration (More settings, SPEC-wave2.md item 7): the earlier render's stored calibration is written
+    # where the pipeline looks for one, and the pipeline uses it instead of making its own
+    reuse = _reused_calibration(version, folder)
 
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        if reuse:
+            print(f"Reusing the calibration of {reuse}. The cameras must not have moved since that take.")
+        typed = normalised(version.settings)["clap_times"]
+        if typed:
+            # done check 5: the log says the times were given (the pipeline's own line reads the same either way)
+            sound = "Chirp" if normalised(version.settings)["sync_signal"] == "chirp" else "Clap"
+            print(f"{sound} times typed under More settings, so the sound is not searched: "
+                  + ", ".join(f"Cam {i + 1} {t:.2f} s" for i, t in enumerate(typed)))
         run(
             video_paths=videos,
             out_path=str(folder / "out3d.json"),
             performer_height_m=version.height_m,
             calibration_path=str(folder / "calibration.json"),
-            recalibrate=True,
+            recalibrate=not reuse,
             detector=version.pose_model,
             bvh=True,
+            # what "More settings" changed; nothing for a render with the defaults (render_settings.py)
+            **run_kwargs(version.settings),
         )
+
+
+def _camera_ids(video_paths: list[str]) -> list[str]:
+    """
+    The pipeline's camera id per video (mocap_pipeline/run_pipeline.py camera_ids_for; change both together): the file
+    stem, prefixed with camN_ when two videos share one. Copied, not imported: run_pipeline pulls in mediapipe.
+    """
+    stems = [Path(v).stem for v in video_paths]
+    if len(set(stems)) < len(stems):
+        return [f"cam{c}_{s}" for c, s in enumerate(stems)]
+    return stems
+
+
+def _reused_calibration(version, folder: Path) -> str | None:
+    """
+    Writes the calibration chosen under "More settings" into the render's folder and returns its render's name, or
+    None when the render makes its own. The choice was checked when the render was started; a source deleted since
+    fails the render with what to do.
+    """
+    from .render_settings import normalised
+
+    settings = normalised(version.settings)
+    chosen = settings["calibration_from"]
+    if not chosen:
+        return None
+    source = (
+        type(version).objects.filter(uuid=chosen, motion__owner=version.motion.owner).values_list("calibration", flat=True).first()
+    )
+    if not source:
+        raise SystemExit(
+            "The render whose calibration was chosen has been deleted. Choose another calibration under "
+            '"More settings", or make a new one, and render again.'
+        )
+    # named after this render's videos, in camera order (the pipeline names cameras by file stem), so the 2D view and
+    # the camera labels find this render's files (fix plan item 3); the geometry is unchanged
+    ids = _camera_ids(_video_paths(version))
+    calibration = dict(source)
+    cameras = list(calibration.get("cameras") or [])
+    if len(cameras) == len(ids):
+        errors = calibration.get("reprojection_error_px")
+        old = [c.get("camera_id") for c in cameras]
+        calibration["cameras"] = [{**c, "camera_id": new} for c, new in zip(cameras, ids)]
+        if isinstance(errors, dict):
+            calibration["reprojection_error_px"] = {new: errors[o] for o, new in zip(old, ids) if o in errors}
+    (folder / "calibration.json").write_text(json.dumps(calibration))
+    return settings["calibration_from_label"] or "an earlier render"
 
 
 def _keep_outputs(version, folder: Path) -> None:
@@ -981,7 +1042,8 @@ def _traceback_starts(line: str) -> bool:
 def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = LOG_TAIL_LINES,
              window: int | None = None) -> list[str]:
     """
-    The last lines the pipeline printed, for a failed version's details on the web. Python tracebacks are
+    The last lines the pipeline printed, for a failed version's details on the web, with its command-line advice
+    in website words (website_words.py). Python tracebacks are
     left out (they show the server's code and folders, and stay in the full log on the server); the error
     line that ends each one is kept, since it names the failure. A line rewritten with "\\r" (a progress
     counter) counts once, as a terminal shows it. Paths are removed as in remove_paths, and each line is cut
@@ -1019,7 +1081,10 @@ def log_tail(log: str, replacements: dict[str, str] | None = None, limit: int = 
             kept.append(line.rstrip())
 
     kept = kept[-limit:] if limit > 0 else []
-    return [cap(remove_paths(line, replacements), LINE_LIMIT, " … (line cut short)") for line in kept]
+    # the pipeline's command-line advice in website words (website_words.py)
+    from .website_words import website_words
+
+    return [cap(website_words(remove_paths(line, replacements)), LINE_LIMIT, " … (line cut short)") for line in kept]
 
 
 # the log panel (desktop port SPEC done check 6) reads this much of a log at most, from the end, and shows at
@@ -1063,8 +1128,22 @@ def _finish(version, status: str, error: str = "") -> None:
     version.finished_at = timezone.now()
     # Unconditional on purpose: the render's own result is final, even over a "failed" that
     # fail_stale_renders wrote while it seemed dead. A render that resumes after the machine
-    # slept can still end as done.
-    version.save()
+    # slept can still end as done. But only onto its own row: if the user deleted the render
+    # meanwhile (it showed as failed), a plain save would insert it again (fix plan item 9), so the
+    # result is dropped with the files it wrote
+    from django.db import DatabaseError, transaction
+
+    try:
+        # its own savepoint, so a refused update leaves the connection usable for the clean-up below
+        with transaction.atomic():
+            version.save(force_update=True)
+    except DatabaseError:
+        if type(version).objects.filter(pk=version.pk).exists():
+            raise
+        from . import points_files, quality_files
+
+        quality_files.delete(version)
+        points_files.delete(version)
 
 
 def _save_failure(version_pk: int, version, error: str, log: str | None = None, fresh: bool = True) -> None:

@@ -780,3 +780,81 @@
   margin: 6px 0 0;
   padding-left: 18px;
 }
+
+/* marks under the quality timeline (marks.ts, SPEC-wave2.md item 9) */
+.qtimeline__marks {
+  position: relative;
+  height: 10px;
+  margin-top: 2px;
+}
+.qtimeline__mark {
+  position: absolute;
+  top: 0;
+  height: 10px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.qtimeline__mark--lost,
+.qtimeline__swatch--lost {
+  background: #d55e00;
+}
+.qtimeline__mark--camera,
+.qtimeline__swatch--camera {
+  background: var(--purple);
+}
+.qtimeline__mark--camera {
+  top: 5px;
+  height: 5px;
+}
+.qtimeline__marklist ul[hidden] {
+  display: none;
+}
+.qtimeline__marklist ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.qtimeline__marktoggle {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+.qtimeline__markitem {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-left: 4px solid transparent;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--ink);
+  cursor: pointer;
+}
+.qtimeline__markitem:hover {
+  background: var(--surface-2);
+}
+.qtimeline__markitem--lost {
+  border-left-color: #d55e00;
+}
+.qtimeline__markitem--camera {
+  border-left-color: var(--purple);
+}
+.ctile--picked {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.ctile__picked {
+  font-weight: 400;
+  color: var(--ink-2);
+}

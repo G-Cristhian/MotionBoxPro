@@ -13,3 +13,13 @@ class ProjectListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         return Project.objects.filter(owner=self.request.user)
+
+
+class ProjectDetailView(generics.DestroyAPIView):
+    """DELETE one of the logged-in user's projects. Its motions stay; they are only taken out of it."""
+
+    permission_classes = [IsAuthenticated]
+    lookup_field = "uuid"
+
+    def get_queryset(self):
+        return Project.objects.filter(owner=self.request.user)

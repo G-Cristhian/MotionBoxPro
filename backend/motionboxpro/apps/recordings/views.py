@@ -3,6 +3,7 @@ import re
 from urllib.parse import quote
 
 from django.conf import settings
+from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse, StreamingHttpResponse
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
@@ -87,10 +88,39 @@ class RecordingListCreateView(WithMotionsMixin, generics.ListCreateAPIView):
 
 
 class RecordingDetailView(WithMotionsMixin, generics.RetrieveUpdateDestroyAPIView):
-    """GET, PATCH (name, lens settings, performer) and DELETE for one of the logged-in user's recordings."""
+    """
+    GET, PATCH (name, lens settings, performer) and DELETE for one of the logged-in user's recordings. DELETE
+    also removes its video and preview from storage, which frees the plan's space, and takes it out of the
+    motions that use it. Refused (409), naming them, while a motion with renders uses it: those renders were
+    made from this video and the motion's recordings are locked (SPEC-wave2.md item 1).
+    """
 
     serializer_class = RecordingSerializer
     lookup_field = "uuid"
+
+    def destroy(self, request, *args, **kwargs):
+        # imported here: the motions app imports this one
+        from motionboxpro.apps.motions.views import Conflict, lock_user
+
+        with transaction.atomic():
+            lock_user(request.user)
+            recording = self.get_object()
+            rendered = sorted(
+                {link.motion.name or "Untitled motion" for link in recording.motion_links.all() if link.motion.versions.exists()}
+            )
+            if rendered:
+                names = ", ".join(f'"{name}"' for name in rendered)
+                raise Conflict(
+                    f"This recording is used by {names}, which {'has' if len(rendered) == 1 else 'have'} renders. "
+                    "Delete those renders (or the motion) first."
+                )
+            files = [f for f in (recording.video, recording.thumbnail) if f]
+            recording.delete()
+            # the files go only once the delete is committed, so a rolled-back delete keeps them
+            for f in files:
+                transaction.on_commit(lambda f=f: f.storage.delete(f.name))
+
+        return HttpResponse(status=204)
 
 
 class RecordingVideoView(OwnRecordingsMixin, generics.GenericAPIView):
