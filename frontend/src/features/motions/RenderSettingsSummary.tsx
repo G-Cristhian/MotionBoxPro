@@ -10,12 +10,15 @@ import './renderPanels.css'
 export function RenderSettingsSummary({
   version,
   cameraNames,
+  currentHeight = null,
   onRerun,
   rerunDisabled = false,
   rerunning = false,
 }: {
   version: ApiMotionVersion
   cameraNames: string[]
+  /** the height the next render would use, m; the rerun says so when it differs from this render's */
+  currentHeight?: number | null
   /** starts the rerun; left out where a rerun can't start */
   onRerun?: () => void
   /** a render of the motion is already waiting or running */
@@ -25,6 +28,9 @@ export function RenderSettingsSummary({
   if (version.source !== 'pipeline') return null
   const settings = normalise(version.settings)
   const lines = describe(settings, cameraNames)
+  if (version.height_m !== null) lines.push(`Performer height: ${version.height_m.toFixed(2)} m`)
+  const heightChanged =
+    currentHeight !== null && version.height_m !== null && Math.abs(currentHeight - version.height_m) > 0.005
   const other = SMOOTHER_LABEL[otherSmoother(settings.smoother)]
 
   return (
@@ -46,6 +52,11 @@ export function RenderSettingsSummary({
           >
             {rerunning ? 'Starting…' : `Rerun with ${other}`}
           </button>
+          {heightChanged && (
+            <p className="rsettings__hint">
+              The rerun uses the height set now, {currentHeight?.toFixed(2)} m, not this render's {version.height_m?.toFixed(2)} m.
+            </p>
+          )}
           {rerunDisabled && (
             <p className="rsettings__hint">A render of this motion is waiting or running; rerun once it has finished.</p>
           )}

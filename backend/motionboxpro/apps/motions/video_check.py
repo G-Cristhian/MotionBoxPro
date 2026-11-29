@@ -84,7 +84,8 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
         notes = []
         entry = {"slot": slot, "name": name or v["name"], "file": v["name"], "readable": v["readable"],
                  "width": v.get("width"), "height": v.get("height"), "fps": v.get("fps"),
-                 "duration_s": v.get("duration_s"), "clap_s": v.get("clap_s"), "lens": None, "notes": notes}
+                 "duration_s": v.get("duration_s"), "clap_s": v.get("clap_s"), "typed": bool(v.get("typed")),
+                 "lens": None, "notes": notes}
         videos.append(entry)
         if not v["readable"]:
             notes.append(_note(PROBLEM, "This video's picture can't be read on the server (the file may be damaged or "

@@ -27,7 +27,7 @@ import {
 import { CompareVersions } from './CompareVersions'
 import { RenderSettingsForm } from './RenderSettingsForm'
 import { RenderSettingsSummary } from './RenderSettingsSummary'
-import { formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
+import { checkSettings, followCameras, formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
 import { LIMBS } from './limbs'
@@ -87,9 +87,9 @@ export function MotionPage() {
   // the pose model the next render uses
   const [poseModel, setPoseModel] = useState('mediapipe')
   // "More settings" for the next render (SPEC-wave2.md item 3): from the last render's settings until edited
-  const [settingsForm, setSettingsForm] = useState<SettingsForm>(() => formFrom(null, 0))
-  // the key of the motion and camera count the form was last filled for; an edit sets it to 'edited'
-  const settingsFor = useRef('')
+  const [settingsForm, setSettingsForm] = useState<SettingsForm>(() => formFrom(null, []))
+  // the motion and the newest render the form was last filled from, and whether the user has edited it since
+  const settingsFor = useRef<{ motion: string; newest: string | null; edited: boolean } | null>(null)
   // the video check's latest answer, for "Use the video check's times" and which cameras have lens data
   const [checkResult, setCheckResult] = useState<ApiVideoCheck | null>(null)
   // once a version exists, the motion's recordings are fixed
@@ -179,18 +179,26 @@ export function MotionPage() {
     }
   }, [motionId, loadAttempt])
 
-  // the next render's settings start from the last render's (done check 6), or the defaults; once edited they stay
-  const cameraCount = detail?.recordings.length ?? 0
-  const lastSettings = [...(detail?.versions ?? [])].reverse().find((v) => v.source === 'pipeline')?.settings ?? null
+  // the next render's settings start from the newest render's (done check 6), or the defaults, and are filled again
+  // when a newer render appears (a rerun) unless the user has edited them. When the cameras are moved, added or
+  // removed, each camera's boxes go with it and every other choice stays (fix plan items 1, 6 and 16)
+  const order = (detail?.recordings ?? []).map((r) => r.recording)
+  const orderKey = order.join(',')
+  const newestPipeline = [...(detail?.versions ?? [])].reverse().find((v) => v.source === 'pipeline') ?? null
   useEffect(() => {
     if (!detail) return
-    const key = `${detail.uuid}:${cameraCount}`
-    if (settingsFor.current === key || settingsFor.current === `edited:${key}`) return
-    settingsFor.current = key
-    setSettingsForm(formFrom(lastSettings, cameraCount))
-    // only when the motion or its camera count changes, not on every poll
+    const was = settingsFor.current
+    const newest = newestPipeline?.uuid ?? null
+    if (!was || was.motion !== detail.uuid || (!was.edited && was.newest !== newest)) {
+      settingsFor.current = { motion: detail.uuid, newest, edited: false }
+      setSettingsForm(formFrom(newestPipeline?.settings ?? null, order))
+    } else {
+      settingsFor.current = { ...was, newest }
+      setSettingsForm((f) => followCameras(f, order))
+    }
+    // not on every poll: only when the motion, its cameras or its newest render change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail?.uuid, cameraCount])
+  }, [detail?.uuid, orderKey, newestPipeline?.uuid])
   const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
   // the calibrations a render of this motion can reuse (SPEC-wave2.md item 7); asked again when the cameras or the
   // number of finished renders change. A choice no longer offered (its render deleted) goes back to a new one
@@ -217,7 +225,10 @@ export function MotionPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motionId, detail?.uuid, cameraKey, doneCount])
-  const settingsCheck = toRequest(settingsForm, cameraNames)
+  // the cameras the video check found iPhone lens data for (its answer is dropped when the cameras change)
+  const hasLens = checkResult && checkResult.videos.length === order.length ? checkResult.videos.map((v) => Boolean(v.lens)) : []
+  const settingsCheck = toRequest(settingsForm, cameraNames, hasLens)
+  const forCheck = checkSettings(settingsForm, settingsCheck)
 
   // reloads the motion after it changes; the page stays up meanwhile. Only the newest reload's answer is
   // applied, so an older reload never overwrites a newer one. A background poll fails silently; a user
@@ -418,7 +429,8 @@ export function MotionPage() {
         setRenderError(settingsCheck.problems.join(' '))
         return
       }
-      await startRendering(motionId, poseModel, settingsCheck.settings)
+      // with the camera order the boxes were filled for, so a start for an older order is refused (fix plan item 1)
+      await startRendering(motionId, poseModel, settingsCheck.settings, settingsForm.cameras)
       // switched to another motion while the request was out: the render has started, but the page
       // now belongs to the other motion, so nothing here is touched
       if (motionId !== openMotion.current) return
@@ -475,10 +487,19 @@ export function MotionPage() {
   async function onRerunOtherSmoother() {
     if (!motionId || !current) return
     const source = current
+    const settings = rerunSettings(source.settings)
+    // a reused calibration whose render has been deleted can't be reused again (fix plan item 26)
+    if (settings.calibration_from && !(calibrations ?? []).some((c) => c.uuid === settings.calibration_from)) {
+      setRenderError(
+        'This render reused the calibration of a render that is no longer there. Choose a calibration under "More settings" and start rendering there.',
+      )
+      showProcessing()
+      return
+    }
     setRendering(true)
     setRenderError(null)
     try {
-      await startRendering(motionId, source.pose_model, rerunSettings(source.settings))
+      await startRendering(motionId, source.pose_model, settings)
       if (motionId !== openMotion.current) return
       setSelectedVersion(null)
       await reloadDetail('user')
@@ -681,7 +702,8 @@ export function MotionPage() {
                 motionId={motionId}
                 recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
                 count={detail.recordings.length}
-                settings={settingsCheck.ok ? settingsCheck.settings : null}
+                settings={forCheck.settings}
+                partial={forCheck.partial}
                 onResult={setCheckResult}
               />
             )}
@@ -749,11 +771,13 @@ export function MotionPage() {
                   <RenderSettingsForm
                     form={settingsForm}
                     onChange={(next) => {
-                      settingsFor.current = `edited:${detail.uuid}:${cameraCount}`
+                      if (settingsFor.current) settingsFor.current = { ...settingsFor.current, edited: true }
                       setSettingsForm(next)
                     }}
                     cameraNames={cameraNames}
                     check={checkResult}
+                    checkedCameras={checkResult ? order : null}
+                    hasLens={hasLens}
                     calibrations={calibrations}
                   />
                   {!settingsCheck.ok && (
@@ -864,7 +888,8 @@ export function MotionPage() {
                     version={current}
                     cameraNames={cameraNames}
                     onRerun={() => void onRerunOtherSmoother()}
-                    rerunDisabled={busy}
+                    currentHeight={renderHeight?.height_m ?? null}
+                    rerunDisabled={busy || lost}
                     rerunning={rendering}
                   />
                 )}

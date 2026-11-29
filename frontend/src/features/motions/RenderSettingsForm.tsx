@@ -7,6 +7,7 @@ import {
   MIN_FOV_DEG,
   SMOOTHER_LABEL,
   SYNC_LABEL,
+  checkTimesFor,
   type SettingsForm,
   type Smoother,
   type SyncSignal,
@@ -26,6 +27,8 @@ export function RenderSettingsForm({
   onChange,
   cameraNames,
   check,
+  checkedCameras,
+  hasLens: lensFlags,
   calibrations,
   disabled = false,
 }: {
@@ -34,6 +37,10 @@ export function RenderSettingsForm({
   /** "Cam 1", "Cam 2", in camera order */
   cameraNames: string[]
   check: ApiVideoCheck | null
+  /** the cameras (recording ids in order) the check's answer is for; null without one */
+  checkedCameras: string[] | null
+  /** per camera, true when the check found iPhone lens data (its field of view box is left out) */
+  hasLens: boolean[]
   /** the calibrations this motion can reuse (SPEC-wave2.md item 7); null while they load or could not be loaded */
   calibrations: ApiReusableCalibration[] | null
   disabled?: boolean
@@ -44,14 +51,11 @@ export function RenderSettingsForm({
   const set = (patch: Partial<SettingsForm>) => onChange({ ...form, ...patch })
   const setBox = (key: 'clapTimes' | 'fov', i: number, value: string) =>
     set({ [key]: form[key].map((v, j) => (j === i ? value : v)) } as Partial<SettingsForm>)
-  // the check's times, when it found one for every camera of this motion
-  const found =
-    check && check.videos.length === cameraNames.length && check.videos.every((v) => v.clap_s !== null)
-      ? check.videos.map((v) => (v.clap_s as number).toFixed(2))
-      : null
+  // the check's times, when it listened for this signal and found one from the sound in every camera (fix plan item 7)
+  const found = checkTimesFor(check, form, checkedCameras)
   const anyTyped = form.clapTimes.some((t) => t.trim() !== '')
   // a camera the check found iPhone lens data for uses it, so it needs no field of view
-  const hasLens = (i: number) => Boolean(check && check.videos.length === cameraNames.length && check.videos[i]?.lens)
+  const hasLens = (i: number) => Boolean(lensFlags[i])
 
   return (
     <div className="rsettings">
@@ -145,7 +149,7 @@ export function RenderSettingsForm({
                 type="button"
                 className="btn btn--ghost btn--sm"
                 disabled={disabled || !found}
-                title={found ? undefined : `Run "Check videos" first; it fills these with the ${sound} it finds in each video`}
+                title={found ? undefined : `Run "Check videos" listening for the ${sound}, with these boxes empty; it fills them with the ${sound} it finds in each video`}
                 onClick={() => found && set({ clapTimes: found })}
               >
                 Use the video check's times
@@ -198,8 +202,9 @@ export function RenderSettingsForm({
           <fieldset className="rsettings__group">
             <legend className="field__label">Field of view (degrees)</legend>
             <p className="rsettings__hint">
-              Only for cameras without iPhone lens data; empty uses {DEFAULT_FOV_DEG}°. From {MIN_FOV_DEG} to{' '}
-              {MAX_FOV_DEG}.{check ? '' : ' "Check videos" tells which cameras have lens data.'}
+              {form.calibrationFrom
+                ? 'Not used while a calibration is reused: the lenses come with it.'
+                : `Only for cameras without iPhone lens data; empty uses ${DEFAULT_FOV_DEG}°. From ${MIN_FOV_DEG} to ${MAX_FOV_DEG}.${check ? '' : ' "Check videos" tells which cameras have lens data.'}`}
             </p>
             <div className="rsettings__boxes">
               {cameraNames.map((name, i) =>
@@ -215,7 +220,7 @@ export function RenderSettingsForm({
                       inputMode="decimal"
                       value={form.fov[i] ?? ''}
                       placeholder={String(DEFAULT_FOV_DEG)}
-                      disabled={disabled}
+                      disabled={disabled || Boolean(form.calibrationFrom)}
                       onChange={(e) => setBox('fov', i, e.target.value)}
                     />
                   </label>

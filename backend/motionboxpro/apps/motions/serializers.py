@@ -169,6 +169,8 @@ class MotionSerializer(serializers.ModelSerializer):
                     "pose_model": v.pose_model,
                     # what "More settings" chose (render_settings.py); the defaults for older renders
                     "settings": normalised(v.settings),
+                    # the performer height the render used (fix plan item 8: a rerun uses the current one)
+                    "height_m": v.height_m,
                     "status": v.status,
                     # how far a render has got, live while it runs and kept after (rendering._beat)
                     "stage": v.stage,

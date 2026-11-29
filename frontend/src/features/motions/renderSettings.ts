@@ -43,11 +43,16 @@ export const MIN_FOV_DEG = 30
 export const MAX_FOV_DEG = 120
 export const MAX_CLAP_TIME_S = 600
 
-/** What the form holds: the choices, and the per-camera boxes as typed ('' = empty). */
+/**
+ * What the form holds: the choices, and the per-camera boxes as typed ('' = empty). `cameras` names the
+ * recording each box belongs to, in camera order, so the boxes move with their camera when the cameras are
+ * reordered or changed (followCameras; fix plan item 1).
+ */
 export interface SettingsForm {
   smoother: Smoother
   clapLoudness: number
   syncSignal: SyncSignal
+  cameras: string[]
   clapTimes: string[]
   fov: string[]
   calibrationFrom: string | null
@@ -75,16 +80,44 @@ function boxes(values: (number | null)[] | null, cameras: number): string[] {
   return values.map((v) => (v === null || v === undefined ? '' : String(v)))
 }
 
-/** The form for the next render, starting from a render's settings (the last one's) or the defaults. */
-export function formFrom(settings: RenderSettings | null, cameras: number): SettingsForm {
+/**
+ * The form for the next render, starting from a render's settings (the last one's) or the defaults, for the
+ * cameras `cameras` (recording ids in camera order; a render's per-camera values are in the order its motion
+ * had then, which is locked while it has renders). A reused calibration is not carried over: each render chooses
+ * that again (fix plan item 4).
+ */
+export function formFrom(settings: RenderSettings | null, cameras: string[]): SettingsForm {
   const s = normalise(settings)
   return {
     smoother: s.smoother,
     clapLoudness: CLAP_LOUDNESS.some((c) => c.value === s.clap_loudness) ? s.clap_loudness : 1,
     syncSignal: s.sync_signal,
-    clapTimes: boxes(s.clap_times, cameras),
-    fov: boxes(s.fov, cameras),
-    calibrationFrom: s.calibration_from,
+    cameras: [...cameras],
+    clapTimes: boxes(s.clap_times, cameras.length),
+    fov: boxes(s.fov, cameras.length),
+    calibrationFrom: null,
+  }
+}
+
+/**
+ * The form with its per-camera boxes moved to follow the cameras now in the motion (recording ids in camera
+ * order): a camera that moved takes its boxes along, a new camera starts empty, a camera taken out loses its
+ * boxes. Every other choice stays as it was (fix plan items 1 and 6). A chosen calibration is dropped when the
+ * order changed, since it was matched to the old order (item 2).
+ */
+export function followCameras(form: SettingsForm, cameras: string[]): SettingsForm {
+  const same = form.cameras.length === cameras.length && form.cameras.every((c, i) => c === cameras[i])
+  if (same) return form
+  const at = (values: string[], id: string) => {
+    const i = form.cameras.indexOf(id)
+    return i >= 0 ? (values[i] ?? '') : ''
+  }
+  return {
+    ...form,
+    cameras: [...cameras],
+    clapTimes: cameras.map((id) => at(form.clapTimes, id)),
+    fov: cameras.map((id) => at(form.fov, id)),
+    calibrationFrom: null,
   }
 }
 
@@ -99,21 +132,24 @@ export type SettingsCheck = { ok: true; settings: RenderSettings } | { ok: false
 
 /**
  * The settings to send with "Start rendering", or what to fix. Clap times are all or nothing: every box
- * empty means each clap is found from the sound; some filled and some empty is a mistake.
+ * empty means each clap is found from the sound; some filled and some empty is a mistake. `hasLens[i]` marks a
+ * camera the video check found iPhone lens data for: its field of view box is hidden, so it is neither checked
+ * nor sent (fix plan item 13). While a calibration is reused, no field of view is sent: it would not be used.
  */
-export function toRequest(form: SettingsForm, cameraNames: string[]): SettingsCheck {
+export function toRequest(form: SettingsForm, cameraNames: string[], hasLens: boolean[] = []): SettingsCheck {
   const problems: string[] = []
+  const sound = form.syncSignal === 'chirp' ? 'chirp' : 'clap'
   const times = form.clapTimes.map(typed)
   let clapTimes: number[] | null = null
   if (times.some((t) => t !== null)) {
     times.forEach((t, i) => {
-      if (t === null) problems.push(`Type a clap time for ${cameraNames[i]}, or empty every clap time box.`)
+      if (t === null) problems.push(`Type a ${sound} time for ${cameraNames[i]}, or empty every ${sound} time box.`)
       else if (Number.isNaN(t) || t < 0 || t > MAX_CLAP_TIME_S)
-        problems.push(`${cameraNames[i]}'s clap time must be a number of seconds from 0 to ${MAX_CLAP_TIME_S}.`)
+        problems.push(`${cameraNames[i]}'s ${sound} time must be a number of seconds from 0 to ${MAX_CLAP_TIME_S}.`)
     })
     clapTimes = times as number[]
   }
-  const fovs = form.fov.map(typed)
+  const fovs = form.fov.map((text, i) => (hasLens[i] || form.calibrationFrom ? null : typed(text)))
   fovs.forEach((v, i) => {
     if (v !== null && (Number.isNaN(v) || v < MIN_FOV_DEG || v > MAX_FOV_DEG))
       problems.push(`${cameraNames[i]}'s field of view must be from ${MIN_FOV_DEG} to ${MAX_FOV_DEG} degrees.`)
@@ -131,6 +167,39 @@ export function toRequest(form: SettingsForm, cameraNames: string[]): SettingsCh
       calibration_from_label: null,
     },
   }
+}
+
+/**
+ * What the video check listens with: the form's signal and loudness always, and its typed times only when the
+ * boxes are valid (a mistake in an unrelated box must not make the check listen for the wrong sound; fix plan
+ * item 7). `partial` says the typed times were left out.
+ */
+export function checkSettings(form: SettingsForm, request: SettingsCheck) {
+  return {
+    settings: {
+      clap_loudness: form.clapLoudness,
+      sync_signal: form.syncSignal,
+      clap_times: request.ok ? request.settings.clap_times : null,
+    },
+    partial: !request.ok,
+  }
+}
+
+/**
+ * The video check's times for "Use the video check's times", or null when they can't be used: the check must have
+ * listened for the form's signal (fix plan item 7), found it in every camera of this motion in the same order, and
+ * found it from the sound, not from typed times (which would only give the typed times back).
+ */
+export function checkTimesFor(
+  check: { signal: SyncSignal; videos: { clap_s: number | null; typed?: boolean }[] } | null,
+  form: SettingsForm,
+  checkedCameras: string[] | null,
+): string[] | null {
+  if (!check || check.signal !== form.syncSignal) return null
+  if (!checkedCameras || checkedCameras.join(',') !== form.cameras.join(',')) return null
+  if (check.videos.length !== form.cameras.length) return null
+  if (check.videos.some((v) => v.clap_s === null || v.typed)) return null
+  return check.videos.map((v) => (v.clap_s as number).toFixed(3).replace(/0+$/, '').replace(/\.$/, ''))
 }
 
 /** True when nothing differs from the defaults (the summary then says so in one line). */

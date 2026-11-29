@@ -104,6 +104,9 @@ class RenderSettingsSerializer(serializers.Serializer):
     )
     sync_signal = serializers.ChoiceField(choices=SYNC_SIGNALS, default=DEFAULTS["sync_signal"])
     calibration_from = serializers.UUIDField(allow_null=True, required=False, default=None)
+    # the recordings, in camera order, that the page filled its per-camera boxes for; checked against the motion's
+    # order now and not stored (fix plan item 1). Left out, nothing is checked (older pages, the rerun button)
+    cameras = serializers.ListField(child=serializers.UUIDField(), required=False, write_only=True)
 
     def validate_clap_loudness(self, value):
         if value not in CLAP_LOUDNESS:
@@ -128,10 +131,25 @@ class RenderSettingsSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        motion = self.context.get("motion")
+        links = list(motion.motion_recordings.select_related("recording").order_by("camera_slot")) if motion else []
+        filled_for = attrs.pop("cameras", None)
+        if filled_for is not None and [str(u) for u in filled_for] != [str(l.recording.uuid) for l in links]:
+            raise serializers.ValidationError({"cameras": (
+                "The cameras of this motion changed since the page was filled in (a camera was moved, added or "
+                "removed). Check the clap times and fields of view under \"More settings\" and start again."
+            )})
+        # a typed clap time at or past the end of its video would only fail the render after detection (item 12)
+        for i, (t, link) in enumerate(zip(attrs.get("clap_times") or [], links)):
+            length = link.recording.duration_s
+            if length and t >= length:
+                raise serializers.ValidationError({"clap_times": (
+                    f"Cam {link.camera_slot + 1}'s clap time ({t:g} s) is at or past the end of its video "
+                    f"({length:.1f} s long)."
+                )})
         attrs["calibration_from_label"] = None
         chosen = attrs.get("calibration_from")
         if chosen is not None:
-            motion = self.context.get("motion")
             match = next((v for v in matching_calibrations(motion, motion.owner) if str(v.uuid) == str(chosen)), None) if motion else None
             if match is None:
                 raise serializers.ValidationError({"calibration_from": (

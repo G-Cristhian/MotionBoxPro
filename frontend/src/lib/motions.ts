@@ -36,6 +36,8 @@ export interface ApiMotionVersion {
   pose_model: string
   /** what "More settings" chose for this render (backend render_settings.py); the defaults for older renders */
   settings: RenderSettings
+  /** the performer height the render used, m */
+  height_m: number | null
   status: string
   /** the pipeline stage a render is in or ended in ("detecting"), and its label; null before it starts */
   stage: string | null
@@ -260,10 +262,17 @@ export async function deleteVersion(motionUuid: string, number: number): Promise
  * Renders the motion as a new version with the given pose model. Answers at once; the version's
  * status (queued, running, done or failed) says how the render is going.
  */
-export async function startRendering(motionUuid: string, poseModel: string, settings?: RenderSettings): Promise<void> {
+export async function startRendering(
+  motionUuid: string,
+  poseModel: string,
+  settings?: RenderSettings,
+  /** the recordings, in camera order, the per-camera settings were filled for; the server refuses an older order */
+  cameras?: string[],
+): Promise<void> {
+  const sent = settings ? { ...settings, ...(cameras ? { cameras } : {}) } : null
   await djangoJson(`${BASE}${motionUuid}/versions/`, {
     method: 'POST',
-    body: JSON.stringify(settings ? { pose_model: poseModel, settings } : { pose_model: poseModel }),
+    body: JSON.stringify(sent ? { pose_model: poseModel, settings: sent } : { pose_model: poseModel }),
   })
 }
 
@@ -389,6 +398,8 @@ export interface ApiVideoCheck {
     fps: number | null
     duration_s: number | null
     clap_s: number | null
+    /** the time is the one typed under More settings, not found from the sound */
+    typed?: boolean
     /** "iPhone 16 Pro Max, 25 mm lens", when the file says */
     lens: string | null
     notes: CheckNote[]

@@ -118,3 +118,45 @@ class PipelineGetsTheSettingsTests(SettingsTestCase):
     def test_empty_clap_time_boxes_mean_the_clap_is_found_from_the_sound(self):
         _, kw = self.run_with({"clap_times": None})
         self.assertNotIn("clap_times", kw)
+
+
+class StaleCameraOrderTests(SettingsTestCase):
+    """
+    Fix plan item 1: per-camera settings are filled for one camera order. A start sent for an older order (another
+    tab, or a page that missed a move) is refused instead of giving one camera another camera's clap time.
+    """
+
+    def order(self, motion):
+        return [str(link.recording.uuid) for link in motion.motion_recordings.order_by("camera_slot")]
+
+    def test_a_start_filled_for_an_older_camera_order_is_refused(self):
+        motion = self.make_take()
+        filled_for = self.order(motion)
+        url = reverse("motion_camera_order", kwargs={"motion_uuid": motion.uuid})
+        self.client.put(url, {"recordings": list(reversed(filled_for))}, format="json")
+        response = self.start(motion, {"clap_times": [1.25, 4.0], "cameras": filled_for})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("cameras", str(response.json()).lower())
+        self.assertFalse(motion.versions.exists())
+
+    def test_a_start_filled_for_the_current_order_goes_ahead(self):
+        motion = self.make_take()
+        response = self.start(motion, {"clap_times": [1.25, 4.0], "cameras": self.order(motion)})
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertNotIn("cameras", motion.versions.get().settings)
+
+
+class ClapTimePastTheEndTests(SettingsTestCase):
+    """Fix plan item 12: a typed clap time at or past the end of its video is refused before any render."""
+
+    def test_a_clap_time_past_the_end_of_its_video_is_refused_at_start_and_in_the_check(self):
+        motion = self.make_take()
+        motion.motion_recordings.get(camera_slot=1).recording.__class__.objects.filter(
+            motion_links__motion=motion).update(duration_s=25.0)
+        response = self.start(motion, {"clap_times": [1.0, 99.0]})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("past the end", str(response.json()))
+        check = self.client.post(reverse("motion_check_videos", kwargs={"motion_uuid": motion.uuid}),
+                                 {"clap_times": [1.0, 99.0]}, format="json")
+        self.assertEqual(check.status_code, 400)
+        self.assertIn("past the end", str(check.json()))

@@ -29,13 +29,16 @@ export function VideoCheck({
   recordingKey,
   count,
   settings,
+  partial = false,
   onResult,
 }: {
   motionId: string
   recordingKey: string
   count: number
-  /** what "More settings" has now, so the check listens as the render will; null while the boxes have a mistake */
-  settings: Pick<RenderSettings, 'clap_loudness' | 'sync_signal' | 'clap_times'> | null
+  /** what "More settings" has now, so the check listens as the render will (renderSettings.checkSettings) */
+  settings: Pick<RenderSettings, 'clap_loudness' | 'sync_signal' | 'clap_times'>
+  /** the typed times were left out because a box has a mistake */
+  partial?: boolean
   /** the latest answer (null when it is dropped), for the settings' "Use the video check's times" */
   onResult?: (result: ApiVideoCheck | null) => void
 }) {
@@ -62,7 +65,7 @@ export function VideoCheck({
     setProblem(null)
     const asked = recordingKey
     try {
-      const used = settings ?? { clap_loudness: 1, sync_signal: 'clap' as const, clap_times: null }
+      const used = settings
       const answer = await checkVideos(motionId, used)
       if (asked === current.current) {
         setResult(answer)
@@ -70,7 +73,7 @@ export function VideoCheck({
         setCheckedWith(
           `Listened for the ${used.sync_signal === 'chirp' ? 'chirp' : 'clap'} (loudness ${loud})` +
             (used.clap_times ? ', with the typed times' : '') +
-            (settings ? '.' : ', the defaults: fix the boxes under "More settings" to check with them.'),
+            (partial ? ', without the typed times: fix the boxes under "More settings" to check with them.' : '.'),
         )
       }
     } catch (err) {

@@ -129,10 +129,13 @@ class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
     serializer_class = MotionRecordingsSetSerializer
 
     def put(self, request, *args, **kwargs):
-        motion = self.get_motion()
-        serializer = self.get_serializer(motion, data=request.data)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+        with transaction.atomic():
+            # the same lock as starting a render: the cameras can't change while a render's settings are checked
+            lock_user(request.user)
+            motion = self.get_motion()
+            serializer = self.get_serializer(motion, data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
 
         return Response(MotionSerializer(motion, context={"request": request}).data)
 
