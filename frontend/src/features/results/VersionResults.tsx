@@ -103,7 +103,7 @@ export function VersionResults({
    */
   compactSide?: boolean
 }) {
-  const { settings } = useSettings()
+  const { settings, theme: themeNow } = useSettings()
   const [attempt, setAttempt] = useState(0)
   const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
   const controlsRef = useRef<ViewControls | null>(null)
@@ -375,6 +375,7 @@ export function VersionResults({
                       table={table}
                       selectedJoint={selectedJoint}
                       onPoint={setPointed}
+                      theme={themeNow}
                     />
                   </div>
                 </Suspense>

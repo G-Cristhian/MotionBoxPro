@@ -50,3 +50,31 @@ test('worse quality draws a thicker bone, a cue that survives any colour vision 
   assert.ok(r(Q.SoSo) >= r(Q.Good) * 1.25, 'so-so not clearly thicker than good')
   assert.ok(r(Q.Bad) >= r(Q.Good) * 1.6, 'bad not clearly thicker than good')
 })
+
+// Gianni, 2026-11-29: "The 3d view should have a light mode." Light mode has its own darker colours.
+import { cameraColours, qualityLook, sceneBackground, SCENE_BACKGROUND_LIGHT } from '../src/features/results/appearance.ts'
+
+test('in light mode every state, as drawn, reaches 3:1 against the light 3D background (WCAG 2.2, 1.4.11)', () => {
+  for (const q of [Q.Good, Q.SoSo, Q.Bad, Q.Filled, Q.Untracked, Q.Unknown]) {
+    const look = qualityLook(q, 'light')
+    const ratio = contrastRatio(blendOver(look.colour, look.opacity, SCENE_BACKGROUND_LIGHT), SCENE_BACKGROUND_LIGHT)
+    assert.ok(ratio >= 3, `${look.name}: ${ratio.toFixed(2)}:1`)
+  }
+})
+
+test('light mode keeps the dark look\'s names, meanings and bone thickness, and dark mode is unchanged', () => {
+  for (const q of [Q.Good, Q.SoSo, Q.Bad, Q.Filled, Q.Untracked, Q.Unknown]) {
+    const light = qualityLook(q, 'light')
+    assert.equal(light.name, QUALITY_LOOK[q].name)
+    assert.equal(light.boneRadius, QUALITY_LOOK[q].boneRadius)
+    assert.deepEqual(qualityLook(q, 'dark'), QUALITY_LOOK[q])
+  }
+  assert.equal(sceneBackground('dark'), SCENE_BACKGROUND)
+})
+
+test('camera outlines reach 3:1 on the 3D background in both themes', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    const { ok, check } = cameraColours(theme)
+    for (const c of [ok, check]) assert.ok(contrastRatio(c, sceneBackground(theme)) >= 3, `${theme} ${c}`)
+  }
+})

@@ -1,12 +1,19 @@
-import { useState } from 'react'
-import { meaningOf, QUALITY_LOOK, SCENE_BACKGROUND, SIDE_STYLE } from './appearance'
+import { createContext, useContext, useState } from 'react'
+import { useSettings } from '@/app/SettingsProvider'
+import { cameraColours, meaningOf, qualityLook, sceneBackground, SIDE_STYLE } from './appearance'
+import type { SceneTheme } from './appearance'
 import type { Marker, Side } from './appearance'
 import { Q } from './quality'
 import type { QualityClass } from './quality'
 
+// the swatches draw the 3D view's look in the site's current theme (appearance.ts)
+const ThemeContext = createContext<SceneTheme>('dark')
+
 /** A small drawing of a bone and a joint in a state's look, as the 3D view draws them. */
 function StateSwatch({ q }: { q: QualityClass }) {
-  const look = QUALITY_LOOK[q]
+  const theme = useContext(ThemeContext)
+  const look = qualityLook(q, theme)
+  const SCENE_BACKGROUND = sceneBackground(theme)
   // bone thickness in the swatch follows the 3D bone radius
   const width = Math.max(1.5, look.boneRadius * 400)
   return (
@@ -21,7 +28,9 @@ function StateSwatch({ q }: { q: QualityClass }) {
 
 /** The side markers, drawn as the 3D view draws them (appearance.ts SIDE_STYLE). */
 function MarkerSwatch({ marker }: { marker: Marker }) {
-  const fill = QUALITY_LOOK[Q.Good].colour
+  const theme = useContext(ThemeContext)
+  const fill = qualityLook(Q.Good, theme).colour
+  const SCENE_BACKGROUND = sceneBackground(theme)
   return (
     <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" className="qlegend__swatch">
       <rect width="22" height="22" rx="4" fill={SCENE_BACKGROUND} />
@@ -55,16 +64,20 @@ export function QualityLegend({
   calibrationGoodPx: number
 }) {
   const [open] = useState(() => typeof window === 'undefined' || !window.matchMedia?.('(max-width: 720px)').matches)
+  const theme = useSettings().theme
+  const SCENE_BACKGROUND = sceneBackground(theme)
+  const cameras = cameraColours(theme)
   const row = (q: QualityClass) => (
     <li key={q}>
       <StateSwatch q={q} />
       <span>
-        <b>{QUALITY_LOOK[q].name}</b>: {meaningOf(q, thresholds)}
+        <b>{qualityLook(q, theme).name}</b>: {meaningOf(q, thresholds)}
       </span>
     </li>
   )
 
   return (
+    <ThemeContext.Provider value={theme}>
     <details className="qlegend" open={open}>
       <summary>What the colours mean</summary>
       <p className="qlegend__lead">
@@ -87,18 +100,19 @@ export function QualityLegend({
         <li>
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" className="qlegend__swatch">
             <rect width="22" height="22" rx="4" fill={SCENE_BACKGROUND} />
-            <path d="M5 11 17 5V17Z" fill="none" stroke="#b8bfcc" strokeWidth="1.6" />
+            <path d="M5 11 17 5V17Z" fill="none" stroke={cameras.ok} strokeWidth="1.6" />
           </svg>
           <span>Camera, pointing the way it faced</span>
         </li>
         <li>
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" className="qlegend__swatch">
             <rect width="22" height="22" rx="4" fill={SCENE_BACKGROUND} />
-            <path d="M5 11 17 5V17Z" fill="none" stroke="#d55e00" strokeWidth="1.6" strokeDasharray="3 2" />
+            <path d="M5 11 17 5V17Z" fill="none" stroke={cameras.check} strokeWidth="1.6" strokeDasharray="3 2" />
           </svg>
           <span>Camera to check: calibration error at or over {calibrationGoodPx} px</span>
         </li>
       </ul>
     </details>
+    </ThemeContext.Provider>
   )
 }

@@ -26,6 +26,8 @@
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
+  /* room for the log bar fixed at the bottom of the window, so it never covers Delete motion */
+  padding-bottom: 64px;
 }
 /* one calm block per job, divided by a line (Gianni, 2026-11-29: the side bar "is very cluttered") */
 .ws__left > section {

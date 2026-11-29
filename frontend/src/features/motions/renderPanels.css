@@ -383,3 +383,9 @@
   font-weight: 700;
   font-size: calc(12px * var(--font-scale));
 }
+
+/* the log bar stays at the bottom of the window: anything scrolled into view (a focused button) stops above it
+   (WCAG 2.2, 2.4.11 Focus Not Obscured) */
+:root:has(.logpanel) {
+  scroll-padding-bottom: 56px;
+}
