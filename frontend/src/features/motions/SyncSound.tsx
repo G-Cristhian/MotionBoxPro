@@ -9,6 +9,12 @@ let fetching: Promise<string> | null = null
 let audio: HTMLAudioElement | null = null
 // set from the press until the browser has started the sound, so a second press cannot restart it (scan 4, F2)
 let starting = false
+// the last failure, kept with the player so a panel closed during a load still shows it when reopened (scan 4 check)
+let problem: string | null = null
+const setProblem = (text: string | null) => {
+  problem = text
+  notify()
+}
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((listener) => listener())
 
@@ -41,7 +47,6 @@ function getFile(): Promise<string> {
  */
 export function SyncSound() {
   const [, rerender] = useState(0)
-  const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     const listener = () => rerender((n) => n + 1)
     listeners.add(listener)
@@ -77,7 +82,8 @@ export function SyncSound() {
       try {
         await sound.play()
       } catch {
-        setProblem('The browser did not play the sound. Download it and play it from another device.')
+        // a first press can be refused (Safari on an iPhone); a second one usually plays (scan 4 check)
+        setProblem('The browser did not play the sound. Press Play again, or download it and play it from another device.')
       }
     } finally {
       starting = false

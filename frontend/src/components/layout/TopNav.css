@@ -466,3 +466,8 @@
 .topnav__menu:focus {
   outline: none;
 }
+/* in a short window the Sync sound panel scrolls on its own rather than running off the screen (scan 4 check) */
+.topnav__menu--wide {
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
