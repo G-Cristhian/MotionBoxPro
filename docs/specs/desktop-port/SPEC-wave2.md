@@ -1,6 +1,6 @@
 # Desktop port, second wave: spec addendum
 
-Adds to `SPEC.md` in this folder (the first wave, merged in #237 and #238). Everything decided there still holds. Status: draft, 2026-11-28. Layout questions answered; one question open on how far deleting goes.
+Adds to `SPEC.md` in this folder (the first wave, merged in #237 and #238). Everything decided there still holds. Status: approved 2026-11-28 ("1a 2 yes"). Built; see PLAN-wave2.md "Changes during the build".
 
 ## What and why
 
@@ -42,7 +42,7 @@ A quick rerun that reuses the saved stages of an earlier render (the rerun in it
 
 Questions 1 to 7 of the first draft are answered (see Decided).
 
-8. How far deleting goes: A, everything a user owns: any render that is not running (a running one is cancelled first), a motion with its renders, a recording (refused, with the motions named, while a motion with renders uses it), and a project (its motions stay); each asks for confirmation first (recommended). B, renders only, any that is not running. C, failed and cancelled renders only.
+8. (Answered 2026-11-28, "1a".) How far deleting goes: A, everything a user owns: any render that is not running (a running one is cancelled first), a motion with its renders, a recording (refused, with the motions named, while a motion with renders uses it), and a project (its motions stay); each asks for confirmation first (recommended). B, renders only, any that is not running. C, failed and cancelled renders only.
 
 ## Done checks (each passes or fails by looking)
 
@@ -68,7 +68,7 @@ Calibration
 
 Compare and marks
 11. With two or more finished renders, the compare table shows one row each with the listed numbers and grades; clicking a row opens that render.
-12. A take with a lost joint shows a mark over that stretch on the quality timeline with its sentence; clicking it moves playback there and picks the joint. A camera that disagrees by more than 10 px gets its own mark, and clicking it also picks the camera in the 2D view.
+12. A take with a lost joint shows a mark over that stretch on the quality timeline with its sentence; clicking it moves playback there and picks the joint. With three or more cameras, a camera that disagrees by more than 10 px gets its own mark, and clicking it also picks the camera in the 2D view; with two cameras the mark says the two disagreed, since the pipeline cannot tell which one is off.
 
 Keeps working
 13. Everything in `SPEC.md`'s done checks still passes; a render started with no settings changed gives the same results as before this wave.

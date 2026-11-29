@@ -1,6 +1,6 @@
 # Desktop port, second wave: plan
 
-For `SPEC-wave2.md`. Branch `ai/desktop-port-wave2` from main 1942aed. Status: draft, 2026-11-28, waiting for Gianni's approval and question 8 of the spec.
+For `SPEC-wave2.md`. Branch `ai/desktop-port-wave2` from main 1942aed. Status: approved 2026-11-28 ("1a 2 yes"); built, scanned and fixed 2026-11-28 to 29.
 
 ## Pull requests
 
@@ -56,4 +56,7 @@ About $70 (range $55 to $100): slices 0 to 5 about $30, slices 6 to 9 about $28,
 
 ## Changes during the build
 
-(none yet)
+- 2026-11-28, deleting: Gianni, "1a": everything a user owns can be deleted (renders not running, motions, recordings unless a rendered motion uses them, projects), each confirmed. Nothing could be deleted before.
+- The sync sound's play and download sit under "Sync signal" in More settings and show when Chirp is chosen.
+- Calibration reuse is offered only for renders whose cameras match (same count, video sizes and places of shared recordings) and that were made at this render's performer height; the stored calibration is renamed to this take's cameras when written.
+- 2026-11-29, after the scans (four Sonnet xhigh scans, an Opus and a Fable check of each; work folder 2026-11-28-wave2-scan-a and -scan-b): Gianni, "1 yes 2 a": fix plan approved, and one pull request for the whole wave instead of two. Fixes: per-camera boxes follow their camera and a start for an older camera order is refused; render numbers are never reused (Motion.last_version_number, in migration 0006); a reused calibration is not carried into the next form; timeline marks merge joints lost together, mark filled-in joints, and on a two-camera take say the two cameras disagreed without naming one (the pipeline cannot tell which is off); plus the smaller fixes in the fix plan.
