@@ -25,64 +25,23 @@ def _mid(points, *names):
     return np.mean([points[:, JOINT_INDEX[n]] for n in names], axis=0)
 
 
-# the joint pairs the stance test uses, from the feet up: (joint name, one, both)
-_STANCE_PAIRS = (("HEEL", "heel", "heels"), ("KNEE", "knee", "knees"), ("HIP", "hip", "hips"),
-                 ("SHOULDER", "shoulder", "shoulders"), ("EAR", "ear", "ears"))
+# the joints the stance test needs, both sides of each: heels and ears (the heel-to-ear line), knees, hips, shoulders
+_STANCE_JOINTS = [f"{side}_{name}" for name in ("HEEL", "KNEE", "HIP", "SHOULDER", "EAR") for side in ("LEFT", "RIGHT")]
+
+# what can help when the joints were in view: their views may not have lined up (triangulate drops such joints). The
+# height step only runs while a new calibration is made, so "make a new calibration" would repeat the failure.
+_CALIBRATION_CHECK = ("if it was in view, check that no camera moved during the take and that each camera's field of "
+                      "view is right")
 
 
 def _frames(n: int, word: str = "frame") -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _unseen_while_maybe_upright(points):
-    """Frames where a stance joint is missing but the joints that were seen still stand on one line, so the performer
-    may have been upright there, and what was missing in them: (number of such frames, {"left ear": frames, ...}).
-
-    The line runs from the lowest to the highest pair with both sides seen (at least two such pairs, and three pairs
-    seen in all). A pair with both sides seen must lie within UPRIGHT_MAX_DEVIATION of that line, as in _body_axis; a
-    pair with one side seen may also sit half a body width (the widest complete pair) to the side, as one side does.
-    A frame that is plainly not upright (a knee seen well off the line) does not count, whatever was missing in it:
-    there the stance is the cause, not the cameras."""
-    names = [pair for pair, _, _ in _STANCE_PAIRS]
-    left = points[:, [JOINT_INDEX[f"LEFT_{n}"] for n in names]]     # (F, 5, 3), feet up
-    right = points[:, [JOINT_INDEX[f"RIGHT_{n}"] for n in names]]
-    seen_left = np.isfinite(left).all(axis=2)
-    seen_right = np.isfinite(right).all(axis=2)
-    both = seen_left & seen_right
-    count, missing = 0, {}
-    for f in np.flatnonzero(~both.all(axis=1)):
-        complete = np.flatnonzero(both[f])
-        single = np.flatnonzero(seen_left[f] ^ seen_right[f])
-        if len(complete) < 2 or len(complete) + len(single) < 3:
-            continue
-        middle = (left[f] + right[f]) / 2
-        low, high = middle[complete[0]], middle[complete[-1]]
-        axis = high - low
-        length = float(np.linalg.norm(axis))
-        if not length:
-            continue
-        unit = axis / length
-        tolerance = config.UPRIGHT_MAX_DEVIATION * length
-        half_width = max(float(np.linalg.norm(left[f, i] - right[f, i])) for i in complete) / 2
-
-        def off_line(p):
-            v = p - low
-            return float(np.linalg.norm(v - np.dot(v, unit) * unit))
-
-        if any(off_line(middle[i]) > tolerance for i in complete[1:-1]):
-            continue
-        if any(off_line(left[f, i] if seen_left[f, i] else right[f, i]) > tolerance + half_width for i in single):
-            continue
-        count += 1
-        for i, (_, one, two) in enumerate(_STANCE_PAIRS):
-            if not seen_left[f, i] and not seen_right[f, i]:
-                label = f"both {two}"
-            elif not seen_left[f, i] or not seen_right[f, i]:
-                label = f"{'left' if not seen_left[f, i] else 'right'} {one}"
-            else:
-                continue
-            missing[label] = missing.get(label, 0) + 1
-    return count, missing
+def _both_sides_seen(points, name):
+    """In how many frames both the left and the right joint `name` were triangulated."""
+    sides = points[:, [JOINT_INDEX[f"LEFT_{name}"], JOINT_INDEX[f"RIGHT_{name}"]]]
+    return int(np.isfinite(sides).all(axis=(1, 2)).sum())
 
 
 def _body_axis(points):
@@ -123,38 +82,36 @@ def scale_factor_from_height(pose: Pose3D, performer_height_m: float) -> float:
     metrics.record("scale.upright_frames", int(upright.sum()))
     # A frame's stance can only be judged when both ears and both heels (the heel-to-ear line) and both knees, hips
     # and shoulders (checked against that line) were triangulated: _mid averages left and right, so one missing side
-    # leaves nothing to measure. When unseen joints may be what is short, say so: telling a performer who stood still
-    # to "stand upright" sends them to fix the wrong thing (issue #121). A joint is also missing when the cameras saw
-    # it but their views did not line up (triangulate drops it: a poor calibration), and the run stops here before the
-    # calibration warning is printed, so the message names that cause too.
+    # leaves nothing to measure. Telling a performer who stood still only to "stand upright" sends them to fix the
+    # wrong thing when the cameras are what missed (issue #121), so the messages name that cause. They do not guess
+    # which joint was to blame in the frames that were not upright: two code scans (2026-11-29) found ordinary takes
+    # where each such guess was wrong. A joint is also missing when the cameras saw it but their views did not line up,
+    # and the run stops here before the calibration warning is printed, so the messages say what to check for that.
     measurable = int((np.isfinite(length) & (length > 0)).sum())
     if measurable < config.MIN_UPRIGHT_FRAMES:
+        ears, heels = _both_sides_seen(pose.points, "EAR"), _both_sides_seen(pose.points, "HEEL")
+        if ears < config.MIN_UPRIGHT_FRAMES <= heels:
+            what, count = "both ears were", ears
+        elif heels < config.MIN_UPRIGHT_FRAMES <= ears:
+            what, count = "both heels were", heels
+        else:
+            what, count = "both ears and both heels were", measurable
         raise ValueError(
-            f"the ears and heels were seen by two cameras, and lined up between them, in only "
-            f"{_frames(measurable)}, need {config.MIN_UPRIGHT_FRAMES} to measure the performer's height (keep the "
-            f"whole body, head to feet, in view of at least two cameras while standing still; if it was in view, the "
-            f"calibration may be off: add --recalibrate)")
+            f"{what} seen by two cameras in only {_frames(count)}, need {config.MIN_UPRIGHT_FRAMES} to measure the "
+            f"performer's height (keep the whole body, head to feet, in view of at least two cameras while standing "
+            f"still; {_CALIBRATION_CHECK})")
     upright_frames = int(upright.sum())
     if upright_frames < config.MIN_UPRIGHT_FRAMES:
         message = (f"only {_frames(upright_frames)} with the performer standing upright, need "
                    f"{config.MIN_UPRIGHT_FRAMES} to measure their height")
-        maybe, missing = _unseen_while_maybe_upright(pose.points)
-        # Name the missing joints only when the frames that may have been upright could have made up the shortfall;
-        # otherwise the stance is the cause whatever the cameras missed.
-        if upright_frames + maybe >= config.MIN_UPRIGHT_FRAMES:
-            # most frames first; a tie goes feet up
-            rank = {f"{side} {word}": i for i, (_, one, two) in enumerate(_STANCE_PAIRS)
-                    for side, word in (("both", two), ("left", one), ("right", one))}
-            counts = sorted(missing.items(), key=lambda item: (-item[1], rank[item[0]]))
-            named = [f"{'' if label.startswith('both') else 'the '}{label} ({_frames(n)})" for label, n in counts]
-            listed = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
-            verb = "was" if len(named) == 1 and not listed.startswith("both") else "were"
-            raise ValueError(
-                f"{message}; in {_frames(maybe, 'other frame')} the performer may have been standing upright, but "
-                f"{listed} {verb} not seen by two cameras, or did not line up between them (stand still for a "
-                f"moment, facing the cameras, with the whole body, head to feet, in view of at least two cameras; if "
-                f"it was in view, the calibration may be off: add --recalibrate)")
-        raise ValueError(f"{message} (stand still for a moment, facing the cameras)")
+        if np.isfinite(pose.points[:, [JOINT_INDEX[n] for n in _STANCE_JOINTS]]).all():
+            # every joint the stance test needs was seen in every frame: the stance is the cause
+            raise ValueError(f"{message} (stand still for a moment, facing the cameras)")
+        raise ValueError(
+            f"{message}: either the performer did not stand still, upright and facing the cameras, for long enough, "
+            f"or the cameras did not see the whole body (both ears, heels, knees, hips and shoulders) in at least two "
+            f"views while they did (stand still for a moment, facing the cameras, with the whole body, head to feet, "
+            f"in view of at least two cameras; {_CALIBRATION_CHECK})")
 
     heel_to_ear_m = performer_height_m - config.HEAD_TOP_ABOVE_EARS_M - config.HEEL_ABOVE_FLOOR_M
 

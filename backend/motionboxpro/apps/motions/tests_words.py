@@ -39,11 +39,6 @@ PIPELINE_ADVICE = [
     "cam2: clap 3.10 s is far from the others, keeping the detected clap (check it, or give --sync)",
     "Could not read the lens data\nFalling back to --fov 65.0 for this camera",
     "Warning: calibration error 22.10 px is above --max-error 15.0, so the cameras may be placed wrongly.",
-    # the height step (scale_floor.py), when joints the cameras saw may not have lined up (a poor calibration)
-    "only 0 frames with the performer standing upright, need 10 to measure their height; in 40 other frames the "
-    "performer may have been standing upright, but the left ear (40 frames) was not seen by two cameras, or did not "
-    "line up between them (stand still for a moment, facing the cameras, with the whole body, head to feet, in view "
-    "of at least two cameras; if it was in view, the calibration may be off: add --recalibrate)",
     "A detection worker stopped. Not enough memory may be the cause: free some memory, or detect fewer videos at "
     "once (--jobs 1), and run again.",
 ]
@@ -73,12 +68,6 @@ class WebsiteWordsTests(SimpleTestCase):
         self.assertIn("render again", website_words(PIPELINE_ADVICE[1]))  # rerun with --resume
         self.assertIn("time", website_words(PIPELINE_ADVICE[12]))  # every video's time
         self.assertIn("height", website_words(PIPELINE_ADVICE[7]).lower())
-
-    def test_the_height_step_names_the_new_calibration_choice_and_keeps_the_rest(self):
-        shown = website_words(next(line for line in PIPELINE_ADVICE if line.startswith("only 0 frames")))
-        self.assertIn('"Make a new calibration"', shown)
-        self.assertIn("the left ear (40 frames) was not seen by two cameras", shown)
-        self.assertIn("stand still for a moment", shown)
 
     def test_lines_without_an_option_are_left_alone(self):
         for line in ("Calibrating cameras", "progress: detect cam0 120/669", "------", "Saved calibration"):

@@ -1,6 +1,8 @@
 """
-The height step's failure message names what actually went wrong (issue #121, part 2): when the ears or heels were
-not seen by two cameras it says so, instead of telling the performer to stand upright, which they may have done.
+The height step's failure message says what can actually have gone wrong (issue #121, part 2). When the ears or heels
+were not seen by two cameras it says which; when too few upright frames were found it names both possible causes, the
+stance and what the cameras saw, instead of only telling a performer who may have stood still to "stand upright". It
+does not guess which joint was to blame: a guess was wrong for ordinary takes (two code scans, 2026-11-29).
 """
 import numpy as np
 import pytest
@@ -39,9 +41,19 @@ def test_ears_never_seen_by_two_cameras_says_so_instead_of_blaming_the_stance():
         scale_factor_from_height(_pose(points), 1.75)
 
     message = str(caught.value)
-    assert "ears" in message and "heels" in message
-    assert "two cameras" in message
+    assert "ears" in message and "two cameras" in message
     assert "standing upright" not in message
+
+
+def test_only_the_part_that_was_short_is_named():
+    points = _standing()
+    points[:, JOINT_INDEX["LEFT_EAR"]] = np.nan   # the heels were seen in every frame
+
+    with pytest.raises(ValueError) as caught:
+        scale_factor_from_height(_pose(points), 1.75)
+
+    message = str(caught.value)
+    assert "ears" in message and "heels" not in message
 
 
 def test_heels_seen_in_too_few_frames_says_so():
@@ -64,16 +76,18 @@ def test_a_performer_who_never_stands_upright_still_gets_the_upright_advice():
     with pytest.raises(ValueError) as caught:
         scale_factor_from_height(_pose(points), 1.75)
 
-    assert "standing upright" in str(caught.value)
+    message = str(caught.value)
+    assert "standing upright" in message and "stand still" in message
+    assert "did not see" not in message   # every joint was seen in every frame: the stance is the cause
 
 
 def test_a_standing_performer_is_measured():
     assert scale_factor_from_height(_pose(_standing()), 1.75) > 0
 
 
-def test_ears_missed_only_while_standing_still_are_named_even_when_seen_later_in_the_take():
-    """The scan's case: the performer stood still facing the cameras, but the ears were not triangulated then; later,
-    while moving, every joint was seen. The whole-take ear count is high, yet the message must still name the ears."""
+def test_ears_missed_only_while_standing_still_are_given_as_a_possible_cause():
+    """The first scan's case: the performer stood still facing the cameras, but the ears were not triangulated then;
+    later, while moving, every joint was seen. The message must not only blame the stance."""
     still = _standing(40)
     still[:, JOINT_INDEX["LEFT_EAR"]] = np.nan
     still[:, JOINT_INDEX["RIGHT_EAR"]] = np.nan
@@ -84,11 +98,10 @@ def test_ears_missed_only_while_standing_still_are_named_even_when_seen_later_in
         scale_factor_from_height(_pose(np.concatenate([still, moving])), 1.75)
 
     message = str(caught.value)
-    assert "ears" in message and "40" in message
-    assert "two cameras" in message
+    assert "did not see the whole body" in message and "ears" in message and "two" in message
 
 
-def test_knees_not_seen_while_standing_still_are_named_instead_of_only_blaming_the_stance():
+def test_knees_not_seen_while_standing_still_are_given_as_a_possible_cause():
     points = _standing()
     points[:, JOINT_INDEX["LEFT_KNEE"]] = np.nan   # ears and heels seen, one knee never triangulated
 
@@ -96,64 +109,50 @@ def test_knees_not_seen_while_standing_still_are_named_instead_of_only_blaming_t
         scale_factor_from_height(_pose(points), 1.75)
 
     message = str(caught.value)
-    assert "left knee" in message and "right knee" not in message
-    assert "two cameras" in message
+    assert "did not see the whole body" in message and "knees" in message
 
 
-def test_a_few_unseen_frames_do_not_hide_that_the_performer_never_stood_upright():
-    points = _standing()
-    points[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # crouching in every frame
-    points[:3, JOINT_INDEX["LEFT_SHOULDER"]] = np.nan   # 3 unseen frames could not have made up the 10 needed
-
-    with pytest.raises(ValueError) as caught:
-        scale_factor_from_height(_pose(points), 1.75)
-
-    message = str(caught.value)
-    assert "standing upright" in message
-    assert "shoulders" not in message
-
-
-def test_a_performer_who_never_stood_still_is_not_told_the_cameras_missed_their_joints():
+def test_a_performer_who_never_stood_still_is_not_told_which_joint_the_cameras_missed():
     """The rescan's case: no still pose at all (the README's example of a take that starts in a fighting stance), plus
-    the ordinary gaps of a real take. The cause is the stance, so the cameras must not be blamed."""
+    the ordinary gaps of a real take. The message names the stance as a cause and singles out no joint."""
     points = _standing(600)
-    points[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # knees off the line in every frame
+    points[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.10   # a fighting stance, knees bent
     points[:35, JOINT_INDEX["LEFT_SHOULDER"]] = np.nan
-    points[100:120, JOINT_INDEX["RIGHT_KNEE"]] = np.nan
+    points[100:130, JOINT_INDEX["LEFT_KNEE"]] = np.nan
     points[200:212, JOINT_INDEX["LEFT_HIP"]] = np.nan
 
     with pytest.raises(ValueError) as caught:
         scale_factor_from_height(_pose(points), 1.75)
 
     message = str(caught.value)
-    assert "standing upright" in message
-    assert "two cameras" not in message and "shoulder" not in message
+    assert "did not stand still" in message
+    assert "left knee" not in message and "left shoulder" not in message and "30 frames" not in message
 
 
 def test_one_frame_reads_as_one_frame():
     points = _standing(11)
-    points[0, JOINT_INDEX["LEFT_EAR"]] = np.nan   # could have been upright, but the left ear is missing
-    points[1, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # seen, not upright: 9 upright left
+    points[1:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5   # upright in the first frame only
 
     with pytest.raises(ValueError) as caught:
         scale_factor_from_height(_pose(points), 1.75)
 
     message = str(caught.value)
-    assert "only 9 frames" in message and "1 other frame " in message and "1 frames" not in message
-    assert "left ear (1 frame) was not seen" in message and "did not line up" in message
+    assert "only 1 frame with" in message and "1 frames" not in message
 
 
-def test_the_message_says_a_poor_calibration_can_be_the_cause():
-    """Joints the cameras saw but that did not line up between them (a poor calibration) are dropped too, and the run
-    stops before the calibration warning is printed, so the message itself names that cause."""
-    points = _standing()
-    points[:, JOINT_INDEX["LEFT_EAR"]] = np.nan
-    points[:, JOINT_INDEX["RIGHT_EAR"]] = np.nan
-    points[:5, JOINT_INDEX["LEFT_EAR"]] = points[:5, JOINT_INDEX["RIGHT_EAR"]] = (0.0, 1.6, 0.0)   # 5 measurable
-    points[:5, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5
+def test_the_calibration_checks_named_are_ones_that_can_help():
+    """Joints the cameras saw but whose views did not line up are dropped too, and the run stops before the
+    calibration warning prints. The height step only runs while a new calibration is made, so "make a new calibration"
+    would repeat the failure: the message names what to check instead."""
+    upright_short = _standing()
+    upright_short[:, [JOINT_INDEX["LEFT_KNEE"], JOINT_INDEX["RIGHT_KNEE"]], 2] = 0.5
+    upright_short[:5, JOINT_INDEX["LEFT_KNEE"]] = np.nan   # a joint was missed somewhere: the cameras may be the cause
+    ears_short = _standing()
+    ears_short[:, JOINT_INDEX["LEFT_EAR"]] = np.nan
 
-    with pytest.raises(ValueError) as caught:
-        scale_factor_from_height(_pose(points), 1.75)
-
-    message = str(caught.value)
-    assert "lined up between them" in message and "calibration may be off" in message and "--recalibrate" in message
+    for points in (upright_short, ears_short):
+        with pytest.raises(ValueError) as caught:
+            scale_factor_from_height(_pose(points), 1.75)
+        message = str(caught.value)
+        assert "camera moved" in message and "field of view" in message
+        assert "recalibrate" not in message and "new calibration" not in message
