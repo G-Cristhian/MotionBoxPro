@@ -18,11 +18,18 @@
   align-items: start;
 }
 
+/* The box takes the clip's own shape (--clip-ratio, width over height, set by RecordingPage), so a tall phone
+   video shows whole instead of being cut to a wide box (Gianni, 2026-11-29: "it was cropped to only fit the top
+   portion of the video because it only displays 1920 x 1080 aspect ratios"). It is never taller than
+   --screen-max-h, so the whole clip fits on screen without scrolling; wide clips fill the column as before. */
 .recording__screen {
+  --screen-max-h: min(75vh, 760px);
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--clip-ratio, 16 / 9);
+  width: min(100%, calc(var(--screen-max-h) * var(--clip-ratio, 1.7778)));
+  margin-inline: auto;
   border-radius: var(--r-xl);
   background: var(--viewport);
   overflow: hidden;
