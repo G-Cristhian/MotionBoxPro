@@ -100,7 +100,8 @@ test('a render with settings lists them for its results', () => {
 
 test('with the chirp chosen, the loudness words never name the clap', () => {
   const lines = describe({ ...DEFAULT_SETTINGS, sync_signal: 'chirp', clap_loudness: 0.5 }, names)
-  assert.match(lines.join('\n'), /loudness Very quiet/)
+  // the loudness carries no sound word (it used to read "Very quiet chirp", and before that "Very quiet clap")
+  assert.match(lines.join('\n'), /loudness Very quiet(\n|$)/)
   assert.doesNotMatch(lines.join('\n'), /clap/i)
   // the choices carry no sound word: the field above them says which sound (Gianni, 2026-11-29)
   assert.equal(loudnessLabel(0.7), 'Quiet')

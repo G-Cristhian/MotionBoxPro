@@ -35,12 +35,16 @@ export function CompareVersions({
 }) {
   const key = `${motionId}:${doneKey}`
   const [rows, setRows] = useState<ApiCompareRow[] | null>(() => cache.get(key) ?? null)
-  // another render finished or was deleted while this stays on screen: the old rows go at once (a deleted
-  // render's row could still be clicked), replaced by the new set's cached rows or the held room until they load
+  // another render finished or was deleted while this stays on screen: a deleted render's row goes at once (it
+  // could still be clicked), the rows still in the set stay, so a row button with keyboard focus keeps it, and a
+  // new render's row comes with the answer. The new set's cached rows, when there are some, are shown instead;
+  // the held room only when no row is left
   const [shownKey, setShownKey] = useState(key)
   if (shownKey !== key) {
     setShownKey(key)
-    setRows(cache.get(key) ?? null)
+    const kept = new Set(doneKey.split(','))
+    const left = (rows ?? []).filter((row) => kept.has(row.uuid))
+    setRows(cache.get(key) ?? (left.length ? left : null))
   }
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
