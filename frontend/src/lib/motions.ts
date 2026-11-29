@@ -237,17 +237,25 @@ export async function listReusableCalibrations(motionUuid: string): Promise<ApiR
  * or download. Free it when done.
  */
 export async function loadSyncSound(): Promise<string> {
+  // a server that never answers must not leave "Loading..." up for good (scan 4, F3)
+  const signal = AbortSignal.timeout(30_000)
+  const timedOut = () => new ApiError('The server did not answer within 30 seconds. Try again.')
   let response: Response
   try {
-    response = await fetch(`${DJANGO_URL}/api/v1/sync-sound/`, { credentials: 'include' })
+    response = await fetch(`${DJANGO_URL}/api/v1/sync-sound/`, { credentials: 'include', signal })
   } catch {
-    throw new ApiError(SOMETHING_WENT_WRONG)
+    throw signal.aborted ? timedOut() : new ApiError(SOMETHING_WENT_WRONG)
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) reportSessionLost()
     throw new ApiError(`Could not load the sync sound (HTTP ${response.status})`, response.status)
   }
-  return URL.createObjectURL(await response.blob())
+  // the body can fail too (a dropped connection): the same plain message, not the browser's own (scan 4, F5)
+  try {
+    return URL.createObjectURL(await response.blob())
+  } catch {
+    throw signal.aborted ? timedOut() : new ApiError(SOMETHING_WENT_WRONG)
+  }
 }
 
 /**

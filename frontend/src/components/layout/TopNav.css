@@ -457,3 +457,17 @@
   font-size: calc(12px * var(--font-scale));
   color: var(--muted);
 }
+
+/* the Sync sound panel: room for its two buttons and its instructions */
+.topnav__menu--wide {
+  width: min(340px, calc(100vw - 24px));
+}
+/* a panel that takes focus itself (it has no control of its own) shows no ring: its content is the point */
+.topnav__menu:focus {
+  outline: none;
+}
+/* in a short window the Sync sound panel scrolls on its own rather than running off the screen (scan 4 check) */
+.topnav__menu--wide {
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
