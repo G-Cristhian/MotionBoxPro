@@ -32,6 +32,9 @@ class Motion(models.Model):
         related_name="motions",
     )
     name = models.CharField(max_length=100)
+    # The highest version number this motion has given out, deleted versions included, so a number is never
+    # given twice: "v3" always means one render (its exports are named by it). StartRenderingSerializer
+    last_version_number = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     # Set on every save, e.g. when the motion is renamed
     updated_at = models.DateTimeField(auto_now=True)

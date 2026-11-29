@@ -22,6 +22,9 @@ S = MotionVersion.Status
 class DeleteTestCase(RenderFailureTestCase):
     def add_version(self, motion, status, number=None):
         number = number or (motion.versions.count() + 1)
+        # as starting a render does: the motion remembers the highest number it has given out
+        Motion.objects.filter(pk=motion.pk, last_version_number__lt=number).update(last_version_number=number)
+        motion.refresh_from_db()
         return MotionVersion.objects.create(motion=motion, number=number, height_m=1.75, status=status)
 
     def stranger(self):
@@ -169,3 +172,32 @@ class DeleteProjectTests(DeleteTestCase):
         project = Project.objects.create(owner=self.user, name="Competition")
         self.assertEqual(self.delete(project, client=self.stranger()).status_code, 404)
         self.assertTrue(Project.objects.filter(pk=project.pk).exists())
+
+
+class NumbersAreNeverReusedTests(DeleteTestCase):
+    """Fix plan item 5: a deleted render's number is not given to the next one, so "v3" always means one render."""
+
+    def start(self, motion):
+        from unittest import mock
+
+        from . import rendering
+
+        with mock.patch.object(rendering, "start_render", return_value=True):
+            url = reverse("motion_version_start", kwargs={"motion_uuid": motion.uuid})
+            return self.client.post(url, {"pose_model": "mediapipe"}, format="json")
+
+    def test_a_render_after_deleting_the_newest_takes_a_new_number(self):
+        motion = self.make_take()
+        self.add_version(motion, S.DONE)
+        self.add_version(motion, S.FAILED)
+        self.client.delete(reverse("motion_version_detail", kwargs={"motion_uuid": motion.uuid, "number": 2}))
+        self.assertEqual(self.start(motion).status_code, 202)
+        self.assertEqual(list(motion.versions.order_by("number").values_list("number", flat=True)), [1, 3])
+
+    def test_deleting_every_render_still_does_not_reuse_their_numbers(self):
+        motion = self.make_take()
+        self.start(motion)
+        motion.versions.update(status=S.FAILED)
+        self.client.delete(reverse("motion_version_detail", kwargs={"motion_uuid": motion.uuid, "number": 1}))
+        self.start(motion)
+        self.assertEqual(list(motion.versions.values_list("number", flat=True)), [2])

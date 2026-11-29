@@ -350,7 +350,11 @@ class StartRenderingSerializer(serializers.Serializer):
         motion = self.context["motion"]
         # no transaction of its own: StartRenderingView runs the checks and this inside one, holding the
         # user's lock, so no other start can take the same number in between
-        last = motion.versions.aggregate(last=Max("number"))["last"] or 0
+        # never a number given before, deleted versions included (Motion.last_version_number); the highest
+        # existing number counts too, for versions made before the motion remembered it
+        last = max(motion.last_version_number, motion.versions.aggregate(last=Max("number"))["last"] or 0)
+        motion.last_version_number = last + 1
+        motion.save(update_fields=["last_version_number"])
 
         return MotionVersion.objects.create(
             motion=motion,
