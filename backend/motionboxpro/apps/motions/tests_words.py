@@ -92,3 +92,20 @@ class RenderMessageTests(RenderFailureTestCase):
         lines = self.client.get(url).json()["lines"]
         self.assertTrue(lines)
         self.assertFalse([line for line in lines if OPTION.search(line)], lines)
+
+
+class WordsFixTests(SimpleTestCase):
+    """Fix plan items 20 and 21."""
+
+    def test_a_recording_name_with_two_dashes_keeps_the_sentence_with_the_cause(self):
+        line = 'ValueError: could not read "Take 2 --left" (Cam 1). Check the file is a video; upload it again.'
+        self.assertEqual(website_words(line), line)
+
+    def test_memory_advice_does_not_ask_for_a_setting_the_site_does_not_have(self):
+        shown = website_words(PIPELINE_ADVICE[-1])
+        self.assertNotIn("fewer videos", shown)
+        self.assertNotIn("--", shown)
+
+    def test_leaving_out_a_failed_video_says_to_delete_the_failed_render_first(self):
+        shown = website_words(PIPELINE_ADVICE[2])
+        self.assertIn("delete this render", shown)

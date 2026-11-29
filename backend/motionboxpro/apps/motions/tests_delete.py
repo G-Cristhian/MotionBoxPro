@@ -201,3 +201,18 @@ class NumbersAreNeverReusedTests(DeleteTestCase):
         self.client.delete(reverse("motion_version_detail", kwargs={"motion_uuid": motion.uuid, "number": 1}))
         self.start(motion)
         self.assertEqual(list(motion.versions.values_list("number", flat=True)), [2])
+
+
+class DeletedRenderStaysDeletedTests(DeleteTestCase):
+    """Fix plan item 9: a render deleted while its process still ran (wrongly marked failed) does not come back."""
+
+    def test_a_deleted_render_whose_process_finishes_later_does_not_come_back(self):
+        from . import rendering
+
+        motion = self.make_take()
+        version = self.add_version(motion, S.FAILED)
+        held = MotionVersion.objects.get(pk=version.pk)  # the render process's own copy of the row
+        response = self.client.delete(reverse("motion_version_detail", kwargs={"motion_uuid": motion.uuid, "number": 1}))
+        self.assertEqual(response.status_code, 204)
+        rendering._finish(held, S.DONE)
+        self.assertFalse(MotionVersion.objects.filter(motion=motion).exists())

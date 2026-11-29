@@ -630,7 +630,7 @@ def _run_pipeline(version, folder: Path, log) -> None:
     # imported here: the pipeline pulls in mediapipe, which only a render needs
     from mocap_pipeline.run_pipeline import run
 
-    from .render_settings import run_kwargs
+    from .render_settings import normalised, run_kwargs
 
     videos = _video_paths(version)
     # a reused calibration (More settings, SPEC-wave2.md item 7): the earlier render's stored calibration is written
@@ -640,6 +640,12 @@ def _run_pipeline(version, folder: Path, log) -> None:
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         if reuse:
             print(f"Reusing the calibration of {reuse}. The cameras must not have moved since that take.")
+        typed = normalised(version.settings)["clap_times"]
+        if typed:
+            # done check 5: the log says the times were given (the pipeline's own line reads the same either way)
+            sound = "Chirp" if normalised(version.settings)["sync_signal"] == "chirp" else "Clap"
+            print(f"{sound} times typed under More settings, so the sound is not searched: "
+                  + ", ".join(f"Cam {i + 1} {t:.2f} s" for i, t in enumerate(typed)))
         run(
             video_paths=videos,
             out_path=str(folder / "out3d.json"),
@@ -1122,8 +1128,22 @@ def _finish(version, status: str, error: str = "") -> None:
     version.finished_at = timezone.now()
     # Unconditional on purpose: the render's own result is final, even over a "failed" that
     # fail_stale_renders wrote while it seemed dead. A render that resumes after the machine
-    # slept can still end as done.
-    version.save()
+    # slept can still end as done. But only onto its own row: if the user deleted the render
+    # meanwhile (it showed as failed), a plain save would insert it again (fix plan item 9), so the
+    # result is dropped with the files it wrote
+    from django.db import DatabaseError, transaction
+
+    try:
+        # its own savepoint, so a refused update leaves the connection usable for the clean-up below
+        with transaction.atomic():
+            version.save(force_update=True)
+    except DatabaseError:
+        if type(version).objects.filter(pk=version.pk).exists():
+            raise
+        from . import points_files, quality_files
+
+        quality_files.delete(version)
+        points_files.delete(version)
 
 
 def _save_failure(version_pk: int, version, error: str, log: str | None = None, fresh: bool = True) -> None:

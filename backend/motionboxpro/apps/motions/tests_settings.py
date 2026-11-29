@@ -160,3 +160,20 @@ class ClapTimePastTheEndTests(SettingsTestCase):
                                  {"clap_times": [1.0, 99.0]}, format="json")
         self.assertEqual(check.status_code, 400)
         self.assertIn("past the end", str(check.json()))
+
+
+class TypedTimesInTheLogTests(SettingsTestCase):
+    def test_the_log_says_the_clap_times_were_typed(self):
+        logs = {}
+
+        def run(video_paths, out_path, **kw):
+            raise SystemExit("stop here")
+
+        self.use_pipeline(run)
+        motion = self.make_take()
+        self.start(motion, {"clap_times": [1.25, 0.8]})
+        version = motion.versions.get()
+        rendering.render_version(version.pk)
+        version.refresh_from_db()
+        self.assertIn("Clap times typed under More settings, so the sound is not searched: Cam 1 1.25 s, Cam 2 0.80 s",
+                      version.log)
