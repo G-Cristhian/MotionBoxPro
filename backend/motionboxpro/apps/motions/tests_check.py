@@ -187,6 +187,15 @@ class CheckWordsAfterScanTests(TestCase):
         self.assertEqual(body["verdict"], "problems")
         self.assertIn("sound can't be read", body["videos"][1]["notes"][0]["text"])
 
+    def test_with_the_chirp_chosen_a_video_without_sound_or_with_damaged_sound_is_told_about_the_chirp(self):
+        for reason, expected in (("/srv/x/IMG_1.MOV has no audio track", "its chirp can't be heard"),
+                                 ("/srv/x/IMG_1.MOV: the sound could not be read (Invalid data)", "its chirp can't be found")):
+            data = data_for([{}, {"clap_s": None, "clap_reason": reason}])
+            data["signal"] = "chirp"
+            text = video_check.words(data, ["Front", "Side"], 10.0)["videos"][1]["notes"][0]["text"]
+            self.assertIn(expected, text)
+            self.assertNotIn("clap", text)
+
     def test_a_picture_that_cannot_be_decoded_is_named(self):
         body = video_check.words(data_for([{}, {"readable": False, "no_picture": True}]), ["Front", "Side"], 10.0)
         self.assertEqual(body["verdict"], "problems")

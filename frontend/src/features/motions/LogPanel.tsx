@@ -60,12 +60,14 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
     if (el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [lines])
 
-  // while open, the page keeps room above the panel, so a control reached with Tab is never hidden behind it
-  // (WCAG 2.2, 2.4.11 Focus Not Obscured; scan C-F10)
+  // open or closed, the page keeps room above the panel, so a control reached with Tab is never hidden behind it
+  // (WCAG 2.2, 2.4.11 Focus Not Obscured; scan C-F10). The closed bar is 40 px tall, enough to cover a button whole
+  // (the website checks of 2026-11-29); WCAG technique C43, scroll-padding
   const panel = useRef<HTMLElement>(null)
+  const hasVersion = version !== null
   useLayoutEffect(() => {
     const root = document.documentElement
-    if (!open || !panel.current) return
+    if (!panel.current) return
     const set = () => {
       root.style.scrollPaddingBottom = `${(panel.current?.offsetHeight ?? 0) + 16}px`
     }
@@ -78,7 +80,8 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
       const el = e.target as HTMLElement | null
       const box = panel.current
       if (!el || !box || box.contains(el)) return
-      // keyboard focus only (a click is on something the user can see), and never inside a dialog or menu
+      // keyboard focus (and a text box, which browsers count as keyboard focus even when clicked: it is then moved
+      // clear of the panel too, which does no harm), and never inside a dialog or menu
       if (!el.matches(':focus-visible') || el.closest('[role="dialog"], [role="menu"], #modal-root')) return
       const overlap = el.getBoundingClientRect().bottom - box.getBoundingClientRect().top
       if (overlap > 0) window.scrollBy({ top: overlap + 16 })
@@ -89,7 +92,8 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
       document.removeEventListener('focusin', onFocus)
       root.style.scrollPaddingBottom = ''
     }
-  }, [open, lines])
+    // hasVersion: the panel is only on the page once there is a version
+  }, [open, lines, hasVersion])
 
   if (!version) return null
 

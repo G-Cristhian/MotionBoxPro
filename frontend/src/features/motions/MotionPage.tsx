@@ -695,7 +695,7 @@ export function MotionPage() {
               </p>
             )}
             {recordingError && (
-              <p role="alert" style={{ color: 'var(--pink)', fontSize: 13, marginTop: 10 }}>
+              <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, marginTop: 10 }}>
                 {recordingError}
               </p>
             )}
@@ -807,7 +807,7 @@ export function MotionPage() {
                     calibrations={calibrations}
                   />
                   {!settingsCheck.ok && (
-                    <ul role="alert" style={{ color: 'var(--pink)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
+                    <ul role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
                       {settingsCheck.problems.map((p) => (
                         <li key={p}>{p}</li>
                       ))}
@@ -835,12 +835,12 @@ export function MotionPage() {
                     </p>
                   )}
                   {lostNotice && (
-                    <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+                    <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
                       Lost connection with server.
                     </p>
                   )}
                   {renderError && (
-                    <p role="alert" style={{ color: 'var(--pink)', fontSize: 13 }}>
+                    <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
                       {renderError}
                     </p>
                   )}

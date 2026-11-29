@@ -106,12 +106,12 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
                                         "at 60 or 120: set the camera to 60 or 120 fps."))
         reason = v["clap_reason"] or ""
         if v["clap_s"] is None and ("has no audio track" in reason or "audio track is empty" in reason):
-            notes.append(_note(PROBLEM, "This video has no sound, so its clap can't be heard and it can't be matched "
+            notes.append(_note(PROBLEM, f"This video has no sound, so its {sound} can't be heard and it can't be matched "
                                         "in time with the others. Upload the original file from the phone (an exported "
                                         "or edited copy may have lost its sound), or record again with the microphone on."))
         elif v["clap_s"] is None and "the sound could not be read" in reason:
             notes.append(_note(PROBLEM, "This video's sound can't be read on the server (the file may be damaged), so "
-                                        "its clap can't be found. Upload the original file from the phone again."))
+                                        f"its {sound} can't be found. Upload the original file from the phone again."))
         elif v["clap_s"] is None:
             detail = _plain_reason(_without_paths(v["clap_reason"], data))
             notes.append(_note(PROBLEM, f"No {sound} found in the first {window_s:.0f} seconds, so this video can't be "

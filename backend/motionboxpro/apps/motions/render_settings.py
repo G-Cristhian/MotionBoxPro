@@ -5,7 +5,8 @@ settings stores DEFAULTS and calls run() with exactly the arguments it was calle
 (run_kwargs leaves every default out), so its result is the same.
 
     smoother        "savgol" (the pipeline's default) or "butterworth"
-    clap_loudness   1.0 "Normal", 0.7 "Quiet clap", 0.5 "Very quiet clap": multiplies how loud the clap must be
+    clap_loudness   1.0 "Normal", 0.7 "Quiet", 0.5 "Very quiet" (named without the sound, as on the page): multiplies
+                    how loud the clap or chirp must be
                     (run()'s clap_threshold)
     clap_times      None: each clap is found from the video's sound (the default); or one time in seconds per
                     camera, in camera order
@@ -22,7 +23,7 @@ from __future__ import annotations
 from rest_framework import serializers
 
 SMOOTHERS = ("savgol", "butterworth")
-CLAP_LOUDNESS = {1.0: "Normal", 0.7: "Quiet clap", 0.5: "Very quiet clap"}
+CLAP_LOUDNESS = {1.0: "Normal", 0.7: "Quiet", 0.5: "Very quiet"}
 SYNC_SIGNALS = ("clap", "chirp")
 MIN_FOV_DEG, MAX_FOV_DEG = 30.0, 120.0
 # a clap later than this in a video is a typing mistake; phones' takes are minutes long at most
@@ -168,7 +169,7 @@ class RenderSettingsSerializer(serializers.Serializer):
         if filled_for is not None and [str(u) for u in filled_for] != [str(l.recording.uuid) for l in links]:
             raise serializers.ValidationError({"cameras": (
                 "The cameras of this motion changed since the page was filled in (a camera was moved, added or "
-                "removed). Check the clap times and fields of view under \"More settings\" and start again."
+                "removed). Check the typed times and fields of view under \"More settings\" and start again."
             )})
         # a typed clap time at or past the end of its video would only fail the render after detection (item 12).
         # The video check says so in its answer instead (video_check._use_typed_times), so the rest still comes back
