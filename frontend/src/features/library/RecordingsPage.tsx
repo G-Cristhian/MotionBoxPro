@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { RecordingCard } from '@/components/ui/RecordingCard'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
@@ -79,15 +80,31 @@ export function RecordingsPage() {
   // A failed load stays null (not an empty list), so "No recordings yet" is never shown by mistake
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
+  // Try again keeps the message and its button ("Trying…") until the answer, so keyboard focus stays (issue #247)
+  const [loadRetrying, setLoadRetrying] = useState(false)
+  const keepLoadError = useRef(false)
+  const loadFocus = useRetryFocus()
 
   useEffect(() => {
-    setLoadError(null)
+    if (!keepLoadError.current) setLoadError(null)
+    keepLoadError.current = false
     listRecordings()
-      .then(setRecordings)
+      .then((list) => {
+        setRecordings(list)
+        setLoadError(null)
+        setLoadRetrying(false)
+      })
       .catch((err: unknown) => {
         setLoadError(err instanceof Error ? err.message : 'Could not load your recordings.')
+        setLoadRetrying(false)
       })
   }, [loadAttempt])
+
+  // after a Try again pressed from the keyboard: the page's heading when it loaded, the button when it failed again
+  useEffect(() => {
+    if (!loadRetrying) loadFocus.settle(loadError ? null : (document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main')))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadRetrying])
 
   async function onFileChosen(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -201,9 +218,15 @@ export function RecordingsPage() {
       {loadError && (
         <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
           {loadError}{' '}
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLoadAttempt((n) => n + 1)}>
-            Try again
-          </button>
+          <RetryButton
+            focus={loadFocus}
+            busy={loadRetrying}
+            onRetry={() => {
+              keepLoadError.current = true
+              setLoadRetrying(true)
+              setLoadAttempt((n) => n + 1)
+            }}
+          />
         </p>
       )}
 

@@ -1,4 +1,5 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
@@ -60,23 +61,43 @@ export function RecordingPage() {
   // Why the fetch failed. Only a 404 means the recording is not there; other errors can be retried.
   const [fetchError, setFetchError] = useState<{ notFound: boolean; message: string } | null>(null)
   const [fetchAttempt, setFetchAttempt] = useState(0)
+  // Try again keeps the error page and its button ("Trying…") until the answer, so keyboard focus stays (issue #247)
+  const [fetchRetrying, setFetchRetrying] = useState(false)
+  const keepFetchError = useRef(false)
+  const fetchFocus = useRetryFocus()
   useEffect(() => {
     setFetched(null)
-    setFetchError(null)
-    if (isNew || !recordingId) return
+    if (!keepFetchError.current) setFetchError(null)
+    keepFetchError.current = false
+    if (isNew || !recordingId) {
+      setFetchRetrying(false)
+      return
+    }
     let cancelled = false
     getRecording(recordingId)
-      .then((result) => { if (!cancelled) setFetched(result) })
+      .then((result) => {
+        if (cancelled) return
+        setFetched(result)
+        setFetchError(null)
+        setFetchRetrying(false)
+      })
       .catch((err: unknown) => {
         if (!cancelled) {
           setFetchError({
             notFound: isNotFound(err),
             message: err instanceof Error ? err.message : "Couldn't load this recording.",
           })
+          setFetchRetrying(false)
         }
       })
     return () => { cancelled = true }
   }, [isNew, recordingId, user, fetchAttempt])
+
+  // after a Try again pressed from the keyboard: the page's heading when it loaded, the button when it failed again
+  useEffect(() => {
+    if (!fetchRetrying) fetchFocus.settle(fetchError ? null : (document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main')))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchRetrying])
   const fresh = fetched?.id === recordingId ? fetched : undefined
   const recording = fresh ?? found
   // the motions this recording is a camera of, as the server listed them
@@ -91,15 +112,31 @@ export function RecordingPage() {
     return () => window.clearInterval(id)
   }, [live])
 
+  // "Retry recordings" keeps its message and button ("Trying…") until the answer, so keyboard focus stays (issue #247):
+  // the studio clears its error the moment a reload starts, so the message is kept here while it runs
+  const [recordingsRetry, setRecordingsRetry] = useState<string | null>(null)
+  const recordingsFocus = useRetryFocus()
+  useEffect(() => {
+    if (recordingsRetry === null) recordingsFocus.settle(recordingsError ? null : undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordingsRetry])
+  const recordingsProblem = recordingsError ?? recordingsRetry
+
   const recordingsStatus = (
     <>
-      {recordingsLoading && <p className="page-sub" role="status">Loading recordings…</p>}
-      {recordingsError && (
+      {recordingsLoading && !recordingsProblem && <p className="page-sub" role="status">Loading recordings…</p>}
+      {recordingsProblem && (
         <p className="page-sub" role="alert">
-          {recordingsError}{' '}
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => void refreshRecordings()}>
-            Retry recordings
-          </button>
+          {recordingsProblem}{' '}
+          <RetryButton
+            label="Retry recordings"
+            focus={recordingsFocus}
+            busy={recordingsRetry !== null}
+            onRetry={() => {
+              setRecordingsRetry(recordingsProblem)
+              void refreshRecordings().finally(() => setRecordingsRetry(null))
+            }}
+          />
         </p>
       )}
     </>
@@ -119,9 +156,16 @@ export function RecordingPage() {
         <h1 className="page-title">Couldn't load this recording</h1>
         <p className="page-sub" role="alert">{fetchError.message}</p>
         <p style={{ marginTop: 20 }}>
-          <button type="button" className="btn btn--primary" onClick={() => setFetchAttempt((n) => n + 1)}>
-            Try again
-          </button>
+          <RetryButton
+            className="btn btn--primary"
+            focus={fetchFocus}
+            busy={fetchRetrying}
+            onRetry={() => {
+              keepFetchError.current = true
+              setFetchRetrying(true)
+              setFetchAttempt((n) => n + 1)
+            }}
+          />
         </p>
       </div>
     )

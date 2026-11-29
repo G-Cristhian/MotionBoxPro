@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
@@ -77,6 +78,10 @@ export function MotionPage() {
   // null while loading; otherwise why the motion could not be loaded. Only a 404 means it is not there.
   const [loadError, setLoadError] = useState<{ notFound: boolean; message: string } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
+  // Try again keeps the error page and its button ("Trying…") until the answer, so keyboard focus stays (issue #247)
+  const [loadRetrying, setLoadRetrying] = useState(false)
+  const keepLoadError = useRef(false)
+  const loadFocus = useRetryFocus()
   const [addingRecording, setAddingRecording] = useState(false)
   // the motion recording whose performer is being set, if any
   const [choosingPerformer, setChoosingPerformer] = useState(false)
@@ -134,6 +139,9 @@ export function MotionPage() {
   const [resultsProblem, setResultsProblem] = useState<string | null>(null)
   const [resultsAttempt, setResultsAttempt] = useState(0)
   const [retryingResults, setRetryingResults] = useState(false)
+  // a Try again keeps the failure message (and its buttons, as "Trying…") until the answer, so keyboard focus is not
+  // dropped (issue #247)
+  const keepResultsProblem = useRef(false)
 
   // the motion itself, with its project and the recordings it uses
   useEffect(() => {
@@ -142,7 +150,8 @@ export function MotionPage() {
     // a reload of the previous motion still on its way is no longer the newest, so it's dropped
     reloadSeq.current += 1
     setDetail(null)
-    setLoadError(null)
+    if (!keepLoadError.current) setLoadError(null)
+    keepLoadError.current = false
     // errors belong to the motion they came from
     setRecordingError(null)
     setRenderError(null)
@@ -152,7 +161,10 @@ export function MotionPage() {
     setLostNotice(false)
     getMotion(motionId)
       .then((d) => {
-        if (!cancelled) setDetail(d)
+        if (cancelled) return
+        setDetail(d)
+        setLoadError(null)
+        setLoadRetrying(false)
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -160,6 +172,7 @@ export function MotionPage() {
             notFound: isNotFound(err),
             message: err instanceof Error ? err.message : "Couldn't load this motion.",
           })
+          setLoadRetrying(false)
         }
       })
 
@@ -167,6 +180,12 @@ export function MotionPage() {
       cancelled = true
     }
   }, [motionId, loadAttempt])
+
+  // after a Try again pressed from the keyboard: the page's heading when it loaded, the button when it failed again
+  useEffect(() => {
+    if (!loadRetrying) loadFocus.settle(loadError ? null : (document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main')))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadRetrying])
 
   // the next render's settings start from the newest render's (done check 6), or the defaults, and are filled again
   // when a newer render appears (a rerun) unless the user has edited them. When the cameras are moved, added or
@@ -310,12 +329,15 @@ export function MotionPage() {
   const showResults = currentStatus === 'done' && currentNumber !== undefined
   useEffect(() => {
     setResults(null)
-    setResultsProblem(null)
+    if (!keepResultsProblem.current) setResultsProblem(null)
+    keepResultsProblem.current = false
     if (!motionId || !showResults || currentNumber === undefined) return
     let cancelled = false
     getVersionResults(motionId, currentNumber)
       .then((reply) => {
-        if (!cancelled) setResults(reply)
+        if (cancelled) return
+        setResults(reply)
+        setResultsProblem(null)
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -518,9 +540,16 @@ export function MotionPage() {
           {loadError.message}
         </p>
         <p style={{ marginTop: 20 }}>
-          <button type="button" className="btn btn--primary" onClick={() => setLoadAttempt((n) => n + 1)}>
-            Try again
-          </button>
+          <RetryButton
+            className="btn btn--primary"
+            focus={loadFocus}
+            busy={loadRetrying}
+            onRetry={() => {
+              keepLoadError.current = true
+              setLoadRetrying(true)
+              setLoadAttempt((n) => n + 1)
+            }}
+          />
         </p>
       </div>
     )
@@ -805,6 +834,7 @@ export function MotionPage() {
               results={results}
               resultsProblem={resultsProblem}
               onRetryResults={() => {
+                keepResultsProblem.current = true
                 setRetryingResults(true)
                 setResultsAttempt((n) => n + 1)
               }}

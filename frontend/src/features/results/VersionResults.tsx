@@ -4,6 +4,7 @@ import { useSettings } from '@/app/SettingsProvider'
 import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
 import { AlertIcon } from '@/components/ui/Icons'
+import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { AtAGlance } from './AtAGlance'
 import { calibrationNoticeFor } from './calibrationWarning'
 import { CameraTiles } from './CameraTiles'
@@ -106,6 +107,14 @@ export function VersionResults({
   const { settings, theme: themeNow } = useSettings()
   const [attempt, setAttempt] = useState(0)
   const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
+  // Try again on the skeleton keeps its message and button ("Trying…") until the answer, so keyboard focus stays;
+  // the player then takes it (issue #247). The cameras' and the quality's Try again do the same.
+  const [skeletonRetrying, setSkeletonRetrying] = useState(false)
+  const keepSkeleton = useRef(false)
+  const skeletonFocus = useRetryFocus()
+  const camerasFocus = useRetryFocus()
+  const qualityFocus = useRetryFocus()
+  const qualityHeading = useRef<HTMLHeadingElement>(null)
   const controlsRef = useRef<ViewControls | null>(null)
   // the 3D view crashed: its buttons would do nothing, so they go
   const [sceneCrashed, setSceneCrashed] = useState(false)
@@ -123,10 +132,12 @@ export function VersionResults({
       return
     }
     const controller = new AbortController()
-    setSkeleton({ kind: 'loading' })
+    if (!keepSkeleton.current) setSkeleton({ kind: 'loading' })
     Promise.all([loadVersionBvhText(motionId, number, controller.signal), import('@/features/viewer/motion')])
       .then(([text, { motionFromBvh }]) => {
         if (controller.signal.aborted) return
+        keepSkeleton.current = false
+        setSkeletonRetrying(false)
         const motion = motionFromBvh(text, `v${number}`)
         const playback = createPlayback({ frames: motion.times.length, fps: motion.fps })
         // a one-frame take has nothing to play, so it does not start "playing" (round 3, 3.B)
@@ -136,6 +147,8 @@ export function VersionResults({
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        keepSkeleton.current = false
+        setSkeletonRetrying(false)
         const message = err instanceof Error ? err.message : String(err)
         setSkeleton({ kind: 'error', message: `The skeleton could not be shown. ${message}` })
       })
@@ -152,13 +165,32 @@ export function VersionResults({
   }, [loadedPlayback])
 
   // per-frame quality: the version's stored file, the development sample, or a reason (useVersionQuality.ts)
-  const { quality, retry: retryQuality } = useVersionQuality({
+  const { quality, retry: retryQuality, retrying: retryingQuality } = useVersionQuality({
     motionId,
     number: number ?? null,
     frames: skeleton.kind === 'ready' ? skeleton.playback.frames : null,
     results,
     resultsProblem,
   })
+
+  // where keyboard focus goes after a Try again pressed from the keyboard (issue #247): the player, or the quality
+  // heading, once the reload worked; the button again when it failed
+  const player = () =>
+    viewerRef.current?.querySelector<HTMLElement>('.results__canvaswrap') ?? viewerRef.current ?? null
+  useEffect(() => {
+    if (!skeletonRetrying) skeletonFocus.settle(skeleton.kind === 'ready' ? player() : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skeletonRetrying])
+  useEffect(() => {
+    if (!retryingResults) camerasFocus.settle(results ? player() : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryingResults])
+  useEffect(() => {
+    // the button again only while it is still offered; any other answer is read from the heading
+    const offered = quality.kind === 'missing' && quality.canRetry
+    if (!retryingQuality) qualityFocus.settle(offered ? null : qualityHeading.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryingQuality])
 
   // every joint's and bone's class on every frame, built once per take
   const table = useMemo(() => {
@@ -278,7 +310,9 @@ export function VersionResults({
   // "Colours and cameras" on the motion page (compactSide)
   const sideDetails = () => (
     <>
-        <h2 className="eyebrow">Joint quality</h2>
+        <h2 ref={qualityHeading} className="eyebrow">
+          Joint quality
+        </h2>
         {quality.kind === 'ready' ? (
           <p className="results__muted" role="status">
             Recorded for {quality.file.frames.toLocaleString()} frames from {quality.file.cameras.length} cameras.
@@ -289,9 +323,7 @@ export function VersionResults({
           <div className="results__muted" role="status">
             <p>{quality.reason}</p>
             {quality.canRetry && (
-              <button type="button" className="btn btn--ghost btn--sm" onClick={retryQuality}>
-                Try again
-              </button>
+              <RetryButton focus={qualityFocus} busy={retryingQuality} onRetry={retryQuality} />
             )}
           </div>
         ) : quality.kind === 'loading' ? (
@@ -401,9 +433,16 @@ export function VersionResults({
             {skeleton.kind === 'error' && (
               <div className="results__scene-message" role="alert">
                 <p>{skeleton.message}</p>
-                <button type="button" className="btn btn--white btn--sm" onClick={() => setAttempt((n) => n + 1)}>
-                  Try again
-                </button>
+                <RetryButton
+                  className="btn btn--white btn--sm"
+                  focus={skeletonFocus}
+                  busy={skeletonRetrying}
+                  onRetry={() => {
+                    keepSkeleton.current = true
+                    setSkeletonRetrying(true)
+                    setAttempt((n) => n + 1)
+                  }}
+                />
               </div>
             )}
             {webgl && !sceneCrashed && skeleton.kind !== 'error' && <ViewButtons controlsRef={controlsRef} />}
@@ -414,14 +453,12 @@ export function VersionResults({
                 <span>{cameraProblem}</span>
                 {/* a failed call can be asked again; a take without camera data cannot */}
                 {!results && resultsProblem && (
-                  <button
-                    type="button"
+                  <RetryButton
                     className="btn btn--white btn--sm"
-                    onClick={onRetryResults}
-                    disabled={retryingResults}
-                  >
-                    {retryingResults ? 'Trying…' : 'Try again'}
-                  </button>
+                    focus={camerasFocus}
+                    busy={retryingResults}
+                    onRetry={onRetryResults}
+                  />
                 )}
               </div>
             )}
@@ -441,6 +478,7 @@ export function VersionResults({
             results={results}
             resultsProblem={resultsProblem}
             onRetryResults={onRetryResults}
+            retryingResults={retryingResults}
             playback={skeleton.playback}
             picked={pickedCamera}
           />
