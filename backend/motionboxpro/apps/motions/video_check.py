@@ -120,6 +120,9 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
                                            "clap once, loudly, where every phone can hear it,")
                                         + " in the first few seconds."
                                         + (f" ({detail})" if detail else "")))
+        elif v.get("typed_past_end"):
+            notes.append(_note(PROBLEM, f"The {sound} time typed under \"More settings\", {v['clap_s']:.2f} s, is at or "
+                                        f"past the end of this video ({v['duration_s']:.1f} s long). Fix the time."))
         elif v.get("typed"):
             notes.append(_note(INFO, f"{sound.capitalize()} time typed under \"More settings\": {v['clap_s']:.2f} s. "
                                      "The sound is not searched."))
@@ -183,6 +186,8 @@ def _use_typed_times(data: dict, clap_times: list[float]) -> None:
     for v, t in zip(data["videos"], clap_times):
         if v["readable"]:
             v["clap_s"], v["clap_reason"], v["clap_late"], v["typed"] = float(t), None, False, True
+            length = v.get("duration_s")
+            v["typed_past_end"] = bool(length and float(t) >= length)
     data["across"]["disagreements"] = []
     data["across"]["cross_check_error"] = None
 

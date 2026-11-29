@@ -124,3 +124,29 @@ test('an ear picks the Head, not the Neck that also takes the shoulders', () => 
   const f = file({ rig_sources: { Neck: ['LEFT_SHOULDER', 'RIGHT_SHOULDER', 'LEFT_EAR', 'RIGHT_EAR'], Head: ['LEFT_EAR', 'RIGHT_EAR'] } })
   assert.equal(skeletonJointFor(f, ['Hips', 'Neck', 'Head'], 'LEFT_EAR'), 2)
 })
+
+// fix check of the fix round
+test('staggered losses of different joints stay separate marks instead of one over the whole take', () => {
+  const n = 600
+  const joints = Array.from({ length: 6 }, (_, j) => `J${j}`)
+  const state: Record<string, string> = {}
+  joints.forEach((j, k) => {
+    const s = Array(n).fill('g')
+    for (let rep = 0; rep < 4; rep++) for (let f = rep * 150 + k * 20; f < rep * 150 + k * 20 + 30; f++) if (f < n) s[f] = 'u'
+    state[j] = s.join('')
+  })
+  const rows = Object.fromEntries(joints.map((j) => [j, Array(n).fill(150)]))
+  const marks = findMarks(file({ frames: n, joints, state, per_camera_cpx: { cam0: rows, cam1: rows } }))
+  assert.ok(marks.length >= 4, `${marks.length} marks`)
+  assert.ok(marks.every((m) => m.end - m.start < 150), 'no mark spans more than one loss event')
+})
+
+test('a joint seen in most frames of a span is not marked lost; a joint lost most of the time on and off says so', () => {
+  const flicker = Array(F).fill('g')
+  for (let f = 0; f < F; f += 4) flicker[f] = 'u'
+  assert.deepEqual(findMarks(file({ state: { LEFT_WRIST: flicker.join(''), RIGHT_KNEE: states([]) } })), [])
+  const mostly = Array(F).fill('u')
+  for (let f = 3; f < 60; f += 3) mostly[f] = 'g'
+  const marks = findMarks(file({ state: { LEFT_WRIST: mostly.join(''), RIGHT_KNEE: states([]) } }))
+  assert.match(marks[0].sentence, /lost on and off/)
+})

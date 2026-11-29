@@ -88,21 +88,26 @@ export function findAllMarks(file: QualityFile, cameraLabels: Record<string, str
   const marks: TimelineMark[] = []
 
   // lost stretches per joint, then merged across joints where they overlap
-  const lost: { a: number; b: number; joint: string; counts: Record<string, number> }[] = []
+  const lost: { a: number; b: number; joint: string; counts: Record<string, number>; onAndOff: boolean }[] = []
   for (const joint of file.joints) {
     const states = file.state[joint] ?? ''
     const isLost = Array.from(states, (c) => c === 'u' || c === 'r' || c === 'f')
     for (const [a, b] of stretches(isLost, minLength, joinGap)) {
       const counts: Record<string, number> = { u: 0, r: 0, f: 0 }
       for (let f = a; f <= b; f++) if (states[f] in counts) counts[states[f]]++
-      lost.push({ a, b, joint, counts })
+      const lostFrames = counts.u + counts.r + counts.f
+      // a joint seen in most of the span was not lost there, only flickering (fix check, item 11d)
+      if (lostFrames < (b - a + 1) / 2) continue
+      lost.push({ a, b, joint, counts, onAndOff: lostFrames < 0.8 * (b - a + 1) })
     }
   }
   lost.sort((x, y) => x.a - y.a)
+  // a stretch joins a group only if it overlaps the group's first stretch, so a chain of staggered losses does
+  // not grow into one mark over the whole take (fix check, new problem 1)
   const groups: (typeof lost)[] = []
   for (const s of lost) {
     const g = groups[groups.length - 1]
-    if (g && s.a <= Math.max(...g.map((x) => x.b))) g.push(s)
+    if (g && s.a <= g[0].b) g.push(s)
     else groups.push([s])
   }
   for (const g of groups) {
@@ -113,9 +118,10 @@ export function findAllMarks(file: QualityFile, cameraLabels: Record<string, str
     const why = WHY[Object.entries(counts).sort((p, q) => q[1] - p[1])[0][0]]
     const longest = [...g].sort((p, q) => q.b - q.a - (p.b - p.a))[0]
     const joints = file.joints.filter((j) => g.some((x) => x.joint === j))
+    const verb = g.every((x) => x.onAndOff) ? 'lost on and off' : 'lost'
     marks.push({
       kind: 'lost', start: a, end: b, joint: longest.joint, camera: null, worstPx: null,
-      sentence: `${jointList(joints)} lost ${span(a, b)}: ${joints.length > 1 ? 'mostly because ' : ''}${why}.`,
+      sentence: `${jointList(joints)} ${verb} ${span(a, b)}: ${joints.length > 1 ? 'mostly because ' : ''}${why}.`,
     })
   }
 

@@ -92,6 +92,8 @@ export function MotionPage() {
   const settingsFor = useRef<{ motion: string; newest: string | null; edited: boolean } | null>(null)
   // the video check's latest answer, for "Use the video check's times" and which cameras have lens data
   const [checkResult, setCheckResult] = useState<ApiVideoCheck | null>(null)
+  // the cameras (recording ids in order) that answer is for
+  const [checkedOrder, setCheckedOrder] = useState<string[] | null>(null)
   // once a version exists, the motion's recordings are fixed
   const locked = (detail?.versions.length ?? 0) > 0
   const [recordingError, setRecordingError] = useState<string | null>(null)
@@ -205,7 +207,10 @@ export function MotionPage() {
   const [calibrations, setCalibrations] = useState<ApiReusableCalibrations | null>(null)
   const cameraKey = (detail?.recordings ?? []).map((r) => `${r.recording}:${r.camera_slot}`).join(',')
   // finished renders (manual edits are not in the comparison)
-  const doneCount = (detail?.versions ?? []).filter((v) => v.status === 'done' && v.source === 'pipeline').length
+  const doneVersions = (detail?.versions ?? []).filter((v) => v.status === 'done' && v.source === 'pipeline')
+  const doneCount = doneVersions.length
+  // which renders are finished, so a delete plus a new render (same count) still reloads the comparison
+  const doneKey = doneVersions.map((v) => v.uuid).join(',')
   useEffect(() => {
     if (!motionId || !detail) return
     let cancelled = false
@@ -230,7 +235,7 @@ export function MotionPage() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [motionId, detail?.uuid, cameraKey, doneCount])
+  }, [motionId, detail?.uuid, cameraKey, doneKey, renderHeight?.height_m])
   // the cameras the video check found iPhone lens data for (its answer is dropped when the cameras change)
   const hasLens = checkResult && checkResult.videos.length === order.length ? checkResult.videos.map((v) => Boolean(v.lens)) : []
   const settingsCheck = toRequest(settingsForm, cameraNames, hasLens)
@@ -499,12 +504,20 @@ export function MotionPage() {
     const source = current
     const settings = rerunSettings(source.settings)
     // a reused calibration whose render has been deleted can't be reused again (fix plan item 26)
-    if (settings.calibration_from && !(calibrations?.calibrations ?? []).some((c) => c.uuid === settings.calibration_from && c.usable)) {
-      setRenderError(
-        'This render reused the calibration of a render that is no longer there. Choose a calibration under "More settings" and start rendering there.',
-      )
-      showProcessing()
-      return
+    if (settings.calibration_from) {
+      const listed = calibrations?.calibrations.find((c) => c.uuid === settings.calibration_from)
+      const problem = !calibrations
+        ? 'The calibrations are still loading. Try again in a moment.'
+        : !listed
+          ? 'This render reused the calibration of a render that is no longer there (or no longer fits these cameras). Choose a calibration under "More settings" and start rendering there.'
+          : !listed.usable
+            ? `This render's calibration can't be reused now: ${listed.why_not}. Choose another under "More settings" and start rendering there.`
+            : null
+      if (problem) {
+        setRenderError(problem)
+        showProcessing()
+        return
+      }
     }
     setRendering(true)
     setRenderError(null)
@@ -714,7 +727,10 @@ export function MotionPage() {
                 count={detail.recordings.length}
                 settings={forCheck.settings}
                 partial={forCheck.partial}
-                onResult={setCheckResult}
+                onResult={(result) => {
+                  setCheckResult(result)
+                  setCheckedOrder(result ? order : null)
+                }}
               />
             )}
           </section>
@@ -786,7 +802,7 @@ export function MotionPage() {
                     }}
                     cameraNames={cameraNames}
                     check={checkResult}
-                    checkedCameras={checkResult ? order : null}
+                    checkedCameras={checkResult ? checkedOrder : null}
                     hasLens={hasLens}
                     calibrations={calibrations}
                   />
@@ -868,6 +884,7 @@ export function MotionPage() {
               <CompareVersions
                 motionId={motionId}
                 doneCount={doneCount}
+                doneKey={doneKey}
                 currentUuid={current?.uuid ?? null}
                 onSelect={setSelectedVersion}
               />

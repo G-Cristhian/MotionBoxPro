@@ -291,7 +291,8 @@ class MotionCheckVideosView(OneMotionMixin, APIView):
             return Response({"detail": "Add recordings to this motion first."}, status=400)
         # the clap loudness, sync signal and typed clap times from "More settings", so the check hears what the
         # render will (SPEC-wave2.md item 3); an empty body checks with the defaults
-        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras, "motion": motion})
+        settings = RenderSettingsSerializer(data=request.data or {}, context={"cameras": cameras, "motion": motion,
+                                                                               "for_check": True})
         settings.is_valid(raise_exception=True)
         try:
             return Response(check_motion(motion, dict(settings.validated_data)))

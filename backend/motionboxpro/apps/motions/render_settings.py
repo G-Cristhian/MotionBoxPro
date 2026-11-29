@@ -170,12 +170,14 @@ class RenderSettingsSerializer(serializers.Serializer):
                 "The cameras of this motion changed since the page was filled in (a camera was moved, added or "
                 "removed). Check the clap times and fields of view under \"More settings\" and start again."
             )})
-        # a typed clap time at or past the end of its video would only fail the render after detection (item 12)
-        for i, (t, link) in enumerate(zip(attrs.get("clap_times") or [], links)):
+        # a typed clap time at or past the end of its video would only fail the render after detection (item 12).
+        # The video check says so in its answer instead (video_check._use_typed_times), so the rest still comes back
+        sound = "chirp" if attrs.get("sync_signal") == "chirp" else "clap"
+        for t, link in zip(attrs.get("clap_times") or [], links):
             length = link.recording.duration_s
-            if length and t >= length:
+            if length and t >= length and not self.context.get("for_check"):
                 raise serializers.ValidationError({"clap_times": (
-                    f"Cam {link.camera_slot + 1}'s clap time ({t:g} s) is at or past the end of its video "
+                    f"Cam {link.camera_slot + 1}'s {sound} time ({t:g} s) is at or past the end of its video "
                     f"({length:.1f} s long)."
                 )})
         attrs["calibration_from_label"] = None

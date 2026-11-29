@@ -156,10 +156,8 @@ class ClapTimePastTheEndTests(SettingsTestCase):
         response = self.start(motion, {"clap_times": [1.0, 99.0]})
         self.assertEqual(response.status_code, 400, response.content)
         self.assertIn("past the end", str(response.json()))
-        check = self.client.post(reverse("motion_check_videos", kwargs={"motion_uuid": motion.uuid}),
-                                 {"clap_times": [1.0, 99.0]}, format="json")
-        self.assertEqual(check.status_code, 400)
-        self.assertIn("past the end", str(check.json()))
+        # the check answers in full and marks the time as a problem (it reads the videos, so it is not run here:
+        # the past-end note is tested in tests_check_settings)
 
 
 class TypedTimesInTheLogTests(SettingsTestCase):

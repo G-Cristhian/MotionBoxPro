@@ -85,3 +85,12 @@ class CheckWithSettingsTests(TestCase):
         motion = self.motion("quiet0.mp4", "quiet1.mp4")
         self.assertEqual(self.check(motion, {"clap_times": [1.0]}).status_code, 400)
         self.assertEqual(self.check(motion, {"clap_loudness": 0.2}).status_code, 400)
+
+    def test_a_typed_time_past_the_end_is_a_problem_in_the_check_and_the_rest_still_comes_back(self):
+        motion = self.motion("noclap.mp4", "quiet1.mp4")
+        result = self.check(motion, {"clap_times": [1.5, 99.0]})
+        self.assertEqual(result.status_code, 200, result.content)
+        data = result.json()
+        self.assertEqual(data["verdict"], "problems")
+        self.assertIn("past the end", " ".join(n["text"] for n in data["videos"][1]["notes"]))
+        self.assertIsNotNone(data["videos"][0]["width"])

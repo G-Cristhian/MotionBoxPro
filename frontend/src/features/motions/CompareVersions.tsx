@@ -30,16 +30,19 @@ function settingsWords(row: ApiCompareRow): string {
 export function CompareVersions({
   motionId,
   doneCount,
+  doneKey,
   currentUuid,
   onSelect,
 }: {
   motionId: string
   /** how many renders are finished; the table reloads when it changes and shows from two */
   doneCount: number
+  /** the finished renders' ids; the table reloads when they change */
+  doneKey: string
   currentUuid: string | null
   onSelect: (uuid: string) => void
 }) {
-  const key = `${motionId}:${doneCount}`
+  const key = `${motionId}:${doneKey}`
   const [rows, setRows] = useState<ApiCompareRow[] | null>(() => cache.get(key) ?? null)
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -58,7 +61,7 @@ export function CompareVersions({
       })
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [motionId, doneCount, attempt])
+  }, [motionId, doneKey, attempt])
 
   useEffect(() => {
     if (!rows || !focusAfterSelect) return
