@@ -164,13 +164,14 @@ class MotionCalibrationsView(OneMotionMixin, APIView):
     """
 
     def get(self, request, motion_uuid):
-        from .render_settings import calibration_label, matching_calibrations
+        from .render_settings import calibration_label, camera_sizes, matching_calibrations
 
         motion = self.get_motion()
         result = []
-        for v in matching_calibrations(motion, request.user):
+        for v, why_not in matching_calibrations(motion, request.user):
             errors = v.calibration.get("reprojection_error_px") if isinstance(v.calibration, dict) else None
-            numbers = [e for e in errors if isinstance(e, (int, float))] if isinstance(errors, list) else []
+            values = errors.values() if isinstance(errors, dict) else (errors if isinstance(errors, list) else [])
+            numbers = [e for e in values if isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e)]
             result.append({
                 "uuid": str(v.uuid),
                 "label": calibration_label(v),
@@ -180,8 +181,15 @@ class MotionCalibrationsView(OneMotionMixin, APIView):
                 "created_at": v.created_at.isoformat(),
                 # the worst camera's calibration error, px; None when the calibration does not say
                 "worst_error_px": round(max(numbers), 2) if numbers else None,
+                # the source take's cameras in order, so the user can see they are the same cameras
+                "cameras": getattr(v.motion, "_camera_names", None),
+                "height_m": v.height_m,
+                "usable": why_not is None,
+                "why_not": why_not or "",
             })
-        return Response(result)
+        sizes = camera_sizes(motion)
+        # sizes_known false: a video's size is not known, so nothing can be matched (fix plan item 26)
+        return Response({"calibrations": result, "sizes_known": bool(sizes) and None not in sizes})
 
 
 class MotionProjectCreateView(OneMotionMixin, generics.CreateAPIView):

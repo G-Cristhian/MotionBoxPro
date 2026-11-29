@@ -212,11 +212,23 @@ export interface ApiReusableCalibration {
   created_at: string
   /** the worst camera's calibration error, px; null when unknown */
   worst_error_px: number | null
+  /** the source take's cameras in order */
+  cameras: string[] | null
+  height_m: number | null
+  /** false when it fits the cameras but can't be reused (made at another height); why_not says why */
+  usable: boolean
+  why_not: string
+}
+
+export interface ApiReusableCalibrations {
+  calibrations: ApiReusableCalibration[]
+  /** false when a video's size is unknown, so nothing can be matched */
+  sizes_known: boolean
 }
 
 /** The user's finished renders whose calibration fits this motion's cameras (same count and video sizes), newest first. */
-export async function listReusableCalibrations(motionUuid: string): Promise<ApiReusableCalibration[]> {
-  return djangoJson<ApiReusableCalibration[]>(`${BASE}${motionUuid}/calibrations/`)
+export async function listReusableCalibrations(motionUuid: string): Promise<ApiReusableCalibrations> {
+  return djangoJson<ApiReusableCalibrations>(`${BASE}${motionUuid}/calibrations/`)
 }
 
 /**

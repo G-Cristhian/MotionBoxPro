@@ -47,17 +47,35 @@ def camera_sizes(motion) -> list[tuple]:
     ]
 
 
-def matching_calibrations(motion, user):
+def _cameras(motion) -> list:
+    return list(motion.motion_recordings.select_related("recording").order_by("camera_slot"))
+
+
+def render_height(motion) -> float | None:
+    """The height a render of `motion` takes now (StartRenderingSerializer: the first camera with a height)."""
+    from .serializers import render_height_link
+
+    link = render_height_link(_cameras(motion))
+    return link.recording.effective_height if link else None
+
+
+def matching_calibrations(motion, user) -> list[tuple]:
     """
-    The user's finished renders whose calibration can be reused for `motion`: same number of cameras and the same
-    known video size camera by camera (a calibration holds each camera's place and lens for one picture size). The
-    newest first. Whether the cameras stood in the same places can't be known; the page says so.
+    The user's finished renders whose calibration fits `motion`'s cameras, newest first, each as (version,
+    why_not): why_not is None when it can be reused, or why not in words. A calibration fits when it has the same
+    number of cameras, the same known video size camera by camera, and every recording the two motions share sits in
+    the same place (fix plan item 2); one made at another performer height is listed but not usable, since a reused
+    calibration keeps the scale it was made with (item 4). Whether the cameras stood in the same places can't be
+    known; the page says so.
     """
     from .models import MotionVersion
 
-    want = camera_sizes(motion)
+    links = _cameras(motion)
+    want = [(l.recording.width, l.recording.height) if l.recording.width and l.recording.height else None for l in links]
     if not want or None in want:
         return []
+    place = {l.recording_id: i for i, l in enumerate(links)}
+    height = render_height(motion)
     found = []
     candidates = (
         MotionVersion.objects.filter(motion__owner=user, status=MotionVersion.Status.DONE,
@@ -66,12 +84,22 @@ def matching_calibrations(motion, user):
         .defer("out3d", "bvh", "log")
         .order_by("-created_at")
     )
-    sizes: dict[int, list] = {}
+    seen: dict[int, bool] = {}
     for version in candidates:
-        if version.motion_id not in sizes:
-            sizes[version.motion_id] = camera_sizes(version.motion)
-        if sizes[version.motion_id] == want:
-            found.append(version)
+        if version.motion_id not in seen:
+            theirs = _cameras(version.motion)
+            sizes = [(l.recording.width, l.recording.height) if l.recording.width and l.recording.height else None
+                     for l in theirs]
+            same_places = all(place.get(l.recording_id, i) == i for i, l in enumerate(theirs))
+            seen[version.motion_id] = sizes == want and same_places
+            version.motion._camera_names = [l.recording.name or f"Cam {l.camera_slot + 1}" for l in theirs]
+        if not seen[version.motion_id]:
+            continue
+        why_not = None
+        if height is not None and version.height_m is not None and abs(version.height_m - height) > 0.005:
+            why_not = (f"made at a performer height of {version.height_m:.2f} m, and this render's is {height:.2f} m; "
+                       "a reused calibration keeps its scale, so make a new one")
+        found.append((version, why_not))
     return found
 
 
@@ -150,11 +178,12 @@ class RenderSettingsSerializer(serializers.Serializer):
         attrs["calibration_from_label"] = None
         chosen = attrs.get("calibration_from")
         if chosen is not None:
-            match = next((v for v in matching_calibrations(motion, motion.owner) if str(v.uuid) == str(chosen)), None) if motion else None
+            match = next((v for v, why_not in matching_calibrations(motion, motion.owner)
+                          if str(v.uuid) == str(chosen) and why_not is None), None) if motion else None
             if match is None:
                 raise serializers.ValidationError({"calibration_from": (
-                    "That calibration can't be reused here: choose one of the offered ones (a finished render of yours "
-                    "with the same number of cameras and the same video sizes), or make a new calibration."
+                    "That calibration can't be reused here (its render is gone, its cameras differ, or it was made at "
+                    "another performer height). Choose another under \"More settings\", or make a new calibration."
                 )})
             attrs["calibration_from_label"] = calibration_label(match)
         return attrs

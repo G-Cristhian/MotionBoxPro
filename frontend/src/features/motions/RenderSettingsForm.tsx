@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { POSE_LABEL, type ApiReusableCalibration, type ApiVideoCheck } from '@/lib/motions'
+import { POSE_LABEL, type ApiReusableCalibrations, type ApiVideoCheck } from '@/lib/motions'
 import {
   CLAP_LOUDNESS,
   DEFAULT_FOV_DEG,
@@ -42,7 +42,7 @@ export function RenderSettingsForm({
   /** per camera, true when the check found iPhone lens data (its field of view box is left out) */
   hasLens: boolean[]
   /** the calibrations this motion can reuse (SPEC-wave2.md item 7); null while they load or could not be loaded */
-  calibrations: ApiReusableCalibration[] | null
+  calibrations: ApiReusableCalibrations | null
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -176,25 +176,30 @@ export function RenderSettingsForm({
               onChange={(e) => set({ calibrationFrom: e.target.value || null })}
             >
               <option value="">Make a new calibration (default)</option>
-              {(calibrations ?? []).map((c) => (
-                <option key={c.uuid} value={c.uuid}>
+              {(calibrations?.calibrations ?? []).map((c) => (
+                <option key={c.uuid} value={c.uuid} disabled={!c.usable}>
                   Reuse {c.label} · {POSE_LABEL[c.pose_model] ?? c.pose_model}
                   {c.worst_error_px !== null ? ` · worst camera ${c.worst_error_px} px` : ''}
+                  {c.cameras ? ` · ${c.cameras.join(', ')}` : ''}
+                  {c.usable ? '' : ` (not usable: ${c.why_not})`}
                 </option>
               ))}
             </select>
             {form.calibrationFrom ? (
               <span className="rsettings__hint rsettings__warn" role="note">
-                The cameras must not have moved, turned or zoomed since that take was filmed, or the 3D will be wrong.
-                Compare the calibration numbers in the results with that render's.
+                The same phones must stand in the same places, in the same order, without turning or zooming, as when that
+                take was filmed, or the 3D will be wrong. The calibration numbers are copied, so they can't tell; check
+                the triangulation error and bone length spread in the results against that render's.
               </span>
             ) : (
               <span className="rsettings__hint">
                 {calibrations === null
                   ? 'Looking for calibrations to reuse…'
-                  : calibrations.length === 0
-                    ? 'No finished render of yours has cameras like these (same number and video sizes) to reuse.'
-                    : 'Reuse one when the cameras stayed where they were for an earlier take, for example if this take calibrates badly.'}
+                  : !calibrations.sizes_known
+                    ? "A video's size is not known, so no calibration can be matched to these cameras."
+                    : calibrations.calibrations.length === 0
+                      ? 'No finished render of yours has cameras like these (same number, video sizes and order) to reuse.'
+                      : 'Reuse one when the cameras stayed where they were for an earlier take, for example if this take calibrates badly.'}
               </span>
             )}
           </label>

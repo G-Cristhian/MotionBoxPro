@@ -20,7 +20,7 @@ import {
   type ApiMotion,
   type ApiMotionRecording,
   type ApiVersionResults,
-  type ApiReusableCalibration,
+  type ApiReusableCalibrations,
   type ApiVideoCheck,
   type ExportFormat,
 } from '@/lib/motions'
@@ -202,23 +202,28 @@ export function MotionPage() {
   const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
   // the calibrations a render of this motion can reuse (SPEC-wave2.md item 7); asked again when the cameras or the
   // number of finished renders change. A choice no longer offered (its render deleted) goes back to a new one
-  const [calibrations, setCalibrations] = useState<ApiReusableCalibration[] | null>(null)
+  const [calibrations, setCalibrations] = useState<ApiReusableCalibrations | null>(null)
   const cameraKey = (detail?.recordings ?? []).map((r) => `${r.recording}:${r.camera_slot}`).join(',')
   const doneCount = (detail?.versions ?? []).filter((v) => v.status === 'done').length
   useEffect(() => {
     if (!motionId || !detail) return
     let cancelled = false
-    setCalibrations(null)
+    // the previous list stays while this one loads, so a chosen calibration keeps its option on screen
     listReusableCalibrations(motionId)
       .then((list) => {
         if (cancelled) return
         setCalibrations(list)
         setSettingsForm((f) =>
-          f.calibrationFrom && !list.some((c) => c.uuid === f.calibrationFrom) ? { ...f, calibrationFrom: null } : f,
+          f.calibrationFrom && !list.calibrations.some((c) => c.uuid === f.calibrationFrom && c.usable)
+            ? { ...f, calibrationFrom: null }
+            : f,
         )
       })
       .catch(() => {
-        if (!cancelled) setCalibrations([])
+        if (cancelled) return
+        // nothing offered, and no choice kept that the list could not confirm (fix plan item 26)
+        setCalibrations({ calibrations: [], sizes_known: true })
+        setSettingsForm((f) => (f.calibrationFrom ? { ...f, calibrationFrom: null } : f))
       })
     return () => {
       cancelled = true
@@ -489,7 +494,7 @@ export function MotionPage() {
     const source = current
     const settings = rerunSettings(source.settings)
     // a reused calibration whose render has been deleted can't be reused again (fix plan item 26)
-    if (settings.calibration_from && !(calibrations ?? []).some((c) => c.uuid === settings.calibration_from)) {
+    if (settings.calibration_from && !(calibrations?.calibrations ?? []).some((c) => c.uuid === settings.calibration_from && c.usable)) {
       setRenderError(
         'This render reused the calibration of a render that is no longer there. Choose a calibration under "More settings" and start rendering there.',
       )

@@ -19,7 +19,13 @@ from . import rendering
 from .models import Motion, MotionRecording, MotionVersion
 from .tests import RenderFailureTestCase
 
-CALIBRATION = {"cameras": [{"name": "cam0"}, {"name": "cam1"}], "reprojection_error_px": [2.0, 3.0]}
+# as the pipeline saves it (mocap_pipeline/io.py save_rig): cameras named after their video's file stem
+EYE = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+CALIBRATION = {
+    "is_metric": True,
+    "reprojection_error_px": {"cam0": 2.0, "cam1": 3.5},
+    "cameras": [{"camera_id": f"cam{i}", "K": EYE, "R": EYE, "t": [0, 0, i]} for i in range(2)],
+}
 
 
 class ReuseTestCase(RenderFailureTestCase):
@@ -43,10 +49,13 @@ class ReuseTestCase(RenderFailureTestCase):
         return MotionVersion.objects.create(motion=motion, number=number, height_m=1.75, status=status,
                                             calibration=calibration)
 
-    def offered(self, motion):
+    def listed(self, motion):
         response = self.client.get(reverse("motion_calibrations", kwargs={"motion_uuid": motion.uuid}))
         self.assertEqual(response.status_code, 200, response.content)
-        return [c["uuid"] for c in response.json()]
+        return response.json()
+
+    def offered(self, motion):
+        return [c["uuid"] for c in self.listed(motion)["calibrations"] if c["usable"]]
 
     def start(self, motion, calibration_from):
         url = reverse("motion_version_start", kwargs={"motion_uuid": motion.uuid})
@@ -113,6 +122,7 @@ class StartWithReuseTests(ReuseTestCase):
         source = self.finished(self.take("Earlier take"))
         self.start(target, source.uuid)
         rendering.render_version(target.versions.get().pk)
+        # same take's files here (cam0, cam1), so the camera names stay
         self.assertEqual(seen, {"recalibrate": False, "file": CALIBRATION})
 
     def test_a_render_without_reuse_still_makes_its_own_calibration(self):
@@ -128,3 +138,65 @@ class StartWithReuseTests(ReuseTestCase):
         version = MotionVersion.objects.create(motion=target, number=1, height_m=1.75)
         rendering.render_version(version.pk)
         self.assertEqual(seen, {"recalibrate": True, "exists": False})
+
+
+class ReuseFollowsTheCamerasTests(ReuseTestCase):
+    """Fix plan items 2, 3, 4 and 10."""
+
+    def test_a_calibration_whose_cameras_are_in_another_order_is_not_offered(self):
+        source_motion = self.take("Earlier take", sizes=((1920, 1080), (1920, 1080)))
+        self.finished(source_motion)
+        # the same two recordings, the other way round
+        target = Motion.objects.create(owner=self.user, name="Reordered")
+        for slot, link in enumerate(reversed(list(source_motion.motion_recordings.order_by("camera_slot")))):
+            MotionRecording.objects.create(motion=target, recording=link.recording, camera_slot=slot)
+        self.assertEqual(self.offered(target), [])
+
+    def test_a_calibration_made_at_another_height_is_listed_as_unusable_and_refused(self):
+        target = self.take("New take")
+        source = self.finished(self.take("Earlier take"))
+        MotionVersion.objects.filter(pk=source.pk).update(height_m=1.60)
+        listed = self.listed(target)["calibrations"]
+        self.assertEqual(len(listed), 1)
+        self.assertFalse(listed[0]["usable"])
+        self.assertIn("1.60", listed[0]["why_not"])
+        self.assertEqual(self.start(target, source.uuid).status_code, 400)
+
+    def test_the_list_shows_each_calibrations_worst_camera_error_and_its_cameras(self):
+        target = self.take("New take")
+        self.finished(self.take("Earlier take"))
+        row = self.listed(target)["calibrations"][0]
+        self.assertEqual(row["worst_error_px"], 3.5)
+        self.assertEqual(row["cameras"], ["Earlier take cam0", "Earlier take cam1"])
+
+    def test_unknown_video_sizes_are_said_as_such(self):
+        target = self.take("New take", sizes=((None, None), (1280, 720)))
+        self.assertFalse(self.listed(target)["sizes_known"])
+
+    def test_a_calibration_from_another_take_is_renamed_to_this_takes_cameras(self):
+        seen = {}
+
+        def run(video_paths, out_path, calibration_path=None, recalibrate=None, **kw):
+            seen["file"] = json.loads(Path(calibration_path).read_text())
+            raise SystemExit("stop here")
+
+        self.use_pipeline(run)
+        target = self.take("New take")
+        for slot, link in enumerate(target.motion_recordings.order_by("camera_slot")):
+            link.recording.video.name = f"recording/{link.recording.uuid}/IMG_{slot}.MOV"
+            link.recording.save()
+        source = self.finished(self.take("Earlier take"))
+        self.start(target, source.uuid)
+        rendering.render_version(target.versions.get().pk)
+        cams = [c["camera_id"] for c in seen["file"]["cameras"]]
+        self.assertEqual(cams, ["IMG_0", "IMG_1"])
+        self.assertEqual(seen["file"]["reprojection_error_px"], {"IMG_0": 2.0, "IMG_1": 3.5})
+        self.assertEqual(seen["file"]["cameras"][1]["t"], [0, 0, 1])
+
+
+class CameraIdsMatchThePipelineTests(ReuseTestCase):
+    def test_the_websites_copy_of_the_camera_id_rule_matches_the_pipelines(self):
+        from mocap_pipeline.run_pipeline import camera_ids_for
+
+        for paths in (["/m/a/IMG_1.MOV", "/m/b/IMG_2.MOV"], ["/m/a/IMG_1.MOV", "/m/b/IMG_1.MOV", "/m/c/x.mp4"]):
+            self.assertEqual(rendering._camera_ids(paths), camera_ids_for(paths))

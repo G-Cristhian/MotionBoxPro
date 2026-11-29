@@ -653,6 +653,17 @@ def _run_pipeline(version, folder: Path, log) -> None:
         )
 
 
+def _camera_ids(video_paths: list[str]) -> list[str]:
+    """
+    The pipeline's camera id per video (mocap_pipeline/run_pipeline.py camera_ids_for; change both together): the file
+    stem, prefixed with camN_ when two videos share one. Copied, not imported: run_pipeline pulls in mediapipe.
+    """
+    stems = [Path(v).stem for v in video_paths]
+    if len(set(stems)) < len(stems):
+        return [f"cam{c}_{s}" for c, s in enumerate(stems)]
+    return stems
+
+
 def _reused_calibration(version, folder: Path) -> str | None:
     """
     Writes the calibration chosen under "More settings" into the render's folder and returns its render's name, or
@@ -673,7 +684,18 @@ def _reused_calibration(version, folder: Path) -> str | None:
             "The render whose calibration was chosen has been deleted. Choose another calibration under "
             '"More settings", or make a new one, and render again.'
         )
-    (folder / "calibration.json").write_text(json.dumps(source))
+    # named after this render's videos, in camera order (the pipeline names cameras by file stem), so the 2D view and
+    # the camera labels find this render's files (fix plan item 3); the geometry is unchanged
+    ids = _camera_ids(_video_paths(version))
+    calibration = dict(source)
+    cameras = list(calibration.get("cameras") or [])
+    if len(cameras) == len(ids):
+        errors = calibration.get("reprojection_error_px")
+        old = [c.get("camera_id") for c in cameras]
+        calibration["cameras"] = [{**c, "camera_id": new} for c, new in zip(cameras, ids)]
+        if isinstance(errors, dict):
+            calibration["reprojection_error_px"] = {new: errors[o] for o, new in zip(old, ids) if o in errors}
+    (folder / "calibration.json").write_text(json.dumps(calibration))
     return settings["calibration_from_label"] or "an earlier render"
 
 
