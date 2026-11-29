@@ -72,8 +72,8 @@ The viewport on `/motions/:motionId` is a three.js scene (`src/features/viewer/`
 - **Motion workspace** — pick a version, click a joint in the viewport to highlight its limb,
   scrub and play the transport, add a recording, set the motion's performer (one for every camera) or a height, and download a
   finished version from the Export panel as BVH (centimetres), JSON or CSV (metres).
-- **Settings → Accessibility** — text size, letter/word spacing, line height, link underlines and
-  reduced motion are applied live to every screen and persisted to `localStorage` on *Save changes*.
+- **Settings → Accessibility**: theme (System, Light or Dark), text size, interface animation, sounds and
+  one-letter shortcuts on or off are applied live to every screen and kept in `localStorage` on *Save changes*.
   “Freeze the 3D viewport” changes how the workspace viewport starts.
 - **New project** creates a project through the Django API and opens it.
 
