@@ -246,6 +246,17 @@ export function VersionResults({
     [quality, cameraLabelMap],
   )
   const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  // the page keeps this view mounted for the whole motion (one scene, scan 1 F4), so a different version
+  // starts with nothing picked, as a fresh view would
+  const [shownNumber, setShownNumber] = useState(number)
+  if (shownNumber !== number) {
+    setShownNumber(number)
+    setSelectedJoint(null)
+    setPointed(null)
+    setJointsOpen(false)
+    setPickedCamera(null)
+    setPanelGoTo(null)
+  }
   const jumpToMark = (mark: TimelineMark) => {
     if (quality.kind !== 'ready') return
     jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
@@ -290,12 +301,17 @@ export function VersionResults({
                 readers hear them (role="img" hides its contents) */}
             {!webgl ? (
               <div className="results__scene-message" role="alert">
-                This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge or
-                Firefox with hardware acceleration on.
+                <p>
+                  This browser can&apos;t show the 3D view (WebGL is turned off or not supported). Try Chrome, Edge or
+                  Firefox with hardware acceleration on.
+                </p>
+                {/* the render's status goes here, not on top of this notice (scan 1, F5) */}
+                {stage && <p>{stage.message}</p>}
               </div>
             ) : skeleton.kind === 'error' ? null : (
-              // one scene from the first visit to the finished take: the skeleton loads into it (Gianni, 2026-11-29)
-              <SceneErrorBoundary onCrash={() => setSceneCrashed(true)}>
+              // one scene from the first visit to the finished take: the skeleton loads into it (Gianni, 2026-11-29).
+              // Keyed on the crash flag, so a crashed scene gets a fresh start when the next take loads (scan 1, F9)
+              <SceneErrorBoundary key={sceneCrashed ? 'crashed' : 'ok'} onCrash={() => setSceneCrashed(true)}>
                 <Suspense
                   fallback={
                     <div className="results__scene-message" role="status">
@@ -330,7 +346,7 @@ export function VersionResults({
             {/* always there, so a screen reader hears a new message (a failed render) without focus moving */}
             <div className="results__scene-message results__scene-message--over" role="status">
               {webgl && skeleton.kind === 'loading' && <p>Loading the skeleton…</p>}
-              {stage && (
+              {webgl && !sceneCrashed && stage && (
                 <div className="results__stage-text">
                   <p>{stage.message}</p>
                   {stage.details && stage.details.length > 0 && (

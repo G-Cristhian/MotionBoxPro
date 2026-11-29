@@ -143,7 +143,9 @@ function ViewRig({
     const target = (): Vec3 => (controls ? [controls.target.x, controls.target.y, controls.target.z] : startView().target)
     const position = (): Vec3 => [camera.position.x, camera.position.y, camera.position.z]
 
-    if (framedFor.current !== motion) {
+    // framed once for the empty floor and once for the first take; after that another version keeps the
+    // angle the user chose (the scene stays mounted across versions, scan 1 F4). Reset view still frames it
+    if (framedFor.current === undefined || (framedFor.current === null && motion !== null)) {
       const start = startView()
       apply(start.position, start.target)
       // only counts once the orbit controls exist, since they keep their own target

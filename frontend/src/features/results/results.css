@@ -419,7 +419,8 @@
   /* placed by QualityPanel with a percentage left */
   width: 2px;
   margin-left: -1px;
-  background: var(--surface);
+  /* fixed white over the always-dark chart (scan 1, F6) */
+  background: #fff;
   box-shadow: 0 0 0 1px #0e1116;
   pointer-events: none;
 }
@@ -866,9 +867,6 @@
    It lets drags through to the scene; only its own text and Details take the pointer. */
 .results__scene-message--over {
   pointer-events: none;
-}
-.results__scene-message--over:empty {
-  display: none;
 }
 .results__stage-text {
   pointer-events: auto;

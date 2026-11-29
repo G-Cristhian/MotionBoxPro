@@ -820,7 +820,9 @@ export function MotionPage() {
           // one 3D scene for every state: before a render finishes it shows the empty floor and the status,
           // and the finished skeleton loads into the same scene (Gianni, 2026-11-29: "Get rid of the preview")
             <VersionResults
-              key={`${motionId}-${currentNumber ?? 'none'}`}
+              // keyed on the motion only, so the scene stays through a first render, a rerun, a switch to
+              // another version or a deletion; VersionResults resets its per-version state itself (scan 1, F4)
+              key={motionId}
               motionId={motionId}
               number={currentNumber}
               stage={showResults ? null : { message: viewer.message ?? '', details: viewer.details }}

@@ -18,7 +18,8 @@
         var theme = 'system'
         try {
           var saved = JSON.parse(localStorage.getItem('hybrid-mocap.settings') || 'null')
-          var t = saved && saved.settings && saved.settings.theme
+          // a newer build's settings are ignored, as SettingsProvider ignores them (scan 1, F8)
+          var t = saved && saved.version === 1 && saved.settings && saved.settings.theme
           if (t === 'light' || t === 'dark') theme = t
         } catch (e) {}
         if (theme === 'system') {

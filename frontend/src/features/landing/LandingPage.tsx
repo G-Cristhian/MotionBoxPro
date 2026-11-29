@@ -86,7 +86,8 @@ export function LandingPage() {
 
   // Logged-in users skip the marketing page
   if (loading) return null
-  if (user) return <Navigate to="/projects" replace />
+  // signed in, home is Motions, where the logo goes too
+  if (user) return <Navigate to="/motions" replace />
 
   return (
     <div className="landing">

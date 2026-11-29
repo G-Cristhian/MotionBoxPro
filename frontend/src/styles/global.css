@@ -386,7 +386,8 @@ textarea {
   content: '';
   width: 10px;
   height: 6px;
-  border: 2px solid #fff;
+  /* dark in dark mode, where the purple box is light (scan 1, F7) */
+  border: 2px solid var(--on-accent);
   border-top: 0;
   border-right: 0;
   transform: rotate(-45deg) translate(1px, -1px);

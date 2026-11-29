@@ -17,7 +17,8 @@ const ROW_H = 24
 const fillOf = (q: QualityClass) => blendOver(QUALITY_LOOK[q].colour, QUALITY_LOOK[q].opacity, SCENE_BACKGROUND)
 
 function MarkerIcon({ marker }: { marker: Marker }) {
-  const c = '#2b2b38'
+  // the label column follows the theme, so its side marks do too (scan 1, F6)
+  const c = 'var(--ink-2)'
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
       {marker === 'filled' && <circle cx="6" cy="6" r="4.5" fill={c} />}
