@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { RecordingCard } from '@/components/ui/RecordingCard'
-import { listRecordings, uploadRecording } from '@/lib/recordings'
+import { useStudio } from '@/app/StudioProvider'
+import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
+import { deleteRecording, listRecordings, uploadRecording } from '@/lib/recordings'
 import { fetchPlan, uploadProblem } from '@/lib/plans'
 import { PlusIcon, SearchIcon } from '@/components/ui/Icons'
 import type { Recording } from '@/types'
@@ -11,6 +13,50 @@ export function RecordingsPage() {
   const [recordings, setRecordings] = useState<Recording[] | null>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { refreshRecordings } = useStudio()
+
+  // Select mode: pick several recordings and delete them together (Gianni, 2026-11-29: "You should also be
+  // able to easily delete a recording from the recordings menu by selection and deletion")
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // what the last delete did: how many went, and each one the server refused with its reason
+  const [deleteResult, setDeleteResult] = useState<{ deleted: number; refused: { name: string; why: string }[] } | null>(null)
+  const stopSelecting = () => {
+    setSelecting(false)
+    setSelected([])
+  }
+  const toggleSelected = (id: string) =>
+    setSelected((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]))
+  useEffect(() => {
+    if (!selecting) return
+    const onKey = (e: KeyboardEvent) => {
+      // Escape leaves Select mode, unless a dialog has it
+      if (e.key === 'Escape' && !confirmingDelete) stopSelecting()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selecting, confirmingDelete])
+
+  /** Deletes the selected recordings one by one; a refused one (a rendered motion uses it) stays, with the reason. */
+  async function deleteSelected() {
+    const byId = new Map((recordings ?? []).map((r) => [r.id, r]))
+    const gone: string[] = []
+    const refused: { name: string; why: string }[] = []
+    for (const id of selected) {
+      try {
+        await deleteRecording(id)
+        gone.push(id)
+      } catch (err) {
+        refused.push({ name: byId.get(id)?.name || 'Untitled recording', why: err instanceof Error ? err.message : 'Could not delete it.' })
+      }
+    }
+    setRecordings((list) => (list ?? []).filter((r) => !gone.includes(r.id)))
+    setDeleteResult({ deleted: gone.length, refused })
+    setConfirmingDelete(false)
+    stopSelecting()
+    void refreshRecordings()
+  }
 
   // for a search bar!
   const [searchBox, setSearchBox] = useState('') // creates the list
@@ -63,6 +109,19 @@ export function RecordingsPage() {
           <h1 className="page-title">Recordings</h1>
           <p className="page-sub">Single-camera videos. Two to four of them make a motion.</p>
         </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {!selecting && (recordings?.length ?? 0) > 0 && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => {
+              setDeleteResult(null)
+              setSelecting(true)
+            }}
+          >
+            Select
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-recording"
@@ -73,7 +132,51 @@ export function RecordingsPage() {
           {uploading ? 'Uploading…' : 'Upload recording'}
         </button>
         <input ref={fileInput} type="file" accept="video/*" hidden onChange={onFileChosen} />
+        </div>
       </div>
+
+      {selecting && (
+        <div className="select-bar" role="region" aria-label="Selected recordings">
+          <span role="status">
+            {selected.length === 0 ? 'Click recordings to select them.' : `${selected.length} selected`}
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => setSelected(searchDisplay.map((r) => r.id))}
+          >
+            Select all{searchText ? ' shown' : ''}
+          </button>
+          <button
+            type="button"
+            className="btn btn--pink btn--sm"
+            disabled={selected.length === 0}
+            onClick={() => setConfirmingDelete(true)}
+          >
+            Delete{selected.length > 0 ? ` (${selected.length})` : ''}
+          </button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={stopSelecting}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {deleteResult && (
+        <div className="select-result" role="status">
+          <p>
+            {deleteResult.deleted === 1 ? 'Deleted 1 recording.' : `Deleted ${deleteResult.deleted} recordings.`}
+          </p>
+          {deleteResult.refused.length > 0 && (
+            <ul>
+              {deleteResult.refused.map((r) => (
+                <li key={r.name}>
+                  <b>{r.name}</b> was not deleted: {r.why}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {error && (
         <p className="page-sub" role="alert" style={{ color: 'var(--pink)', marginTop: 16 }}>
@@ -122,9 +225,32 @@ export function RecordingsPage() {
       ) : (
         <div className="grid-cards">
           {searchDisplay.map((recording) => (
-            <RecordingCard key={recording.id} recording={recording} />
+            <RecordingCard
+              key={recording.id}
+              recording={recording}
+              select={selecting ? { on: selected.includes(recording.id), onToggle: () => toggleSelected(recording.id) } : undefined}
+            />
           ))}
         </div>
+      )}
+      {confirmingDelete && (
+        <ConfirmDeleteDialog
+          title={selected.length === 1 ? 'Delete 1 recording?' : `Delete ${selected.length} recordings?`}
+          confirmLabel={selected.length === 1 ? 'Delete recording' : `Delete ${selected.length} recordings`}
+          onClose={() => setConfirmingDelete(false)}
+          onConfirm={deleteSelected}
+        >
+          <p>
+            Their videos go and they leave the motions that use them, which frees the space they take on your plan.
+            This can't be undone. A recording that a rendered motion uses is kept; delete that motion's versions
+            first.
+          </p>
+          <ul style={{ marginTop: 8, paddingLeft: 18 }}>
+            {selected.map((id) => (
+              <li key={id}>{(recordings ?? []).find((r) => r.id === id)?.name || 'Untitled recording'}</li>
+            ))}
+          </ul>
+        </ConfirmDeleteDialog>
       )}
     </div>
   )
