@@ -320,6 +320,13 @@ export async function loadVersionBvhText(motionUuid: string, number: number, sig
 }
 
 /** What the take results view needs about one version besides its skeleton (GET .../versions/<n>/results/). */
+/** A render kept with a calibration error over the limit: errors in px, one decimal, null when the run saved none. */
+export interface ApiCalibrationWarning {
+  mean_px: number | null
+  worst_px: number | null
+  limit_px: number
+}
+
 export interface ApiVersionResults {
   number: number
   status: string
@@ -347,6 +354,8 @@ export interface ApiVersionResults {
   rig_sources: Record<string, string[]>
   /** the desktop tester's at-a-glance numbers (backend views.glance); null unless the version is done with metrics */
   glance: ApiGlance | null
+  /** set when a finished render's calibration error is over the limit (backend views.calibration_warning, #191) */
+  calibration_warning: ApiCalibrationWarning | null
   /** true when the version has its per-camera 2D points stored (GET .../points2d/) */
   has_points2d: boolean
   /** why it has none, in words for the page; null when it has them or is not finished */

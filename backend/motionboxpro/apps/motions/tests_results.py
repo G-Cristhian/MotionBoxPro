@@ -155,6 +155,33 @@ class ResultsEndpointTests(TestCase):
         self.assertIsNone(self.results(2).json()["glance"])
         self.assertIsNone(self.results(3).json()["glance"])
 
+    # issue #191: since #188 a render whose calibration is over the limit is kept, not failed, and the page must say so
+    def test_a_render_with_a_calibration_over_the_limit_tells_the_user_its_animation_may_be_inaccurate(self):
+        self.version(status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": True,
+                                            "reprojection_error_px": {"cam0": 11.0, "cam1": 15.5, "cam2": 13.0}}})
+        self.assertEqual(self.results().json()["calibration_warning"],
+                         {"mean_px": 13.2, "worst_px": 15.5, "limit_px": 10.0})
+
+    def test_a_normal_render_or_one_whose_calibration_quality_is_unknown_has_no_warning(self):
+        self.version(1, status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": False, "reprojection_error_px": {"cam0": 2.0}}})
+        # a reused calibration file without saved errors: the pipeline records null, unknown
+        self.version(2, status="done", calibration=calibration({}),
+                     metrics={"calibrate": {"over_max_error": None, "reprojection_error_px": {}}})
+        self.version(3, status="done", calibration=calibration({}))
+        self.version(4, status="failed", metrics={"calibrate": {"over_max_error": True}})
+        for number in (1, 2, 3, 4):
+            self.assertIsNone(self.results(number).json()["calibration_warning"], number)
+
+    def test_an_over_limit_flag_without_numbers_still_warns_and_a_manual_edit_keeps_its_parents_warning(self):
+        parent = self.version(1, status="done", calibration=calibration({"cam0": 1.0}),
+                              metrics={"calibrate": {"over_max_error": True, "reprojection_error_px": "x"}})
+        self.version(2, status="done", source="manual", parent=parent, calibration=None)
+        expected = {"mean_px": None, "worst_px": None, "limit_px": 10.0}
+        self.assertEqual(self.results(1).json()["calibration_warning"], expected)
+        self.assertEqual(self.results(2).json()["calibration_warning"], expected)
+
     def test_the_colour_cut_offs_come_from_the_pipeline_config(self):
         self.version(status="done", calibration=calibration({}))
         self.assertEqual(self.results().json()["thresholds_px"], {"good": 3.0, "bad": 10.0})

@@ -405,6 +405,43 @@ def _metric(metrics: dict, path: str):
     return node
 
 
+def calibration_warning(version) -> dict | None:
+    """
+    Issue #191: a render whose calibration error is over the pipeline's limit is kept, not failed (D-128), and the
+    pipeline records it as metrics calibrate.over_max_error (run_pipeline.py, calibration_warning). Answers the
+    average and worst camera's error (px, one decimal; None when the run saved no numbers) and the limit, for a
+    finished render flagged True; None when the flag is False or null (a reused calibration file without saved
+    errors: unknown, so no warning). A manual edit, which has no run of its own, takes its parent's.
+    """
+    from mocap_pipeline import config
+
+    if version.status != MotionVersion.Status.DONE:
+        return None
+    source = version
+    if not _calibrate_metrics(version) and version.parent is not None:
+        source = version.parent
+    calibrate = _calibrate_metrics(source)
+    if calibrate.get("over_max_error") is not True:
+        return None
+    errors = calibrate.get("reprojection_error_px")
+    numbers = [e for e in errors.values()
+               if isinstance(e, (int, float)) and not isinstance(e, bool) and math.isfinite(e)] if isinstance(
+        errors, dict) else []
+    return {
+        # the pipeline judges the average over the cameras (run_pipeline.calibration_warning)
+        "mean_px": round(sum(numbers) / len(numbers), 1) if numbers else None,
+        "worst_px": round(max(numbers), 1) if numbers else None,
+        "limit_px": config.CALIB_MAX_ERROR_PX,
+    }
+
+
+def _calibrate_metrics(version) -> dict:
+    """The run's "calibrate" metrics, or an empty dict."""
+    metrics = version.metrics
+    calibrate = metrics.get("calibrate") if isinstance(metrics, dict) else None
+    return calibrate if isinstance(calibrate, dict) else {}
+
+
 def glance(version) -> dict | None:
     """
     The desktop tester's "at a glance" numbers for a version (desktop/src/shared/metrics.ts, summarise), taken
@@ -552,6 +589,8 @@ class MotionVersionResultsView(OneMotionMixin, APIView):
             "quality_summary": quality_summary(version),
             # the desktop's "at a glance" numbers; the page grades them with the desktop's thresholds
             "glance": glance(version) if version.status == MotionVersion.Status.DONE else None,
+            # a finished render whose calibration error is over the limit (issue #191); None otherwise
+            "calibration_warning": calibration_warning(version),
             # the per-camera 2D view's points (points_files.py) and which recording each camera's video is
             "has_points2d": has_points2d,
             "points2d_reason": None if has_points2d else points2d_reason(version),
