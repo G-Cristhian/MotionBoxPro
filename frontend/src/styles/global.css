@@ -45,7 +45,7 @@ a:not(.btn):hover {
 }
 /* Links inside text are underlined, so they never rely on colour alone (WCAG technique F73, a failure of 1.4.1);
    buttons, tags and cards that are links keep their own look */
-:where(p, li, dd, td, label, .page-sub, .field__hint) a:not(.btn):not(.tag) {
+:where(p, dd, td, label, .page-sub, .field__hint) a:not(.btn):not(.tag) {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

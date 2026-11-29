@@ -42,8 +42,19 @@ export function MotionCard({ motion }: { motion: Motion }) {
           {motion.duration && <span className="mcard__time">{motion.duration}</span>}
         </div>
         <p className="mcard__name">{motion.name}</p>
-        <p className="mcard__project">{motion.projects.map((p) => p.name).join(' · ') || 'No project'}</p>
       </Link>
+      {/* the projects it is in, each a link (Gianni, 2026-11-29: "We can access the motions of a project, but not the
+          project of a motion"); outside the card's own link, since a link cannot hold another */}
+      <p className="mcard__project">
+        {motion.projects.length === 0
+          ? 'No project'
+          : motion.projects.map((p, i) => (
+              <span key={p.id}>
+                {i > 0 && ' · '}
+                <Link to={`/projects/${p.id}`}>{p.name}</Link>
+              </span>
+            ))}
+      </p>
 
       <div className="mcard-menu" ref={menuRef}>
         <button

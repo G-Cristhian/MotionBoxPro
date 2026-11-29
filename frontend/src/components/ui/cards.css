@@ -142,6 +142,12 @@
   color: var(--muted);
   font-size: calc(13.5px * var(--font-scale));
 }
+/* a project link under a card: at least 24 px tall to click (WCAG 2.2, 2.5.8) */
+.mcard__project a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
 
 /* the three-dot menu on a motion card, over the stage's top-right corner */
 .mcard-wrap {

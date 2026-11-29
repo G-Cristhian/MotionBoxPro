@@ -60,9 +60,9 @@ export function CrashScreen({ standalone = false }: { standalone?: boolean }) {
           </button>
           <button
             className="crash__btn crash__btn--secondary"
-            onClick={() => window.location.assign('/projects')}
+            onClick={() => window.location.assign('/motions')}
           >
-            Go to projects
+            Go to motions
           </button>
         </div>
 

@@ -6,9 +6,10 @@ import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon } from '@/components/
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
 
-const LINKS = [
-  { to: '/projects', label: 'Projects' },
-  { to: '/motions', label: 'Motions' },
+// Projects live inside Motions now (Gianni, 2026-11-29, mock-up A), so there is no Projects tab; Motions stays
+// marked on a project's page (/projects/<id>)
+const LINKS: { to: string; label: string; also?: string }[] = [
+  { to: '/motions', label: 'Motions', also: '/projects' },
   { to: '/recordings', label: 'Recordings' },
   { to: '/streaming', label: 'Streaming' },
 ]
@@ -253,7 +254,10 @@ export function TopNav() {
           <NavLink
             key={link.to}
             to={link.to}
-            className={({ isActive }) => `topnav__link${isActive ? ' is-active' : ''}`}
+            className={({ isActive }) =>
+              `topnav__link${isActive || (link.also && pathname.startsWith(link.also)) ? ' is-active' : ''}`
+            }
+            aria-current={link.also && pathname.startsWith(link.also) ? 'page' : undefined}
           >
             {link.label}
           </NavLink>

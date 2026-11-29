@@ -532,8 +532,8 @@ export function MotionPage() {
         <h1 className="page-title">Motion not found</h1>
         <p className="page-sub">It may have been renamed or removed.</p>
         <p style={{ marginTop: 20 }}>
-          <Link className="btn btn--primary" to="/projects">
-            Back to projects
+          <Link className="btn btn--primary" to="/motions">
+            Back to motions
           </Link>
         </p>
       </div>
@@ -548,7 +548,7 @@ export function MotionPage() {
           {/* the first project it is in, or none */}
           {detail.projects[0] ? (
             <>
-              <Link to="/projects">Projects</Link>
+              <Link to="/motions">Motions</Link>
               <span style={{ color: 'var(--muted-2)' }}>/</span>
               <Link to={`/projects/${detail.projects[0].uuid}`}>{detail.projects[0].name}</Link>
             </>
