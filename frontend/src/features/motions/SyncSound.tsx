@@ -24,9 +24,15 @@ function isPlaying() {
   return starting || (audio !== null && !audio.paused && !audio.ended)
 }
 
-/** True for this computer's own addresses, which a phone cannot open. */
+/**
+ * True for a local copy: this computer's own addresses, and home-network ones (192.168.x.x, 10.x.x.x,
+ * 172.16-31.x.x, *.local), where the page's server calls still go to localhost, so a phone cannot play from it
+ * (scan 259, F4).
+ */
 export function isLocalAddress(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost')
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return true
+  if (hostname.endsWith('.localhost') || hostname.endsWith('.local')) return true
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname)
 }
 
 /** The sound file, fetched once and kept for the page's life. */
@@ -131,7 +137,9 @@ export function SyncSound({ showPublicLink = true }: { showPublicLink?: boolean 
       </p>
       <p className="rsettings__hint">
         Start every camera, then play this once from one speaker in the middle of the space, about the same distance
-        from each camera. When rendering, choose Chirp as the sync signal under More settings.
+        from each camera.
+        {/* render settings exist only when signed in, so the public page leaves this out (scan 259 check) */}
+        {showPublicLink && ' When rendering, choose Chirp as the sync signal under More settings.'}
       </p>
       {showPublicLink && (
         <p className="rsettings__hint">

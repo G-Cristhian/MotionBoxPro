@@ -365,7 +365,8 @@ class SyncSoundView(APIView):
                 _sync_sound = path.read_bytes()
         response = HttpResponse(_sync_sound, content_type="audio/wav")
         response["Content-Disposition"] = 'inline; filename="sync-chirp.wav"'
-        response["Cache-Control"] = "public, max-age=86400"
+        # private, not public: a signed-in reply also carries the session cookie, which no shared cache may keep (scan 259, F1)
+        response["Cache-Control"] = "private, max-age=86400"
         return response
 
 
