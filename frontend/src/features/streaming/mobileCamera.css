@@ -20,7 +20,7 @@
   justify-content: space-between;
   padding: 14px 18px;
   background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-card);
 }
 
 .mobile-cam__brand {
@@ -96,7 +96,7 @@
 .mobile-cam__controls {
   padding: 16px 18px;
   background: var(--surface);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-card);
   display: flex;
   flex-direction: column;
   gap: 12px;

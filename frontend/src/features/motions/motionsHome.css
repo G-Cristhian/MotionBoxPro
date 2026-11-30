@@ -6,8 +6,8 @@
 }
 .mhome__side {
   padding: 28px 16px;
-  border-right: 1px solid var(--line);
-  background: var(--surface-2);
+  border-right: 1px solid var(--line-card);
+  background: var(--surface);
 }
 .mhome__side .eyebrow {
   margin: 0 8px 10px;
@@ -34,7 +34,7 @@
   text-decoration: none;
 }
 .mhome__project:hover {
-  background: var(--surface);
+  background: var(--surface-2);
   text-decoration: none;
 }
 .mhome__project[aria-current='page'] {
@@ -72,7 +72,7 @@
   .mhome__side {
     padding: 16px;
     border-right: 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--line-card);
   }
   /* one row that scrolls sideways on its own, so many projects never push the motions down (scan 3, B-F8) */
   .mhome__projects {
@@ -87,7 +87,7 @@
   }
   .mhome__project {
     min-height: 36px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-card);
     background: var(--surface);
   }
   .mhome__projectname {

@@ -7,18 +7,19 @@ import { SyncSound } from '@/features/motions/SyncSound'
 import { useAuth } from '@/app/AuthProvider'
 import './TopNav.css'
 
-// Projects live inside Motions now (Gianni, 2026-11-29, mock-up A), so there is no Projects tab; Motions stays
-// marked on a project's page (/projects/<id>)
-const LINKS: { to: string; label: string; also?: string }[] = [
-  { to: '/motions', label: 'Motions', also: '/projects' },
-  { to: '/recordings', label: 'Recordings' },
+// Home, Projects, Library, Streaming. Projects opens the motions-and-projects page (MotionsPage, mock-up A), so it
+// stays marked on /motions, a motion and a project's page; Library is the recordings
+const LINKS: { to: string; label: string; also?: string[] }[] = [
+  { to: '/home', label: 'Home' },
+  { to: '/motions', label: 'Projects', also: ['/projects'] },
+  { to: '/recordings', label: 'Library' },
   { to: '/streaming', label: 'Streaming' },
 ]
 
 /** Whether a top bar link is the page open now: its own pages, or the ones it stands for (`also`) */
-function linkIsCurrent(link: { to: string; also?: string }, pathname: string) {
+function linkIsCurrent(link: { to: string; also?: string[] }, pathname: string) {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
-  return under(link.to) || (link.also !== undefined && under(link.also))
+  return under(link.to) || (link.also ?? []).some(under)
 }
 
 const FINE_POINTER = '(any-pointer: fine)'
@@ -271,9 +272,8 @@ export function TopNav() {
         </div>
       </div>
 
-      {/* signed in, home is the Motions page (Gianni, 2026-11-29: "The home logo is clickable and leads to nowhere");
-          before, "/" sent a signed-in person back to Projects, so on Projects the logo seemed to do nothing */}
-      <Link to={user ? '/motions' : '/'} className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
+      {/* signed in, the logo goes to Home (Gianni, 2026-11-29: "The home logo is clickable and leads to nowhere") */}
+      <Link to={user ? '/home' : '/'} className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
         <LogoMark size={50} />
         {layout.wordmark && <span className="topnav__wordmark">MotionBoxPro</span>}
       </Link>
@@ -383,7 +383,7 @@ export function TopNav() {
             Settings
           </Link>
           <Link className="menu-item" to="/recordings" onClick={() => setPopover(null)}>
-            My recordings
+            Library
           </Link>
           <button className="menu-item" onClick={signOut}>
             Sign out

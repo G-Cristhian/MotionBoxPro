@@ -55,7 +55,7 @@ const GROUPS: Omit<ShortcutGroup, 'here'>[] = [
     title: 'Everywhere',
     shortcuts: [
       { keys: 'Tab / Shift+Tab', does: 'Move to the next or previous control' },
-      { keys: 'Escape', does: 'Close a dialog or menu, or leave Select mode on Recordings' },
+      { keys: 'Escape', does: 'Close a dialog or menu, or leave Select mode in the Library' },
     ],
   },
 ]

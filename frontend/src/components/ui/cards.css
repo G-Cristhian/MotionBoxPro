@@ -7,12 +7,12 @@
   position: relative;
   display: block;
   margin-top: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
   padding: 14px;
   background: var(--surface);
   color: inherit;
-  box-shadow: 6px 6px 0 -1px var(--line), 12px 12px 0 -2px var(--line-soft);
+  box-shadow: 6px 6px 0 -1px var(--line-card), 12px 12px 0 -2px var(--line);
   transition: box-shadow 0.18s ease, transform 0.18s ease;
 }
 .pcard::before {
@@ -22,19 +22,19 @@
   left: 14px;
   width: 96px;
   height: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
-  background: var(--accent, var(--line));
+  background: var(--accent, var(--line-card));
 }
 .pcard:hover {
   text-decoration: none;
   transform: translateY(-2px);
-  box-shadow: 8px 8px 0 -1px var(--line), 14px 14px 0 -2px var(--line-soft);
+  box-shadow: 8px 8px 0 -1px var(--line-card), 14px 14px 0 -2px var(--line);
 }
 .pcard__thumb {
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--surface-inset);
   height: 190px;
   display: grid;
   place-items: center;
@@ -179,7 +179,7 @@
   right: 0;
   min-width: 180px;
   padding: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: 0 12px 30px -12px rgba(11, 11, 18, 0.45);
@@ -319,7 +319,7 @@
   gap: 10px;
   margin-top: 16px;
   padding: 10px 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
@@ -332,7 +332,7 @@
   margin-top: 16px;
   padding: 10px 14px;
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--surface-inset);
   font-size: 14px;
 }
 .select-result ul {

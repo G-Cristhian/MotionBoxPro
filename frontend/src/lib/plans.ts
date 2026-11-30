@@ -30,6 +30,8 @@ export const MAX_VIDEO_BYTES = 250 * MB
 /** What the API returns for the logged-in user's plan. Sizes are in bytes. */
 export interface PlanStatus {
   plan: PlanId
+  /** the plan's name for people, e.g. "Silver" */
+  plan_name: string
   max_video_bytes: number
   storage_bytes: number
   storage_used_bytes: number

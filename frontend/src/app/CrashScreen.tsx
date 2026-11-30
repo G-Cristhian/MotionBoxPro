@@ -7,11 +7,12 @@ import './CrashScreen.css'
 const SETTINGS_KEY = 'hybrid-mocap.settings'
 
 const PAGE_NAMES = new Map([
-  // projects live inside Motions now (scan 3, B-F11)
-  ['projects', 'Motions'],
-  ['motions', 'Motions'],
-  ['recordings', 'Recordings'],
-  ['library', 'Recordings'],
+  // named after the top bar tabs: Projects opens the motions page, Library the recordings
+  ['home', 'Home'],
+  ['projects', 'Projects'],
+  ['motions', 'Projects'],
+  ['recordings', 'Library'],
+  ['library', 'Library'],
   ['streaming', 'Streaming'],
   ['settings', 'Settings'],
 ])
@@ -61,9 +62,9 @@ export function CrashScreen({ standalone = false }: { standalone?: boolean }) {
           </button>
           <button
             className="crash__btn crash__btn--secondary"
-            onClick={() => window.location.assign('/motions')}
+            onClick={() => window.location.assign('/home')}
           >
-            Go to motions
+            Go to Home
           </button>
         </div>
 

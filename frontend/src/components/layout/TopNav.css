@@ -6,7 +6,7 @@
   align-items: center;
   height: 72px;
   background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-card);
 }
 /* The measuring rows share the bar's spacing, so their width is the space the bar needs */
 .topnav,
@@ -106,7 +106,7 @@
   padding: 18px;
   border-radius: var(--r-lg);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   box-shadow: var(--shadow-lg);
   z-index: 50;
 }
@@ -353,7 +353,7 @@
   gap: 12px;
   margin: 12px;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
 }
 .topnav__sheet-account .avatar {

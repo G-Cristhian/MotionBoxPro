@@ -161,3 +161,26 @@ export const LogoMark = ({ size = 26 }: IconProps) => (
     <circle cx="16.5" cy="16" r="1.2" fill="#fff" fillOpacity="0.8" />
   </svg>
 )
+
+/** An arrow up out of a tray: upload (Home's "Upload recordings") */
+export const UploadIcon = ({ size = 20 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" />
+    <path d="M4 14v4a2 2 0 002 2h12a2 2 0 002-2v-4" />
+  </svg>
+)
+
+/** A camera: recordings (Home's empty recordings card) */
+export const CameraIcon = ({ size = 22 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M4 8a2 2 0 012-2h2.2l1.4-2h4.8l1.4 2H18a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z" />
+    <circle cx="12" cy="12.5" r="3.5" />
+  </svg>
+)
+
+/** A folder: projects (Home's empty projects card) */
+export const FolderIcon = ({ size = 22 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M3.5 7a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2V17a2 2 0 01-2 2h-13a2 2 0 01-2-2z" />
+  </svg>
+)

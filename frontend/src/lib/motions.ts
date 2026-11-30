@@ -155,6 +155,10 @@ function toMotion(api: ApiMotion): Motion {
     accent: ACCENTS[seed % ACCENTS.length],
     pose: 'stand',
     status: api.status,
+    // a render is an edit too, and makes no change to the motion's own updated_at
+    lastEdited: [api.updated_at, ...(api.versions ?? []).map((v) => v.created_at)].reduce((a, b) =>
+      new Date(b).getTime() > new Date(a).getTime() ? b : a,
+    ),
   }
 }
 
