@@ -246,8 +246,8 @@ export async function loadSyncSound(): Promise<string> {
   } catch {
     throw signal.aborted ? timedOut() : new ApiError(SOMETHING_WENT_WRONG)
   }
+  // no sign-in needed (issue #259), so a 401 or 403 here does not mean the login has ended
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) reportSessionLost()
     throw new ApiError(`Could not load the sync sound (HTTP ${response.status})`, response.status)
   }
   // the body can fail too (a dropped connection): the same plain message, not the browser's own (scan 4, F5)

@@ -37,6 +37,7 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/login`, `/register`, `/forgot-password`, `/reset-password/:uid/:token` | — | Auth pages, against the Django accounts API. |
 | `/streaming` | 4 | Live capture through the FastAPI server: setup, camera monitor grid or 3D view, a fewer-than-two-cameras alert. `Cameras` tab lists the connected cameras. |
 | `/stream/cam` | — | The phone camera page the QR code opens; it streams the phone's camera to the FastAPI server. |
+| `/sync-sound` | — | The sync sound's Play and Download without signing in, for a helper's phone used as the speaker (issue #259). |
 | `/projects` | 5 | Leads to `/motions`: projects live inside the Motions page. |
 | `/projects/:projectId` | — | The Motions page with that project picked: its description, Edit project, New motion, Delete project. |
 | `/motions/:motionId` | 6 | Motion workspace: its cameras and performer, the render panel, versions, the 3D view, transport bar, and the Export panel. |

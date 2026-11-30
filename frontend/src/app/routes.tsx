@@ -13,6 +13,7 @@ import { StreamingPage } from '@/features/streaming/StreamingPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { MobileCameraPage } from '@/features/streaming/MobileCameraPage'
+import { SyncSoundPage } from '@/features/motions/SyncSoundPage'
 import { NotFoundPage } from '@/features/home/NotFoundPage'
 
 const standaloneCrash = <CrashScreen standalone />
@@ -25,6 +26,8 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPasswordPage />, errorElement: standaloneCrash },
   { path: '/reset-password/:uid/:token', element: <ResetPasswordPage />, errorElement: standaloneCrash },
   { path: '/stream/cam', element: <MobileCameraPage />, errorElement: standaloneCrash },
+  // the sync sound for a phone that is not signed in (issue #259)
+  { path: '/sync-sound', element: <SyncSoundPage />, errorElement: standaloneCrash },
   {
     // Everything below needs a logged-in user
     element: (

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { loadSyncSound } from '@/lib/motions'
+// its own styles, so the public /sync-sound page has them without the motion page's code
+import './renderPanels.css'
 
 // One player for the whole page, outside any component, so the sound keeps playing when the panel that started
 // it closes (it lives in the top bar's Sync sound panel, which closes on a click elsewhere; Gianni, 2026-11-29:
@@ -43,9 +45,10 @@ function getFile(): Promise<string> {
 /**
  * The sync sound (SPEC-wave2.md item 6): played once from one speaker (a laptop, or a phone that is not filming)
  * while every camera records; with "Chirp" as the render's sync signal, the render finds it in each video instead
- * of a clap. A play button and a download of the file.
+ * of a clap. A play button and a download of the file. `showPublicLink` adds the address of the public page
+ * (/sync-sound), which plays it on a phone that is not signed in (issue #259).
  */
-export function SyncSound() {
+export function SyncSound({ showPublicLink = true }: { showPublicLink?: boolean }) {
   const [, rerender] = useState(0)
   useEffect(() => {
     const listener = () => rerender((n) => n + 1)
@@ -125,6 +128,11 @@ export function SyncSound() {
         Start every camera, then play this once from one speaker in the middle of the space, about the same distance
         from each camera. When rendering, choose Chirp as the sync signal under More settings.
       </p>
+      {showPublicLink && (
+        <p className="rsettings__hint">
+          On a phone that is not signed in, open <b>{`${window.location.host}/sync-sound`}</b>. No account needed.
+        </p>
+      )}
       {problem && (
         <p role="alert" style={{ color: 'var(--pink-strong)', margin: 0 }}>
           {problem}

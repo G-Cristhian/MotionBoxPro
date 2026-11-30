@@ -9,7 +9,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Try again.'
 }
 
-function AuthLayout({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
+export function AuthLayout({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <main className="auth">
       <section className="card auth__card">
