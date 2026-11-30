@@ -1,0 +1,439 @@
+/*
+ * The popout look (motionboxpro-popout-concepts.pdf, 2026-11-30): one system for the motion menu, its dialogs,
+ * the toolbar dropdowns and the top-bar panels. Theme tokens only, so it follows light and dark.
+ * Scoped to .pop* / .modal--pop: dialogs outside that list keep the plain Modal look.
+ */
+
+/* ---------- dialog shell: Modal with an icon (Modal.tsx `icon`) ---------- */
+.modal.modal--pop {
+  padding: 0;
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-xl);
+  width: min(460px, 100%);
+}
+.modal--pop.modal--wide {
+  width: min(620px, 100%);
+}
+.pop__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 18px 16px 20px;
+  background: var(--purple-50);
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+}
+.pop__head--danger {
+  background: var(--pink-50);
+}
+.pop__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--purple);
+  box-shadow: var(--shadow-sm);
+}
+.pop__head--danger .pop__icon {
+  color: var(--pink-strong);
+}
+.pop__titles {
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+.modal--pop .pop__titles h2 {
+  font-size: calc(18px * var(--font-scale));
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.pop__sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: calc(13.5px * var(--font-scale));
+  overflow-wrap: anywhere;
+}
+.pop__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.pop__close:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.pop__close:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.pop__body {
+  padding: 18px 20px 20px;
+}
+
+/* footer: an optional note on the left, the buttons on the right */
+.pop__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.pop__note {
+  flex: 1 1 180px;
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+}
+.pop__btns {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+/* the secondary button is a soft filled one in this system */
+.modal--pop .btn--ghost {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.modal--pop .btn--ghost:hover {
+  background: var(--line);
+}
+.pop__link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--purple);
+  font: inherit;
+  font-weight: 600;
+  font-size: calc(13.5px * var(--font-scale));
+  cursor: pointer;
+}
+.pop__link:hover {
+  text-decoration: underline;
+}
+
+.pop__count {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+}
+.pop__error {
+  margin: 14px 0 0;
+  color: var(--pink-strong);
+  font-size: calc(14px * var(--font-scale));
+}
+.pop__alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--pink-line);
+  border-radius: var(--r-md);
+  background: var(--pink-50);
+  color: var(--pink-strong);
+  font-size: calc(13.5px * var(--font-scale));
+  font-weight: 600;
+}
+
+/* a motion's identity: dark thumbnail with its figure, name, status / projects */
+.pop__identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.pop__thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, #1d1d28, #0b0b12);
+}
+.pop__thumb--sm {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+}
+.pop__identity-text {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  min-width: 0;
+}
+.pop__identity-name {
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pop__identity-name--sm {
+  font-size: calc(14.5px * var(--font-scale));
+}
+
+/* a search box inside a popout */
+.pop__search {
+  position: relative;
+  display: block;
+  margin-bottom: 12px;
+}
+.pop__search svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.pop__search .input {
+  padding-left: 38px;
+}
+
+/* ---------- Add to project: a list of check rows ---------- */
+.pop__choices {
+  display: grid;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pop__choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  font-size: calc(14.5px * var(--font-scale));
+}
+.pop__choice:hover {
+  background: var(--surface-2);
+}
+.pop__choice:has(input:checked) {
+  background: var(--purple-50);
+}
+.pop__choice:has(input:disabled) {
+  cursor: default;
+}
+.pop__choice:has(input:focus-visible) {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+/* the real checkbox stays in the page for keyboards and screen readers; the circle is drawn */
+.pop__choice input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.pop__tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-control);
+  border-radius: 50%;
+  color: transparent;
+  background: var(--surface);
+}
+.pop__choice input:checked + .pop__tick {
+  border-color: var(--purple);
+  background: var(--purple);
+  color: var(--on-accent);
+}
+.pop__choice input:disabled + .pop__tick {
+  opacity: 0.55;
+}
+.pop__choice-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pop__choice-meta {
+  color: var(--muted);
+  font-size: calc(13px * var(--font-scale));
+  white-space: nowrap;
+}
+
+/* ---------- anchored menus and panels (motion menu, filter, sort, top bar) ---------- */
+.pop-menu {
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+}
+.pop-menu:focus {
+  outline: none;
+}
+.pop-menu__caption {
+  padding: 8px 10px 6px;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+  font-weight: 600;
+}
+.pop-menu__sep {
+  height: 1px;
+  margin: 6px 6px;
+  background: var(--line-soft);
+}
+.pop-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(14.5px * var(--font-scale));
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+.pop-menu__item > svg:first-child {
+  flex: none;
+  color: var(--ink-2);
+}
+.pop-menu__item:hover,
+.pop-menu__item:focus-visible,
+.pop-menu__item[data-highlighted] {
+  background: var(--purple-50);
+  text-decoration: none;
+}
+.pop-menu__item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--purple);
+}
+.pop-menu__item[data-state='checked'] {
+  background: var(--purple-50);
+  font-weight: 600;
+}
+.pop-menu__label {
+  flex: 1;
+  min-width: 0;
+}
+.pop-menu__end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: calc(13.5px * var(--font-scale));
+}
+.pop-menu__check {
+  display: inline-grid;
+  width: 18px;
+  color: var(--purple);
+}
+.pop-menu__danger,
+.pop-menu__danger > svg:first-child {
+  color: var(--pink-strong);
+}
+.pop-menu__danger:hover,
+.pop-menu__danger[data-highlighted] {
+  background: var(--pink-50);
+}
+.pop-menu__center {
+  justify-content: center;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* the motion menu's header: which motion these commands act on */
+.pop-menu__head {
+  padding: 8px 8px 10px;
+}
+
+/* status dots, the same tones as the status chips */
+.pop-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted-2);
+}
+.pop-dot--all {
+  background: var(--purple);
+}
+.pop-dot--queued {
+  background: var(--amber);
+}
+.pop-dot--running {
+  background: var(--blue);
+}
+.pop-dot--done {
+  background: var(--green-text);
+}
+.pop-dot--failed {
+  background: var(--pink-strong);
+}
+
+/* Ascending | Descending */
+.pop-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 2px 4px 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+}
+.pop-seg .pop-menu__item {
+  justify-content: center;
+  padding: 7px 10px;
+  border-radius: var(--r-pill);
+  color: var(--ink-2);
+  font-size: calc(13.5px * var(--font-scale));
+}
+.pop-seg .pop-menu__item[data-state='checked'] {
+  background: var(--surface);
+  color: var(--purple);
+  box-shadow: var(--shadow-sm);
+}
+
+/* a panel that holds more than commands (top bar: sync sound, help, account) */
+.pop-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 10px 6px;
+}
+.pop-panel__head > svg {
+  color: var(--purple);
+}
+.pop-panel__head h4 {
+  flex: 1;
+  margin: 0;
+  font-size: calc(15.5px * var(--font-scale));
+}
+.pop-panel__head .pop__close {
+  width: 28px;
+  height: 28px;
+}
+.pop-panel__body {
+  padding: 2px 6px 6px;
+}

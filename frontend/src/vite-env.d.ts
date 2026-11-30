@@ -10,6 +10,9 @@ interface ImportMetaEnv {
    * for a version the server has no stored quality file for, when the frame count matches.
    */
   readonly VITE_QUALITY_SAMPLE_URL?: string
+  /** Development only: `npm run dev` signs this account in when there is no session (AuthProvider.tsx) */
+  readonly VITE_DEV_EMAIL?: string
+  readonly VITE_DEV_PASSWORD?: string
 }
 
 interface ImportMeta {

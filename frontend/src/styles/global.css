@@ -20,7 +20,7 @@ body {
   letter-spacing: var(--letter-spacing);
   word-spacing: var(--word-spacing);
   color: var(--ink);
-  background: var(--surface);
+  background: var(--page-bg);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -337,7 +337,7 @@ textarea {
   border-color: var(--muted);
 }
 .input[readonly] {
-  background: var(--surface-2);
+  background: var(--surface-inset);
   color: var(--muted);
   cursor: default;
 }
@@ -447,19 +447,19 @@ textarea {
 
 /* ---------- surfaces ---------- */
 .card {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
 .panel {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
   padding: 22px;
   background: var(--surface);
 }
 .fieldset {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
   padding: 20px 22px 24px;
   margin: 0;
@@ -473,7 +473,7 @@ textarea {
 .note {
   display: flex;
   gap: 12px;
-  background: var(--surface-2);
+  background: var(--surface-inset);
   border-radius: var(--r-md);
   padding: 14px 16px;
   color: var(--muted);
@@ -517,9 +517,10 @@ textarea {
 /* Message shown where the cards would be, e.g. "No recordings yet." Same top spacing as .grid-cards */
 .no-cards {
   margin-top: 30px;
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--line-card);
   border-radius: var(--r-lg);
   padding: 56px 24px;
+  background: var(--surface-inset);
   text-align: center;
   color: var(--muted);
 }

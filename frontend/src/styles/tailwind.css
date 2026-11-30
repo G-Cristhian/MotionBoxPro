@@ -1,0 +1,71 @@
+/* Tailwind, for the shadcn/ui components in src/components/shadcn (Home uses them first).
+
+   - No preflight: Tailwind's base reset is left out, so the pages still styled by their own CSS files look the same.
+   - Utilities are not in a cascade layer. global.css is unlayered too, and an unlayered rule always beats a layered
+     one, so layered utilities would lose to its element rules (h1-h4 weight, link colour, button font).
+   - The shadcn colours point at tokens.css, so light and dark mode (data-theme) and DESIGN.md stay the one source.
+   - Text sizes follow --font-scale, the Settings page's text size. */
+@layer theme, base;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css';
+
+/* The part of Tailwind's preflight the shadcn components rely on, only inside a Tailwind area: an element with
+   class="tw" (a page built with Tailwind, like Home) or a shadcn component (data-slot). Without it a `border` has
+   no colour or style and a <button> keeps the browser's grey box. Layered, so any utility beats it. */
+@layer base {
+  :where(.tw, .tw *, [data-slot], [data-slot] *),
+  :where(.tw, .tw *, [data-slot], [data-slot] *)::before,
+  :where(.tw, .tw *, [data-slot], [data-slot] *)::after {
+    border: 0 solid var(--color-border);
+  }
+  :where(.tw button, button[data-slot]) {
+    padding: 0;
+    background-color: transparent;
+    cursor: pointer;
+  }
+  :where(.tw ul, .tw ol) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+/* dark: utilities follow the app's own switch (SettingsProvider sets data-theme on <html>) */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme {
+  /* shadcn's colour names, from tokens.css. A page can override any of them on its own element (home.css does). */
+  --color-background: var(--page-bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--purple);
+  --color-primary-foreground: var(--on-accent);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--ink-2);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--purple-50);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--pink-strong);
+  --color-border: var(--line-card);
+  --color-input: var(--line-control);
+  --color-ring: var(--purple);
+
+  --radius-sm: var(--r-sm);
+  --radius-md: 10px;
+  --radius-lg: var(--r-md);
+  --radius-xl: var(--r-lg);
+
+  /* text sizes scale with the Settings page's text size */
+  --text-xs: calc(12px * var(--font-scale));
+  --text-sm: calc(14px * var(--font-scale));
+  --text-base: calc(16px * var(--font-scale));
+  --text-lg: calc(18px * var(--font-scale));
+  --text-xl: calc(20px * var(--font-scale));
+  --text-2xl: calc(24px * var(--font-scale));
+  --text-3xl: calc(30px * var(--font-scale));
+  --text-4xl: calc(36px * var(--font-scale));
+}

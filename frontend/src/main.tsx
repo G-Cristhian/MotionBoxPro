@@ -6,6 +6,7 @@ import { StudioProvider } from '@/app/StudioProvider'
 import { AuthProvider } from '@/app/AuthProvider'
 import { router } from '@/app/routes'
 import '@/styles/global.css'
+import '@/styles/tailwind.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

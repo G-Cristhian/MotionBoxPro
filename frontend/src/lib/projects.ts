@@ -13,8 +13,8 @@ export interface ApiProject {
 
 const BASE = `${DJANGO_URL}/api/v1/projects/`
 
-/** How long ago a project changed, for the project cards. */
-function updatedText(iso: string): string {
+/** How long ago something changed ("3 hours ago"), for the project cards and Home's motion table. */
+export function updatedText(iso: string): string {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
   if (minutes < 1) return 'Just now'
   if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
@@ -29,7 +29,7 @@ function updatedText(iso: string): string {
 }
 
 function toProject(api: ApiProject): Project {
-  return { id: api.uuid, name: api.name, description: api.description ?? '', updated: updatedText(api.updated_at) }
+  return { id: api.uuid, name: api.name, description: api.description ?? '', updated: updatedText(api.updated_at), updatedAt: api.updated_at }
 }
 
 /** The logged-in user's projects, most recently changed first. */

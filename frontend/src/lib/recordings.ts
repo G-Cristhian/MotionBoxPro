@@ -15,6 +15,8 @@ export interface ApiRecording {
   height: number | null
   fps: number | null
   duration_s: number | null
+  /** how many bytes the video takes up; 0 when the file is missing */
+  size_bytes: number
   created_at: string
 }
 
@@ -54,6 +56,9 @@ function toRecording(api: Pick<ApiRecording, 'uuid' | 'name'> & Partial<ApiRecor
     width: api.width ?? null,
     height: api.height ?? null,
     fps: api.fps ?? null,
+    sizeBytes: api.size_bytes ?? null,
+    createdAt: api.created_at,
+    durationS: api.duration_s ?? null,
   }
 }
 

@@ -1,6 +1,6 @@
 .landing {
   min-height: 100vh;
-  background: var(--surface);
+  background: var(--page-bg);
   color: var(--ink);
 }
 
@@ -24,7 +24,7 @@
   /* the page surface, slightly see-through, so the band follows the theme (scan 1, F1) */
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-card);
 }
 
 .landing__brand {
@@ -184,7 +184,7 @@
 }
 
 .landing__step {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   background: var(--surface);
 }
 
@@ -217,7 +217,7 @@
 }
 
 .landing__card {
-  background: var(--surface-2);
+  background: var(--surface-inset);
 }
 
 /* Closing band */
@@ -252,7 +252,7 @@
   max-width: 1120px;
   margin: 0 auto;
   padding: 32px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-card);
   color: var(--muted);
   font-size: 14px;
 }
