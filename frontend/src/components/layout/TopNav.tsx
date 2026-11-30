@@ -13,6 +13,7 @@ const LINKS: { to: string; label: string; also?: string }[] = [
   { to: '/motions', label: 'Motions', also: '/projects' },
   { to: '/recordings', label: 'Recordings' },
   { to: '/streaming', label: 'Streaming' },
+  { to: '/playground', label: 'Playground' },
 ]
 
 /** Whether a top bar link is the page open now: its own pages, or the ones it stands for (`also`) */
