@@ -19,18 +19,18 @@ export type ViewMode = 'grid' | 'list'
 
 const VIEW_KEY = 'motionboxpro.motionsView'
 
-/** The grid or list view the user last picked on this browser; grid the first time. */
-export function loadView(): ViewMode {
+/** The grid or list view the user last picked on this browser; grid the first time. Each page has its own key. */
+export function loadView(key: string = VIEW_KEY): ViewMode {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'
+    return localStorage.getItem(key) === 'list' ? 'list' : 'grid'
   } catch {
     return 'grid'
   }
 }
 
-export function saveView(view: ViewMode): void {
+export function saveView(view: ViewMode, key: string = VIEW_KEY): void {
   try {
-    localStorage.setItem(VIEW_KEY, view)
+    localStorage.setItem(key, view)
   } catch {
     // private mode or storage full: the choice lasts for this visit only
   }
@@ -39,23 +39,38 @@ export function saveView(view: ViewMode): void {
 const byName = (a: Motion, b: Motion) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
 const time = (iso?: string) => (iso ? new Date(iso).getTime() : 0)
 
+export type SortDir = 'asc' | 'desc'
+
+/** Each field's usual order, used when one is picked: Name A–Z, the dates newest first, Status in the filter's order. */
+export const DEFAULT_DIR: Record<SortKey, SortDir> = { name: 'asc', updated: 'desc', created: 'desc', status: 'asc' }
+
 /**
- * The motions in the chosen order: Name A–Z; Last updated and Date created newest first; Status in the
- * filter's order (Draft, Queued, Running, Done, Failed, Cancelled), unknown statuses last. Ties go by name.
+ * The motions in the chosen order. Ascending is Name A–Z, the dates oldest first, Status in the filter's order
+ * (Draft, Queued, Running, Done, Failed, Cancelled, unknown statuses last); descending turns that round.
+ * Without `dir`, each field's usual order (DEFAULT_DIR). Ties go by name, A–Z either way.
  */
-export function sortMotions(motions: Motion[], key: SortKey): Motion[] {
+export function sortMotions(motions: Motion[], key: SortKey, dir: SortDir = DEFAULT_DIR[key]): Motion[] {
   const rank = (s: string) => {
     const i = STATUS_FILTERS.indexOf(s)
     return i === -1 ? STATUS_FILTERS.length : i
   }
-  const compare: Record<SortKey, (a: Motion, b: Motion) => number> = {
+  const ascending: Record<SortKey, (a: Motion, b: Motion) => number> = {
     name: byName,
-    updated: (a, b) => time(b.lastEdited) - time(a.lastEdited) || byName(a, b),
-    created: (a, b) => time(b.createdAt) - time(a.createdAt) || byName(a, b),
-    status: (a, b) => rank(a.status) - rank(b.status) || byName(a, b),
+    updated: (a, b) => time(a.lastEdited) - time(b.lastEdited),
+    created: (a, b) => time(a.createdAt) - time(b.createdAt),
+    status: (a, b) => rank(a.status) - rank(b.status),
   }
+  const sign = dir === 'asc' ? 1 : -1
 
-  return [...motions].sort(compare[key])
+  return [...motions].sort((a, b) => sign * ascending[key](a, b) || byName(a, b))
+}
+
+/** How many of the motions have each status, for the status filter's counts ('' is all of them). */
+export function statusCounts(motions: Motion[]): Record<string, number> {
+  const counts: Record<string, number> = { '': motions.length }
+  for (const m of motions) counts[m.status] = (counts[m.status] ?? 0) + 1
+
+  return counts
 }
 
 /** The motions with the status (all of them for '') whose name contains the search text, any case. */

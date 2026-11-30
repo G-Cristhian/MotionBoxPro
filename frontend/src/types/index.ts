@@ -60,6 +60,10 @@ export interface Recording {
   fps?: number | null
   /** How many bytes the video takes up, as the server measured it; null for mock data */
   sizeBytes?: number | null
+  /** When it was uploaded (ISO time); absent for recordings from mock data */
+  createdAt?: string
+  /** The video's length in seconds, for sorting (duration is the same, for reading); null when unknown */
+  durationS?: number | null
 }
 
 export type RigStatus = Source

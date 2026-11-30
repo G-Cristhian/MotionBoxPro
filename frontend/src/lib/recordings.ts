@@ -57,6 +57,8 @@ function toRecording(api: Pick<ApiRecording, 'uuid' | 'name'> & Partial<ApiRecor
     height: api.height ?? null,
     fps: api.fps ?? null,
     sizeBytes: api.size_bytes ?? null,
+    createdAt: api.created_at,
+    durationS: api.duration_s ?? null,
   }
 }
 

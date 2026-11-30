@@ -200,13 +200,15 @@ class MotionSerializer(serializers.ModelSerializer):
 
 class MotionRecordingsSetSerializer(serializers.Serializer):
     """
-    The whole set of recordings a motion uses: two to four of the logged-in user's. Cameras
-    whose recording stays keep their slot; new ones take the free slots. The motion is the instance.
+    The whole set of recordings a motion uses: up to four of the logged-in user's. Fewer than
+    MIN_CAMERAS is allowed here, so the Recordings page can fill a motion one upload at a time;
+    StartRenderingSerializer refuses to render until it has MIN_CAMERAS. Cameras whose recording
+    stays keep their slot; new ones take the free slots. The motion is the instance.
     """
 
     recordings = serializers.ListField(
         child=serializers.UUIDField(),
-        min_length=MIN_CAMERAS,
+        min_length=0,
         max_length=MAX_CAMERAS,
     )
 
@@ -219,6 +221,22 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
         found = {r.uuid: r for r in Recording.objects.filter(owner=self.context["request"].user, uuid__in=uuids)}
         if len(found) != len(uuids):
             raise serializers.ValidationError("Some of these recordings are not yours.")
+
+        # a recording is a camera of one motion only. Checked for the recordings this change adds, so a motion
+        # whose recording is also in another (from before this rule) can still be edited
+        motion = self.context["motion"]
+        added = [r for r in found.values() if not motion.motion_recordings.filter(recording=r).exists()]
+        taken = (
+            MotionRecording.objects.filter(recording__in=added)
+            .exclude(motion=motion)
+            .select_related("recording", "motion")
+            .order_by("recording__name")
+        )
+        if taken:
+            names = "; ".join(f'"{link.recording}" is in "{link.motion}"' for link in taken)
+            raise serializers.ValidationError(
+                f"A recording can be in only one motion: {names}. Take it out of that motion first."
+            )
 
         return [found[u] for u in uuids]
 

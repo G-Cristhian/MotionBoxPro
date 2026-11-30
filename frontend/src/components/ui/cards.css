@@ -202,38 +202,47 @@
   outline: 2px solid var(--purple);
   outline-offset: 1px;
 }
+/* the look is popout.css (.pop-menu); here only where it sits: under the "…" button, with an arrow pointing at it */
 .mactions__list {
   position: absolute;
-  top: 40px;
-  right: 0;
+  top: 46px;
+  right: -6px;
   z-index: 20;
-  min-width: 190px;
-  padding: 6px;
-  border: 1px solid var(--line-card);
-  border-radius: var(--r-md);
+  width: 250px;
+}
+.mactions__list::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: 18px;
+  width: 12px;
+  height: 12px;
   background: var(--surface);
-  box-shadow: 0 12px 30px -12px rgba(11, 11, 18, 0.45);
+  border-left: 1px solid var(--line-card);
+  border-top: 1px solid var(--line-card);
+  transform: rotate(45deg);
 }
-.mactions__list button {
-  display: block;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: calc(14px * var(--font-scale));
-  text-align: left;
-  cursor: pointer;
+.mactions__list .mactions__primary {
+  background: var(--purple-50);
 }
-.mactions__list button:hover,
-.mactions__list button:focus-visible {
-  background: var(--surface-2);
-  outline: none;
+.mactions__list .mactions__primary > svg {
+  color: var(--purple);
 }
-.mactions__list .mactions__danger {
-  color: var(--pink-strong);
+
+/* a recording card with its "…" menu (RecordingCard `actions`): the button sits right of the name, under the frame */
+.rcard-holder {
+  position: relative;
+}
+.rcard-holder:has(.mactions__list) {
+  z-index: 5;
+}
+.rcard-holder .rcard__name {
+  padding-right: 40px;
+}
+.rcard__actions {
+  position: absolute;
+  top: 172px;
+  right: -4px;
 }
 
 /* ---- recording card: a video frame with a play button ---- */
