@@ -158,7 +158,7 @@ export function MotionsPage() {
         ) : (
           <div className="grid-cards">
             {searchDisplay.map((motion) => (
-              <MotionCard key={motion.id} motion={motion} />
+              <MotionCard key={motion.id} motion={motion} fromProject={project?.id} />
             ))}
           </div>
         )}

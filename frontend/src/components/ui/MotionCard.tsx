@@ -6,6 +6,7 @@ import { AddToProjectDialog } from './AddToProjectDialog'
 import { AlertIcon, CheckIcon, MoreIcon } from './Icons'
 import { StickFigure } from './StickFigure'
 import { useOutsideClick } from '@/components/ui/outsidePress'
+import { motionPath } from '@/features/motions/crumbs'
 import './cards.css'
 
 /** The motion's status as a chip on the stage: the word, plus an icon for done and failed. */
@@ -24,7 +25,8 @@ function StatusChip({ status }: { status: string }) {
   )
 }
 
-export function MotionCard({ motion }: { motion: Motion }) {
+/** `fromProject`: the project being shown, so the motion page's breadcrumb leads back to it (issue #260). */
+export function MotionCard({ motion, fromProject }: { motion: Motion; fromProject?: string }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -35,7 +37,7 @@ export function MotionCard({ motion }: { motion: Motion }) {
 
   return (
     <div className="mcard-wrap">
-      <Link className="mcard" to={`/motions/${motion.id}`}>
+      <Link className="mcard" to={motionPath(motion.id, fromProject)}>
         <div className="mcard__stage">
           <StatusChip status={motion.status} />
           <StickFigure pose={motion.pose} color={`var(--${motion.accent})`} size={112} strokeWidth={6} />
