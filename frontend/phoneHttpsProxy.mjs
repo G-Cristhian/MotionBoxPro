@@ -4,7 +4,8 @@
  * Mobile browsers (iOS Safari, Android Chrome) require a secure HTTPS/WSS origin
  * to grant camera access (`navigator.mediaDevices.getUserMedia`) on LAN IPs.
  * Serving TLS from one port keeps the phone on a single trusted certificate and
- * routes `/ws/live` + `/api/live` to FastAPI while serving all other routes from Vite.
+ * forwards only the wireless phone UI (Vite) and `/ws/live/ingest/...` (FastAPI),
+ * blocking Studio control/recording endpoints on the LAN-exposed TLS listener.
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -28,22 +29,48 @@ function parseArgs(argv) {
   return args
 }
 
-function isApiOrWsPath(reqUrl = '/') {
+function stripPortAndBrackets(hostHeader = '') {
+  const h = String(hostHeader).trim().toLowerCase()
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']')
+    return end !== -1 ? h.slice(1, end) : h
+  }
+  return h.split(':')[0]
+}
+
+function isPhoneIngestWsPath(reqUrl = '/') {
+  const pathOnly = reqUrl.split('?')[0]
+  return pathOnly.startsWith('/ws/live/ingest/')
+}
+
+function isStudioControlOrApiPath(reqUrl = '/') {
+  const pathOnly = reqUrl.split('?')[0]
   return (
-    reqUrl === '/ws/live' ||
-    reqUrl.startsWith('/ws/live/') ||
-    reqUrl.startsWith('/ws/live?') ||
-    reqUrl === '/api/live' ||
-    reqUrl.startsWith('/api/live/') ||
-    reqUrl.startsWith('/api/live?')
+    pathOnly === '/ws/live' ||
+    pathOnly.startsWith('/ws/live/') ||
+    pathOnly === '/api/live' ||
+    pathOnly.startsWith('/api/live/')
   )
 }
 
-function pickTarget(reqUrl, frontendUrl, backendUrl) {
-  return isApiOrWsPath(reqUrl) ? backendUrl : frontendUrl
+function pickTarget(reqUrl, frontendUrl, backendUrl, allowStudioApi) {
+  if (isPhoneIngestWsPath(reqUrl)) {
+    return backendUrl
+  }
+  if (isStudioControlOrApiPath(reqUrl)) {
+    return allowStudioApi ? backendUrl : null
+  }
+  return frontendUrl
 }
 
-function buildRawUpgradeRequest(req, targetUrl) {
+function isAllowedProxyHost(hostHeader, allowedHostsSet) {
+  if (!hostHeader) return false
+  if (allowedHostsSet.has('*')) return true
+  const hostname = stripPortAndBrackets(hostHeader)
+  return Boolean(hostname) && allowedHostsSet.has(hostname)
+}
+
+function buildRawUpgradeRequest(req, forwardHost) {
   const headerLines = [`${req.method || 'GET'} ${req.url || '/'} HTTP/1.1`]
   let hasForwardedProto = false
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
@@ -51,7 +78,7 @@ function buildRawUpgradeRequest(req, targetUrl) {
     const value = req.rawHeaders[i + 1]
     const lower = name.toLowerCase()
     if (lower === 'host') {
-      headerLines.push(`Host: ${targetUrl.host}`)
+      headerLines.push(`Host: ${forwardHost}`)
     } else if (lower === 'x-forwarded-proto') {
       headerLines.push(`${name}: https`)
       hasForwardedProto = true
@@ -65,13 +92,28 @@ function buildRawUpgradeRequest(req, targetUrl) {
   return `${headerLines.join('\r\n')}\r\n\r\n`
 }
 
+function rejectUpgradeSocket(socket, statusCode, reason) {
+  if (!socket.destroyed) {
+    socket.end(`HTTP/1.1 ${statusCode} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  }
+}
+
 const opts = parseArgs(process.argv.slice(2))
 const port = Number(opts.port || process.env.PHONE_HTTPS_PORT || 5443)
 const host = opts.host || '0.0.0.0'
 const pfxPath = opts.pfx || process.env.PHONE_HTTPS_PFX
 const passphrase = opts.passphrase ?? process.env.PHONE_HTTPS_PASSPHRASE ?? ''
+const allowStudioApi = opts['allow-studio-api'] === 'true'
 const frontendUrl = new URL(opts.frontend || process.env.VITE_DEV_URL || 'http://127.0.0.1:5173')
 const backendUrl = new URL(opts.backend || process.env.VITE_API_TARGET || 'http://127.0.0.1:8001')
+
+const allowedHostsRaw = opts['allowed-hosts'] || process.env.PHONE_HTTPS_ALLOWED_HOSTS || 'localhost,127.0.0.1,::1'
+const allowedHostsSet = new Set(
+  allowedHostsRaw
+    .split(',')
+    .map((h) => stripPortAndBrackets(h))
+    .filter(Boolean),
+)
 
 if (!pfxPath || !fs.existsSync(pfxPath)) {
   console.error(`[phone-https-proxy] Missing PFX certificate at: ${pfxPath || '(unset)'}`)
@@ -84,11 +126,31 @@ const server = https.createServer(
     passphrase,
   },
   (req, res) => {
-    const target = pickTarget(req.url, frontendUrl, backendUrl)
+    if (!isAllowedProxyHost(req.headers.host, allowedHostsSet)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' })
+      res.end('Forbidden host')
+      return
+    }
+
+    const reqUrl = req.url || '/'
+    if (!reqUrl.startsWith('/')) {
+      res.writeHead(400, { 'Content-Type': 'text/plain' })
+      res.end('Bad request')
+      return
+    }
+
+    const target = pickTarget(reqUrl, frontendUrl, backendUrl, allowStudioApi)
+    if (!target) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' })
+      res.end('Forbidden on phone HTTPS proxy')
+      return
+    }
+
     const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
     const headers = {
       ...req.headers,
-      host: target.host,
+      // Preserve Host for FastAPI verify_host; Vite dev server accepts frontendUrl.host
+      host: target === frontendUrl ? target.host : req.headers.host,
       'x-forwarded-proto': 'https',
     }
 
@@ -96,7 +158,7 @@ const server = https.createServer(
       {
         hostname: target.hostname,
         port: targetPort,
-        path: req.url,
+        path: reqUrl,
         method: req.method,
         headers,
       },
@@ -118,10 +180,27 @@ const server = https.createServer(
 )
 
 server.on('upgrade', (req, socket, head) => {
-  const target = pickTarget(req.url, frontendUrl, backendUrl)
+  if (!isAllowedProxyHost(req.headers.host, allowedHostsSet)) {
+    rejectUpgradeSocket(socket, 403, 'Forbidden host')
+    return
+  }
+
+  const reqUrl = req.url || '/'
+  if (!reqUrl.startsWith('/')) {
+    rejectUpgradeSocket(socket, 400, 'Bad Request')
+    return
+  }
+
+  const target = pickTarget(reqUrl, frontendUrl, backendUrl, allowStudioApi)
+  if (!target) {
+    rejectUpgradeSocket(socket, 403, 'Forbidden')
+    return
+  }
+
   const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+  const forwardHost = target === frontendUrl ? target.host : (req.headers.host || target.host)
   const upstream = net.connect(targetPort, target.hostname, () => {
-    upstream.write(buildRawUpgradeRequest(req, target))
+    upstream.write(buildRawUpgradeRequest(req, forwardHost))
     if (head && head.length > 0) {
       upstream.write(head)
     }
@@ -147,6 +226,6 @@ server.on('error', (err) => {
 
 server.listen(port, host, () => {
   console.log(
-    `[phone-https-proxy] Listening on https://${host}:${port} -> UI ${frontendUrl.origin}, Live API ${backendUrl.origin}`,
+    `[phone-https-proxy] Listening on https://${host}:${port} -> UI ${frontendUrl.origin}, Live ingest ${backendUrl.origin}/ws/live/ingest/*`,
   )
 })

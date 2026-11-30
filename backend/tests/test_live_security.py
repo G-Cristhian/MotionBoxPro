@@ -1686,6 +1686,43 @@ def test_network_info_includes_phone_https_port_and_filters_link_local(client, m
         assert not ip.startswith(("127.", "169.254."))
 
 
+def test_websocket_desktop_handles_malformed_json_gracefully(client):
+    """Malformed JSON or non-object messages on /ws/live return an error rather than crashing."""
+    def next_error(ws):
+        for _ in range(25):
+            msg = ws.receive_json()
+            if msg.get("type") == "error":
+                return msg
+        raise AssertionError("Expected error reply for malformed JSON")
+
+    with client.websocket_connect("/ws/live", headers={"origin": "http://localhost:5173"}) as ws:
+        assert ws.receive_json().get("type") == "init"
+        ws.send_text("{not-valid-json")
+        err = next_error(ws)
+        assert "Invalid JSON" in err.get("message", "")
+
+        ws.send_text("[1, 2, 3]")
+        err2 = next_error(ws)
+        assert "JSON object" in err2.get("message", "")
+
+
+def test_websocket_ingest_rejects_oversized_frame(client, monkeypatch):
+    """Frames exceeding MAX_INGEST_FRAME_BYTES are rejected with WebSocket close code 1009."""
+    from live_stream import live_router
+
+    monkeypatch.setattr(live_router, "MAX_INGEST_FRAME_BYTES", 64)
+    assert live_router._decode_jpeg_bytes(b"\x00" * 65) is None
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(
+            "/ws/live/ingest/main/oversized_cam",
+            headers={"origin": "http://localhost:5173"},
+        ) as ws:
+            ws.send_bytes(b"A" * 128)
+            ws.receive_text()
+    assert exc_info.value.code == 1009
+
+
 
 
 

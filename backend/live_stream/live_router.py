@@ -614,7 +614,14 @@ async def handle_desktop_ws(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            msg = json.loads(data)
+            try:
+                msg = json.loads(data)
+            except (json.JSONDecodeError, TypeError):
+                await websocket.send_json({"type": "error", "message": "Invalid JSON payload"})
+                continue
+            if not isinstance(msg, dict):
+                await websocket.send_json({"type": "error", "message": "Expected JSON object payload"})
+                continue
             action = msg.get("action")
 
             if action == "list_devices":
@@ -721,7 +728,12 @@ async def handle_desktop_ws(websocket: WebSocket):
             active_websockets.remove(websocket)
 
 
+MAX_INGEST_FRAME_BYTES = 8 * 1024 * 1024  # 8 MB cap per JPEG frame to prevent memory exhaustion
+
+
 def _decode_jpeg_bytes(raw_bytes: bytes) -> Optional[np.ndarray]:
+    if not raw_bytes or len(raw_bytes) > MAX_INGEST_FRAME_BYTES:
+        return None
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
@@ -793,6 +805,10 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
                 break
             if "bytes" in message and message["bytes"]:
                 raw_bytes = message["bytes"]
+                if len(raw_bytes) > MAX_INGEST_FRAME_BYTES:
+                    logger.warning(f"Rejected oversized ingest frame ({len(raw_bytes)} bytes) for '{safe_cam_id}'")
+                    await websocket.close(code=1009, reason="Frame exceeds maximum allowed size")
+                    break
                 frame = await asyncio.to_thread(_decode_jpeg_bytes, raw_bytes)
                 if frame is not None:
                     camera_manager.push_frame(safe_cam_id, frame, client_ts=time.time())

@@ -26,11 +26,9 @@ export default defineConfig(({ mode }) => {
         '/ws/live': {
           target: apiTarget,
           ws: true,
-          changeOrigin: true,
         },
         '/api/live': {
           target: apiTarget,
-          changeOrigin: true,
         },
       },
     },
