@@ -242,3 +242,15 @@ test('an unknown prefix word ("Character1_", "rig/") is skipped, a known whole n
     assert.equal(map.leftLowerArm, `${p}LeftForeArm`, p)
   }
 })
+
+test('a leg of two same-named bones (Blender extrude: Leg.L, then Leg.L.001) is thigh then shin (fix check R1)', () => {
+  const leg = (s: string): Tree => [`Leg.${s}`, [`Leg.${s}.001`, [`Foot.${s}`]]]
+  const tree: Tree = ['Hips', ['Spine', ['Chest', ['Neck', ['Head']]]], leg('L'), leg('R')]
+  for (const t of [tree, sanitize(tree)]) {
+    const map = names(matchBones(build(t)))
+    const dot = t === tree ? '.' : ''
+    assert.equal(map.leftUpperLeg, `Leg${dot}L`)
+    assert.equal(map.leftLowerLeg, `Leg${dot}L${dot}001`)
+    assert.equal(map.hips, 'Hips')
+  }
+})

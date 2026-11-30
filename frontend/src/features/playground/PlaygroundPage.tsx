@@ -141,7 +141,7 @@ export function PlaygroundPage() {
       if (!sample) return
       void openRig(sample.file, sample.label, id, async () => {
         const response = await fetch(`${BASE}samples/characters/${sample.file}`)
-        if (!response.ok) throw new Error(`The sample character could not be downloaded (${response.status}).`)
+        if (!response.ok) throw new RigError(`The sample character could not be downloaded (${response.status}). Check the connection and pick it again.`)
         return response.arrayBuffer()
       })
     },
@@ -178,7 +178,7 @@ export function PlaygroundPage() {
       if (!sample) return
       void openTake(sample.label.replace('Sample: ', 'Sample take: '), id, async () => {
         const response = await fetch(`${BASE}samples/${sample.file}`)
-        if (!response.ok) throw new Error(`The sample take could not be downloaded (${response.status}).`)
+        if (!response.ok) throw new TakeError(`The sample take could not be downloaded (${response.status}). Check the connection and pick it again.`)
         return response.text()
       })
     },
@@ -334,10 +334,12 @@ export function PlaygroundPage() {
       const r = rigState.value.rig
       setAnnounce(`${r.name} opened. ${SLOTS.filter((s) => (r.named ?? matchBones(r.bones))[s]).length} of ${SLOTS.length} body parts matched.`)
     }
-    // a failure is read out by its alert, so it is not repeated here
+    // a failure is read out by its alert, so it is not repeated here; the "Opening" text is cleared
+    else if (rigState.kind === 'failed') setAnnounce('')
   }, [rigState])
   useEffect(() => {
     if (takeState.kind === 'ready') setAnnounce(`${takeState.value.take.name} is playing.`)
+    else if (takeState.kind === 'failed') setAnnounce('')
   }, [takeState])
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {

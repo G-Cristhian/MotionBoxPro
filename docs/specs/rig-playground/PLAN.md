@@ -35,3 +35,4 @@
   - Names as three's loaders rename them ("mixamorig1Hips", "thighl"), CMU ASF names (lfemur) and unknown prefix words ("Character1_") match.
   - The character is lifted by its ankle height so shoes stay on the floor.
   - Page: replaced characters free their graphics memory; Space ticks the follow checkbox; the size limit is checked before reading; "Opening ..." is announced and failures only once; files dropped anywhere on the page open; clearing a required bone leaves the character at rest.
+- 30 November 2026, from the Opus check of the fix commit: a leg of two same-named bones (Blender's extrude names, Leg.L then Leg.L.001) is thigh then shin again, not hips then thigh (the Rigify run rule now needs a thigh above the run); sample download failures keep their own message; the screen-reader status no longer keeps saying "Opening" after a failure.

@@ -251,7 +251,11 @@ function limb<B extends BoneLike>(bones: B[], side: 'left' | 'right', kinds: [Ki
   // the end (hand or foot): the one nearest the root; a hand bone that a forearm leads to is best
   let end: B | null = ends.find((e) => lowers.some((l) => isAncestor(l, e))) ?? ends[0] ?? null
   // the middle (forearm or shin): the one above the end if any, else the best by name
-  let lower: B | null = topOfRun((end && nearestAncestor(end, lowers)) ?? lowers[0] ?? null, lowers) ?? (end ? realParent(end, bones) : null)
+  // Rigify's shin, shin.001: the shin starts at the first segment, but only when a thigh sits above that run;
+  // a leg built as Leg.L then Leg.L.001 (Blender's default extrude names) is thigh then shin, not one long shin
+  const nearestLower = (end && nearestAncestor(end, lowers)) ?? lowers[0] ?? null
+  const runTop = topOfRun(nearestLower, lowers)
+  let lower: B | null = (runTop && uppers.some((u) => isAncestor(u, runTop)) ? runTop : nearestLower) ?? (end ? realParent(end, bones) : null)
   // the top (upper arm or thigh): the one above the middle, nearest first ("arm" over "shoulder")
   let upper: B | null =
     topOfRun((lower && nearestAncestor(lower, uppers)) ?? uppers.find((u) => !lower || !isAncestor(lower, u)) ?? null, uppers) ?? (lower ? realParent(lower, bones) : null)
