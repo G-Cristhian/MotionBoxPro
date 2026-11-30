@@ -1,0 +1,38 @@
+/* Home (HomePage) is built from shadcn/ui and Tailwind. This file only sets the mock-up's colours (measured from
+   Gianni's light and dark images), by pointing shadcn's colour names at them inside Home, plus a few of Home's own. */
+.page.home {
+  /* page, cards and borders use the app's surface colours (tokens.css) */
+  --color-background: var(--page-bg);
+  --color-card: var(--surface);
+  --color-card-foreground: #0b0b12;
+  --color-foreground: #0b0b12;
+  --color-border: var(--line-card);
+  --color-muted-foreground: #5c5a78;
+  --color-secondary: #dedeed;
+  --color-secondary-foreground: #5c5a78;
+  /* deep purple with white text in both modes, as in the mock-up (white on #4c1dfa is 7.6:1) */
+  --color-primary: #4c1dfa;
+  --color-primary-foreground: #ffffff;
+  --home-text: #2f2d48;
+  --home-dash: var(--line-card);
+  --home-bar: #dadaea;
+  --home-soft-hover: #d2d1e6;
+  --home-link: #5b2ff5;
+}
+:root[data-theme='dark'] .page.home {
+  --color-background: #171b25;
+  --color-card: #1e222d;
+  --color-card-foreground: #ffffff;
+  --color-foreground: #ffffff;
+  --color-border: #393e4d;
+  --color-muted-foreground: #b4b8c6;
+  --color-secondary: #3a3f4f;
+  --color-secondary-foreground: #c4c8d4;
+  --color-primary: #4c1dfa;
+  --color-primary-foreground: #ffffff;
+  --home-text: #eceef3;
+  --home-dash: #4c5263;
+  --home-bar: #565c6e;
+  --home-soft-hover: #464c5e;
+  --home-link: #a07dff;
+}

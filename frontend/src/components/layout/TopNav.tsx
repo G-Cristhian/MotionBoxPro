@@ -2,24 +2,43 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { shortcutGroups } from './shortcuts'
 import { useOutsideClick } from '@/components/ui/outsidePress'
-import { CloseIcon, GearIcon, HelpIcon, LogoMark, MoreIcon, SpeakerIcon } from '@/components/ui/Icons'
+import {
+  ChevronRightIcon,
+  CloseIcon,
+  ContrastIcon,
+  GearIcon,
+  HelpIcon,
+  KeyboardIcon,
+  LogoMark,
+  MoreIcon,
+  SearchIcon,
+  SignOutIcon,
+  SpeakerIcon,
+  UserIcon,
+  WaveIcon,
+} from '@/components/ui/Icons'
 import { SyncSound } from '@/features/motions/SyncSound'
 import { useAuth } from '@/app/AuthProvider'
+import { useSettings } from '@/app/SettingsProvider'
 import './TopNav.css'
+import '@/components/ui/popout.css'
 
-// Projects live inside Motions now (Gianni, 2026-11-29, mock-up A), so there is no Projects tab; Motions stays
-// marked on a project's page (/projects/<id>)
-const LINKS: { to: string; label: string; also?: string }[] = [
-  { to: '/motions', label: 'Motions', also: '/projects' },
+const THEME_LABEL = { system: 'System', light: 'Light', dark: 'Dark' } as const
+
+// Home, Projects, Recordings, Streaming. Projects opens the motions-and-projects page (MotionsPage, mock-up A), so it
+// stays marked on /motions, a motion and a project's page; Recordings is the recordings list (/recordings)
+const LINKS: { to: string; label: string; also?: string[] }[] = [
+  { to: '/home', label: 'Home' },
+  { to: '/motions', label: 'Projects', also: ['/projects'] },
   { to: '/recordings', label: 'Recordings' },
   { to: '/streaming', label: 'Streaming' },
   { to: '/playground', label: 'Playground' },
 ]
 
 /** Whether a top bar link is the page open now: its own pages, or the ones it stands for (`also`) */
-function linkIsCurrent(link: { to: string; also?: string }, pathname: string) {
+function linkIsCurrent(link: { to: string; also?: string[] }, pathname: string) {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
-  return under(link.to) || (link.also !== undefined && under(link.also))
+  return under(link.to) || (link.also ?? []).some(under)
 }
 
 const FINE_POINTER = '(any-pointer: fine)'
@@ -34,12 +53,24 @@ interface Layout {
   wordmark: boolean
 }
 
-/** Every shortcut, grouped, the group for the page you are on first (shortcuts.ts) */
-function ShortcutList() {
+/**
+ * Every shortcut, grouped, the group for the page you are on first (shortcuts.ts). With `query`, only the
+ * shortcuts whose keys, action or group name contain it (the Help panel's search).
+ */
+function ShortcutList({ query = '' }: { query?: string }) {
   const { pathname } = useLocation()
+  const text = query.trim().toLowerCase()
+  const groups = shortcutGroups(pathname)
+    .map((g) =>
+      !text || g.title.toLowerCase().includes(text)
+        ? g
+        : { ...g, shortcuts: g.shortcuts.filter((k) => `${k.keys} ${k.does}`.toLowerCase().includes(text)) },
+    )
+    .filter((g) => g.shortcuts.length > 0)
+  if (groups.length === 0) return <p className="topnav__when">No shortcut matches “{query.trim()}”.</p>
   return (
     <div className="topnav__shortcutgroups">
-      {shortcutGroups(pathname).map((g) => (
+      {groups.map((g) => (
         <section key={g.id} className="topnav__shortcutgroup" aria-labelledby={`keys-${g.id}`}>
           <h5 id={`keys-${g.id}`}>
             {g.title}
@@ -69,6 +100,8 @@ export function TopNav() {
   const [popover, setPopover] = useState<'sound' | 'help' | 'account' | null>(null)
   const [soundOpen, setSoundOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [helpQuery, setHelpQuery] = useState('')
+  const { settings } = useSettings()
   const [hasFinePointer, setHasFinePointer] = useState(() => window.matchMedia(FINE_POINTER).matches)
 
   const barRef = useRef<HTMLElement>(null)
@@ -203,11 +236,28 @@ export function TopNav() {
   // button rather than four Tabs away; focus leaving the panel closes it, so Tab never lands on controls hidden
   // under it (scan 4, F1; WCAG 2.2, 2.4.3 and 2.4.11)
   useEffect(() => {
+    // the Help search starts empty each time the panel opens
+    if (popover !== 'help') setHelpQuery('')
     if (!popover) return
     const panel = popoverRef.current
-    const first = panel?.querySelector<HTMLElement>('a[href], button')
+    // a control marked data-autofocus (Help's search) first; never the panel's close button, which sits first in it
+    const first =
+      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
+      panel?.querySelector<HTMLElement>('a[href]:not(.pop__close), button:not(.pop__close)')
     ;(first ?? panel)?.focus()
   }, [popover])
+
+  /** the close button in a panel's header: closes it and gives focus back to the button that opened it */
+  const closePanel = () => {
+    const trigger = popover === 'sound' ? soundButtonRef : popover === 'help' ? helpButtonRef : accountButtonRef
+    setPopover(null)
+    trigger.current?.focus()
+  }
+  const panelClose = (
+    <button type="button" className="pop__close" aria-label="Close" onClick={closePanel}>
+      <CloseIcon size={15} />
+    </button>
+  )
   const triggers = [soundButtonRef, helpButtonRef, accountButtonRef]
   const onPanelBlur = (e: FocusEvent<HTMLDivElement>) => {
     const next = e.relatedTarget as Node | null
@@ -272,9 +322,8 @@ export function TopNav() {
         </div>
       </div>
 
-      {/* signed in, home is the Motions page (Gianni, 2026-11-29: "The home logo is clickable and leads to nowhere");
-          before, "/" sent a signed-in person back to Projects, so on Projects the logo seemed to do nothing */}
-      <Link to={user ? '/motions' : '/'} className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
+      {/* signed in, the logo goes to Home (Gianni, 2026-11-29: "The home logo is clickable and leads to nowhere") */}
+      <Link to={user ? '/home' : '/'} className="topnav__brand" aria-label={layout.wordmark ? undefined : 'MotionBoxPro home'}>
         <LogoMark size={50} />
         {layout.wordmark && <span className="topnav__wordmark">MotionBoxPro</span>}
       </Link>
@@ -360,34 +409,85 @@ export function TopNav() {
       </button>
 
       {popover === 'sound' && (
-        <div id="topnav-sound" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu topnav__menu--wide" role="dialog" aria-label="Sync sound">
-          <h4>Sync sound</h4>
-          <SyncSound />
+        <div id="topnav-sound" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu topnav__menu--wide pop-menu" role="dialog" aria-label="Sync sound">
+          <div className="pop-panel__head">
+            <WaveIcon size={20} />
+            <h4>Sync sound</h4>
+            {panelClose}
+          </div>
+          <div className="pop-panel__body">
+            <SyncSound />
+          </div>
         </div>
       )}
 
       {popover === 'help' && (
-        <div id="topnav-help" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu" role="dialog" aria-label="Help">
-          <h4>Keyboard shortcuts</h4>
-          <ShortcutList />
+        <div id="topnav-help" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu topnav__menu--help pop-menu" role="dialog" aria-label="Help and resources">
+          <div className="pop-panel__head">
+            <HelpIcon size={20} />
+            <h4>Help &amp; resources</h4>
+            {panelClose}
+          </div>
+          <div className="pop-panel__body">
+            <label className="pop__search">
+              <SearchIcon size={16} />
+              <input
+                className="input"
+                type="search"
+                placeholder="Search shortcuts"
+                aria-label="Search shortcuts"
+                value={helpQuery}
+                data-autofocus
+                onChange={(e) => setHelpQuery(e.target.value)}
+              />
+            </label>
+            <p className="pop-menu__caption" style={{ padding: '0 0 6px' }}>
+              <KeyboardIcon size={15} /> Keyboard shortcuts
+            </p>
+            <ShortcutList query={helpQuery} />
+          </div>
         </div>
       )}
 
       {popover === 'account' && user && (
-        <div id="topnav-account" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu" role="dialog" aria-label="Account">
-          <h4>{displayName}</h4>
-          <p style={{ color: 'var(--muted)', fontSize: '13px', marginBottom: 12 }}>{user.email}</p>
-          <Link className="menu-item" to="/profile" onClick={() => setPopover(null)}>
-            Profile and plan
+        <div id="topnav-account" ref={popoverRef} tabIndex={-1} onBlur={onPanelBlur} className="topnav__menu topnav__menu--account pop-menu" role="dialog" aria-label="Account">
+          <div className="topnav__whoami">
+            <span className="topnav__whoami-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <span className="topnav__whoami-text">
+              <strong>{displayName}</strong>
+              <span>{user.email}</span>
+            </span>
+          </div>
+          <div className="pop-menu__sep" role="separator" />
+          <Link className="pop-menu__item" to="/profile" onClick={() => setPopover(null)}>
+            <UserIcon />
+            <span className="pop-menu__label">Profile and plan</span>
+            <ChevronRightIcon size={16} />
           </Link>
-          <Link className="menu-item" to="/settings" onClick={() => setPopover(null)}>
-            Settings
+          <Link className="pop-menu__item" to="/settings" onClick={() => setPopover(null)}>
+            <GearIcon size={18} />
+            <span className="pop-menu__label">Settings</span>
+            <ChevronRightIcon size={16} />
           </Link>
-          <Link className="menu-item" to="/recordings" onClick={() => setPopover(null)}>
-            My recordings
+          <Link className="pop-menu__item" to="/settings/accessibility" onClick={() => setPopover(null)}>
+            <ContrastIcon />
+            <span className="pop-menu__label">Appearance</span>
+            <span className="pop-menu__end">
+              {THEME_LABEL[settings.theme]}
+              <ChevronRightIcon size={16} />
+            </span>
           </Link>
-          <button className="menu-item" onClick={signOut}>
-            Sign out
+          <button type="button" className="pop-menu__item" onClick={() => setPopover('help')}>
+            <KeyboardIcon />
+            <span className="pop-menu__label">Keyboard shortcuts</span>
+            <ChevronRightIcon size={16} />
+          </button>
+          <div className="pop-menu__sep" role="separator" />
+          <button type="button" className="pop-menu__item topnav__signout" onClick={signOut}>
+            <SignOutIcon />
+            <span className="pop-menu__label">Sign out</span>
           </button>
         </div>
       )}

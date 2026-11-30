@@ -1,4 +1,4 @@
-from motionboxpro.apps.accounts.plans import PLAN_LIMITS
+from motionboxpro.apps.accounts.plans import PLAN_LIMITS, Plan
 
 from .models import Recording
 
@@ -21,6 +21,8 @@ def plan_status(user) -> dict:
 
     return {
         "plan": user.plan,
+        # the name people see ("Silver"), so the app does not keep its own copy
+        "plan_name": Plan(user.plan).label,
         "max_video_bytes": limits["max_video_bytes"],
         "storage_bytes": limits["storage_bytes"],
         "storage_used_bytes": storage_used_bytes(user),

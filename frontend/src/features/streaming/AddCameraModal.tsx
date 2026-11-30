@@ -344,8 +344,8 @@ export function AddCameraModal({
                           justifyContent: 'space-between',
                           padding: '10px 14px',
                           borderRadius: 'var(--r-md)',
-                          border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line)'}`,
-                          background: isSelected ? 'var(--surface-3)' : 'var(--surface-2)',
+                          border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line-card)'}`,
+                          background: isSelected ? 'var(--surface-3)' : 'var(--surface-inset)',
                           cursor: streaming ? 'default' : 'pointer',
                           transition: 'border-color 0.15s ease',
                         }}
@@ -421,7 +421,7 @@ export function AddCameraModal({
                   alignItems: 'center',
                   gap: 12,
                   padding: '24px 16px',
-                  background: 'var(--surface-2)',
+                  background: 'var(--surface-inset)',
                   borderRadius: 'var(--r-md)',
                   textAlign: 'center',
                 }}
@@ -472,8 +472,8 @@ export function AddCameraModal({
                       justifyContent: 'space-between',
                       padding: '12px 16px',
                       borderRadius: 'var(--r-md)',
-                      border: '1px solid var(--line)',
-                      background: 'var(--surface-2)',
+                      border: '1px solid var(--line-card)',
+                      background: 'var(--surface-inset)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -534,7 +534,7 @@ export function AddCameraModal({
                   padding: '10px 12px',
                   borderRadius: 'var(--r-md)',
                   border: '1px solid var(--amber, #f59e0b)',
-                  background: 'var(--surface-2)',
+                  background: 'var(--surface-inset)',
                   fontSize: 12.5,
                   lineHeight: 1.45,
                 }}
@@ -619,7 +619,7 @@ export function AddCameraModal({
                 readOnly
                 className="select mono"
                 value={phoneUrl}
-                style={{ fontSize: 12.5, background: 'var(--surface-2)' }}
+                style={{ fontSize: 12.5, background: 'var(--surface-inset)' }}
               />
               <button
                 type="button"

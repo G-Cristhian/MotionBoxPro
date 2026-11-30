@@ -1,93 +1,62 @@
-import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MOTION_STATUS_LABEL, motionStatusLabel } from '@/lib/motions'
 import type { Motion } from '@/types'
-import { AddToProjectDialog } from './AddToProjectDialog'
-import { AlertIcon, CheckIcon, MoreIcon } from './Icons'
+import { MotionActions } from './MotionActions'
 import { StickFigure } from './StickFigure'
-import { useOutsideClick } from '@/components/ui/outsidePress'
 import './cards.css'
 
-/** The motion's status as a chip on the stage: the word, plus an icon for done and failed. */
-function StatusChip({ status }: { status: string }) {
+/** The motion's status as a tinted chip: Draft, Queued, Running, Done, Failed or Cancelled. */
+export function StatusChip({ status }: { status: string }) {
   // unknown statuses get the plain draft look, so the chip never depends on a style that does not exist
   const tone = status in MOTION_STATUS_LABEL ? status : 'other'
 
   return (
-    <span className={`mcard__status mcard__status--${tone}`}>
-      {status === 'done' && <CheckIcon size={13} />}
-      {status === 'failed' && <AlertIcon size={13} />}
-      {(status === 'queued' || status === 'running') && <span className="mcard__status-dot" aria-hidden="true" />}
+    <span className={`status-chip status-chip--${tone}`}>
+      {(status === 'queued' || status === 'running') && <span className="status-chip__dot" aria-hidden="true" />}
       <span className="sr-only">Status: </span>
       {motionStatusLabel(status)}
     </span>
   )
 }
 
-export function MotionCard({ motion }: { motion: Motion }) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [adding, setAdding] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const menuButtonRef = useRef<HTMLButtonElement>(null)
-
-  // a whole click anywhere else (pressed and released outside) closes the menu (outsidePress.ts)
-  useOutsideClick([menuRef], () => setMenuOpen(false), menuOpen, menuButtonRef)
+/** The projects a motion is in, each a link, or "No project". */
+export function MotionProjects({ motion }: { motion: Motion }) {
+  if (motion.projects.length === 0) return <span className="mcard__noproject">No project</span>
 
   return (
-    <div className="mcard-wrap">
-      <Link className="mcard" to={`/motions/${motion.id}`}>
+    <>
+      {motion.projects.map((p, i) => (
+        <span key={p.id}>
+          {i > 0 && ', '}
+          <Link to={`/projects/${p.id}`}>{p.name}</Link>
+        </span>
+      ))}
+    </>
+  )
+}
+
+/**
+ * A motion on the Motions page: its thumbnail, name, project and status, and the "…" menu.
+ * `projectId` is the project picked on the page, if any, so the menu can offer "Remove from project".
+ */
+export function MotionCard({ motion, projectId, onGone }: { motion: Motion; projectId?: string; onGone?: () => void }) {
+  return (
+    <article className="mcard">
+      {/* the thumbnail and name are one link; the project links and the menu sit outside it, since a link
+          cannot hold another */}
+      <Link className="mcard__link" to={`/motions/${motion.id}`}>
         <div className="mcard__stage">
-          <StatusChip status={motion.status} />
           <StickFigure pose={motion.pose} color={`var(--${motion.accent})`} size={112} strokeWidth={6} />
-          {motion.duration && <span className="mcard__time">{motion.duration}</span>}
         </div>
-        <p className="mcard__name">{motion.name}</p>
+        <h3 className="mcard__name">{motion.name}</h3>
       </Link>
-      {/* the projects it is in, each a link (Gianni, 2026-11-29: "We can access the motions of a project, but not the
-          project of a motion"); outside the card's own link, since a link cannot hold another */}
       <p className="mcard__project">
-        {motion.projects.length === 0
-          ? 'No project'
-          : motion.projects.map((p, i) => (
-              <span key={p.id}>
-                {i > 0 && ' · '}
-                <Link to={`/projects/${p.id}`}>{p.name}</Link>
-              </span>
-            ))}
+        <MotionProjects motion={motion} />
       </p>
-
-      <div className="mcard-menu" ref={menuRef}>
-        <button
-          type="button"
-          ref={menuButtonRef}
-          className="mcard-menu__btn"
-          aria-label={`Actions for ${motion.name}`}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          <MoreIcon />
-        </button>
-        {menuOpen && (
-          <div className="mcard-menu__list" role="menu">
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false)
-                // the menu item goes away with the menu, so the Actions button is what the dialog
-                // returns focus to when it closes
-                menuButtonRef.current?.focus()
-                setAdding(true)
-              }}
-            >
-              Add to project
-            </button>
-          </div>
-        )}
+      <div className="mcard__foot">
+        <StatusChip status={motion.status} />
+        <MotionActions motion={motion} projectId={projectId} onGone={onGone} />
       </div>
-
-      {adding && <AddToProjectDialog motion={motion} onClose={() => setAdding(false)} />}
-    </div>
+    </article>
   )
 }

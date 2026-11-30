@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import type { Project } from '@/types'
+import { FolderPlusIcon } from './Icons'
 import { Modal } from './Modal'
 
 /** The longest description the server keeps (projects/models.py) */
@@ -11,7 +12,16 @@ const DESCRIPTION_MAX = 200
  * Makes a project, or with `project` changes that one's name and short description. The description
  * replaces the old category (Gianni, 2026-11-29: "chop the category ... include a short description box").
  */
-export function NewProjectDialog({ project, onClose }: { project?: Project; onClose: () => void }) {
+export function NewProjectDialog({
+  project,
+  onClose,
+  onCreated,
+}: {
+  project?: Project
+  onClose: () => void
+  /** a new project was made: called instead of going to its page (Add to project picks it instead) */
+  onCreated?: (made: Project) => void
+}) {
   const { createProject, updateProject } = useStudio()
   const navigate = useNavigate()
   const [name, setName] = useState(project?.name ?? '')
@@ -36,6 +46,10 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
         onClose()
       } else {
         const made = await createProject(input)
+        if (onCreated) {
+          onCreated(made)
+          return
+        }
         onClose()
         navigate(`/projects/${made.id}`)
       }
@@ -48,7 +62,8 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
   return (
     <Modal
       title={project ? 'Edit project' : 'New project'}
-      subtitle="A project groups the motions of one athlete, exercise or training block."
+      subtitle={project ? 'Change its name and short description.' : 'Organize related motions in one place.'}
+      icon={<FolderPlusIcon size={20} />}
       onClose={onClose}
     >
       <form onSubmit={onSubmit}>
@@ -60,19 +75,16 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
             autoFocus
             maxLength={100}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Sprint Cycle"
+            placeholder="Untitled project"
           />
         </label>
 
-        {/* the hint and its counter are outside the label, so the field's name stays "Description (optional)"
-            and the hint is read once, as its description (scan 2 check, flag B) */}
-        <div className="field" style={{ marginTop: 18 }}>
+        {/* the counter is outside the label, so the field's name stays "Description" and the counter is read
+            once, as its description (scan 2 check, flag B) */}
+        <div className="field" style={{ marginTop: 16 }}>
           <label className="field__label" htmlFor="project-desc">
-            Description (optional)
+            Description
           </label>
-          <span className="field__hint" id="project-desc-hint">
-            One line about the project. {DESCRIPTION_MAX - description.length} characters left.
-          </span>
           <textarea
             id="project-desc"
             className="input"
@@ -81,23 +93,29 @@ export function NewProjectDialog({ project, onClose }: { project?: Project; onCl
             maxLength={DESCRIPTION_MAX}
             aria-describedby="project-desc-hint"
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="e.g. Three-iPhone takes for the competition demo"
+            placeholder="Add a short description (optional)"
           />
+          <span className="pop__count" id="project-desc-hint">
+            {DESCRIPTION_MAX - description.length} characters remaining
+          </span>
         </div>
 
         {error && (
-          <p role="alert" style={{ color: 'var(--pink)', fontSize: 14, marginTop: 14 }}>
+          <p role="alert" className="pop__error">
             {error}
           </p>
         )}
 
-        <div className="modal__actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
-            {saving ? (project ? 'Saving…' : 'Creating…') : project ? 'Save project' : 'Create project'}
-          </button>
+        <div className="pop__foot">
+          <p className="pop__note">You can change these details later.</p>
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
+              {saving ? (project ? 'Saving…' : 'Creating…') : project ? 'Save project' : 'Create project'}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

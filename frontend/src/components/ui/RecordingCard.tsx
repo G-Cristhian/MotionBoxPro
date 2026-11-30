@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { recordingThumbnailUrl } from '@/lib/recordings'
 import { CheckIcon } from './Icons'
@@ -21,9 +21,12 @@ const CARD_TAGS = 3
 export function RecordingCard({
   recording,
   select,
+  actions,
 }: {
   recording: Recording
   select?: { on: boolean; onToggle: () => void; disabled?: boolean }
+  /** the recording's "…" menu (RecordingActions), shown beside the name when the card is a link */
+  actions?: ReactNode
 }) {
   const [noPreview, setNoPreview] = useState(false)
 
@@ -80,9 +83,18 @@ export function RecordingCard({
     )
   }
 
-  return (
+  const link = (
     <Link className="rcard" to={`/recordings/${recording.id}`}>
       {inner}
     </Link>
+  )
+  if (!actions) return link
+
+  // the "…" menu sits beside the link, not inside it (a button can't be inside a link), level with the name
+  return (
+    <div className="rcard-holder">
+      {link}
+      <div className="rcard__actions">{actions}</div>
+    </div>
   )
 }
