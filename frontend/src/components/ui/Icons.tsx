@@ -184,3 +184,37 @@ export const FolderIcon = ({ size = 22 }: IconProps) => (
     <path d="M3.5 7a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2V17a2 2 0 01-2 2h-13a2 2 0 01-2-2z" />
   </svg>
 )
+
+/** Four squares: the grid view of a list */
+export const GridIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.2" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2" />
+  </svg>
+)
+
+/** Bulleted lines: the list view of a list */
+export const ListIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M9 6h11M9 12h11M9 18h11" />
+    <circle cx="4.5" cy="6" r="0.6" fill="currentColor" />
+    <circle cx="4.5" cy="12" r="0.6" fill="currentColor" />
+    <circle cx="4.5" cy="18" r="0.6" fill="currentColor" />
+  </svg>
+)
+
+/** A down chevron, for a dropdown */
+export const ChevronDownIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+)
+
+/** Up and down arrows: a sort order */
+export const SortIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M7 19V5M3.5 8.5L7 5l3.5 3.5M17 5v14M13.5 15.5L17 19l3.5-3.5" />
+  </svg>
+)

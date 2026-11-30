@@ -297,6 +297,18 @@ class MotionProjectAddSerializer(serializers.Serializer):
         return ProjectMotion.objects.create(project=project, motion=motion, order=project.project_motions.count())
 
 
+class MotionRenameSerializer(serializers.ModelSerializer):
+    """Gives one of the user's motions a new name (PATCH /motions/<uuid>/). Only the name can change here."""
+
+    class Meta:
+        model = Motion
+        fields = ("name",)
+
+    def validate_name(self, name):
+        # the field already trims; a name of only spaces is refused as blank before this
+        return name.strip()
+
+
 class StartRenderingSerializer(serializers.Serializer):
     """
     Renders the motion as a new version. The motion comes from the view. Checks that the

@@ -140,6 +140,15 @@ export const POSE_LABEL: Record<string, string> = { mediapipe: 'MediaPipe', rtmp
 const BASE = `${DJANGO_URL}/api/v1/motions/`
 const ACCENTS: Accent[] = ['purple', 'blue', 'pink', 'orange', 'amber']
 
+/** The length of the newest finished render, as m:ss; empty when no render has finished. */
+function latestDuration(versions: ApiMotionVersion[]): string {
+  const done = versions.filter((v) => v.status === 'done' && v.duration_s != null)
+  const seconds = done.length ? Math.round(done[done.length - 1].duration_s ?? 0) : null
+  if (seconds == null) return ''
+
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
 /** Maps an API motion to the card shape the lists use. Duration and source come later, from the pipeline. */
 function toMotion(api: ApiMotion): Motion {
   // the accent comes from the id, so a motion keeps its colour between visits
@@ -149,12 +158,13 @@ function toMotion(api: ApiMotion): Motion {
     id: api.uuid,
     name: api.name,
     projects: api.projects.map((p) => ({ id: p.uuid, name: p.name })),
-    // no duration until the pipeline has processed the motion; empty hides it on the card
-    duration: '',
+    // the length of its latest finished render; empty until one has finished
+    duration: latestDuration(api.versions ?? []),
     source: 'ai',
     accent: ACCENTS[seed % ACCENTS.length],
     pose: 'stand',
     status: api.status,
+    createdAt: api.created_at,
     // a render is an edit too, and makes no change to the motion's own updated_at
     lastEdited: [api.updated_at, ...(api.versions ?? []).map((v) => v.created_at)].reduce((a, b) =>
       new Date(b).getTime() > new Date(a).getTime() ? b : a,
@@ -290,6 +300,18 @@ export async function setMotionPerformer(
 /** Deletes one of the user's motions with its renders; its recordings stay. Refused while a render waits or runs. */
 export async function deleteMotion(uuid: string): Promise<void> {
   await djangoDelete(`${BASE}${uuid}/`)
+}
+
+/** Gives one of the user's motions a new name. */
+export async function renameMotion(uuid: string, name: string): Promise<Motion> {
+  const body = await djangoJson<ApiMotion>(`${BASE}${uuid}/`, { method: 'PATCH', body: JSON.stringify({ name }) })
+
+  return toMotion(body)
+}
+
+/** Takes the motion out of one project. The motion and its other projects stay. */
+export async function removeMotionFromProject(motionUuid: string, projectUuid: string): Promise<void> {
+  await djangoDelete(`${BASE}${motionUuid}/projects/${projectUuid}/`)
 }
 
 /** Deletes one render (version) of a motion, whatever its result. Refused while it waits or runs. */

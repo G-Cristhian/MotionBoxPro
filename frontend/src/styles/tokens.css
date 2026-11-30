@@ -18,6 +18,9 @@
   --pink-50: #fdecf3;
   --orange-50: #fdefe2;
   --amber-50: #fdf3dc;
+  /* Success: the "Done" status chip */
+  --green-50: #e2f5e8;
+  --green-text: #1b7038;
 
   /* Neutrals */
   --ink: #0b0b12;
@@ -122,6 +125,8 @@
   --pink-50: #36152a;
   --orange-50: #33200f;
   --amber-50: #322811;
+  --green-50: #11301c;
+  --green-text: #84dca0;
 
   --ink: #f2f2f7;
   --ink-2: #d2d2dc;

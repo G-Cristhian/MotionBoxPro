@@ -30,6 +30,8 @@ export interface Motion {
   pose: Pose
   /** The server's status: draft until rendered, then its latest render's (queued, running, done, failed) */
   status: string
+  /** When the motion was made (ISO time); absent for motions from mock data */
+  createdAt?: string
   /** When the motion or any of its versions last changed (ISO time); absent for motions from mock data */
   lastEdited?: string
   // Where to download the BVH file
