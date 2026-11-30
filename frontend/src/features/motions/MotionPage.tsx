@@ -635,7 +635,10 @@ export function MotionPage() {
                   <div className="takelist__text">
                     <p className="takelist__name">
                       <span className="ws__cam">Cam {r.camera_slot + 1}</span>{' '}
-                      <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                      {/* the project goes along, so the recording's link back to this motion keeps it (issue #260, scan F2) */}
+                      <Link to={fromProject ? `/recordings/${r.recording}?project=${encodeURIComponent(fromProject)}` : `/recordings/${r.recording}`}>
+                        {r.name || 'Untitled recording'}
+                      </Link>
                     </p>
                     <p className="takelist__specs">
                       {i === 0 && detail.recordings.length > 1 ? 'Reference · ' : ''}
