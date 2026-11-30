@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import socket
 import threading
 import time
@@ -180,14 +181,14 @@ def _discover_lan_ips() -> List[str]:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
             primary = s.getsockname()[0]
-            if primary and not primary.startswith("127."):
+            if primary and not primary.startswith(("127.", "169.254.")):
                 ips.append(primary)
     except Exception:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
-            if ip and not ip.startswith("127.") and ip not in ips:
+            if ip and not ip.startswith(("127.", "169.254.")) and ip not in ips:
                 ips.append(ip)
     except Exception:
         pass
@@ -198,9 +199,12 @@ def _discover_lan_ips() -> List[str]:
 def network_info(request: Request):
     forwarded_proto = request.headers.get("x-forwarded-proto", "")
     is_https = (request.url.scheme == "https") or (forwarded_proto.split(",")[0].strip().lower() == "https")
+    phone_https_raw = os.getenv("MOCAP_PHONE_HTTPS_PORT", "").strip()
+    phone_https_port = int(phone_https_raw) if phone_https_raw.isdigit() else None
     return {
         "lan_ips": _discover_lan_ips(),
         "is_https": is_https,
+        "phone_https_port": phone_https_port,
     }
 
 
@@ -240,8 +244,20 @@ async def remove_camera_endpoint(req: RemoveCameraRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     ok = await asyncio.to_thread(camera_manager.remove_camera, safe_cam_id)
+    triangulator.remove_camera(safe_cam_id)
     await broadcast_message({"type": "camera_removed", "cam_id": safe_cam_id})
     return {"ok": ok, "cam_id": safe_cam_id}
+
+
+def _check_engine_available(model_type: str) -> Optional[str]:
+    m_type = (model_type or "").lower().strip()
+    if m_type in ("rtmpose", "rtm"):
+        try:
+            import onnxruntime  # noqa: F401
+            import rtmlib  # noqa: F401
+        except ImportError as e:
+            return f"RTMPose dependencies are not installed ({e}). Install rtmlib and onnxruntime or use MediaPipe."
+    return None
 
 
 @router.post("/model/engine", dependencies=[Depends(verify_csrf_and_origin)])
@@ -269,6 +285,19 @@ async def set_model_engine_endpoint(req: ModelEngineRequest):
         current_model_variant,
         current_device,
     )
+    if not results:
+        dep_err = _check_engine_available(next_type)
+        if dep_err:
+            current_model_type, current_model_variant, current_device = prev_type, prev_variant, prev_device
+            await broadcast_message({
+                "type": "engine_error",
+                "model_type": current_model_type,
+                "model_variant": current_model_variant,
+                "device": current_device,
+                "failed_cameras": [],
+                "error": dep_err,
+            })
+            raise HTTPException(status_code=500, detail=dep_err)
     failed_cams = [cid for cid, ok in (results or {}).items() if not ok]
     if failed_cams:
         if len(failed_cams) == len(results):
@@ -585,7 +614,14 @@ async def handle_desktop_ws(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            msg = json.loads(data)
+            try:
+                msg = json.loads(data)
+            except (json.JSONDecodeError, TypeError):
+                await websocket.send_json({"type": "error", "message": "Invalid JSON payload"})
+                continue
+            if not isinstance(msg, dict):
+                await websocket.send_json({"type": "error", "message": "Expected JSON object payload"})
+                continue
             action = msg.get("action")
 
             if action == "list_devices":
@@ -623,6 +659,7 @@ async def handle_desktop_ws(websocket: WebSocket):
                         await websocket.send_json({"type": "error", "message": str(e)})
                         continue
                     await asyncio.to_thread(camera_manager.remove_camera, cam_id)
+                    triangulator.remove_camera(cam_id)
                     await websocket.send_json({"type": "camera_removed", "cam_id": cam_id})
 
             elif action == "set_model_engine":
@@ -691,7 +728,12 @@ async def handle_desktop_ws(websocket: WebSocket):
             active_websockets.remove(websocket)
 
 
+MAX_INGEST_FRAME_BYTES = 8 * 1024 * 1024  # 8 MB cap per JPEG frame to prevent memory exhaustion
+
+
 def _decode_jpeg_bytes(raw_bytes: bytes) -> Optional[np.ndarray]:
+    if not raw_bytes or len(raw_bytes) > MAX_INGEST_FRAME_BYTES:
+        return None
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     return cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
@@ -736,6 +778,7 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
         _active_ingest_ws[safe_cam_id] = websocket
 
     registered_in_mgr = False
+    my_worker = None
     try:
         await websocket.accept()
         cam_name = name or (f"Browser ({safe_cam_id})" if safe_cam_id.startswith("browser_") else f"Phone ({safe_cam_id})")
@@ -751,6 +794,7 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
             model_variant=current_model_variant,
             device=current_device,
         )
+        my_worker = camera_manager.get_camera(safe_cam_id)
         registered_in_mgr = True
 
         while True:
@@ -761,6 +805,10 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
                 break
             if "bytes" in message and message["bytes"]:
                 raw_bytes = message["bytes"]
+                if len(raw_bytes) > MAX_INGEST_FRAME_BYTES:
+                    logger.warning(f"Rejected oversized ingest frame ({len(raw_bytes)} bytes) for '{safe_cam_id}'")
+                    await websocket.close(code=1009, reason="Frame exceeds maximum allowed size")
+                    break
                 frame = await asyncio.to_thread(_decode_jpeg_bytes, raw_bytes)
                 if frame is not None:
                     camera_manager.push_frame(safe_cam_id, frame, client_ts=time.time())
@@ -781,12 +829,12 @@ async def handle_phone_ingest_ws(websocket: WebSocket, session_id: str, cam_id: 
         logger.warning(f"Error on mobile camera ingest for '{safe_cam_id}': {e}")
     finally:
         with _ingest_lock:
-            if _active_ingest_ws.get(safe_cam_id) is websocket:
+            is_current = _active_ingest_ws.get(safe_cam_id) is websocket
+            if is_current:
                 _active_ingest_ws.pop(safe_cam_id, None)
-        if registered_in_mgr:
-            worker = camera_manager.get_camera(safe_cam_id)
-            if worker:
-                worker.mark_disconnected("Phone camera disconnected")
+        if registered_in_mgr and is_current and my_worker is not None:
+            if camera_manager.get_camera(safe_cam_id) is my_worker:
+                my_worker.mark_disconnected("Phone camera disconnected")
 
 
 # ==============================================================================
@@ -809,7 +857,12 @@ def _compute_broadcast_pose_state(snapshots: Dict[str, Dict[str, Any]], now: flo
 
     if len(active_pose_snaps) >= 2:
         cam_kps = {cid: s["landmarks_2d"] for cid, s in active_pose_snaps.items() if s.get("landmarks_2d")}
-        triangulated_pts = triangulator.triangulate(cam_kps)
+        cam_res = {
+            cid: (int(s.get("width") or 1280), int(s.get("height") or 720))
+            for cid, s in active_pose_snaps.items()
+            if cid in cam_kps
+        }
+        triangulated_pts = triangulator.triangulate(cam_kps, camera_resolutions=cam_res)
         if triangulated_pts:
             pose_3d = triangulated_pts
             source_type = "triangulated"

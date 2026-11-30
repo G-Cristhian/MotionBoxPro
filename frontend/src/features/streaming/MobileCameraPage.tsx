@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { API_URL } from '@/lib/api'
+import { resolveLiveIngestWsUrl } from './streamingHelpers'
 import './mobileCamera.css'
 
 export function MobileCameraPage() {
   const [params] = useSearchParams()
   const camId = params.get('cam_id') || 'phone_cam'
   const sessionId = params.get('session') || 'main'
+  const token = params.get('token')
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -30,17 +32,8 @@ export function MobileCameraPage() {
 
   streamingRef.current = streaming
 
-  // Derive WebSocket ingest URL
-  const wsUrl = (() => {
-    try {
-      const url = new URL(API_URL)
-      const protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-      return `${protocol}//${url.host}/ws/live/ingest/${sessionId}/${camId}`
-    } catch {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      return `${protocol}//${window.location.host}/ws/live/ingest/${sessionId}/${camId}`
-    }
-  })()
+  // Derive WebSocket ingest URL (routes via same-origin TLS proxy when loaded from a phone/tunnel)
+  const wsUrl = resolveLiveIngestWsUrl(API_URL, window.location.origin, sessionId, camId, token)
 
   // Start phone camera
   const startCamera = async () => {

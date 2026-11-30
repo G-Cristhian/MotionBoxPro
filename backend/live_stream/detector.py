@@ -132,8 +132,9 @@ class LivePoseDetector:
         """
         import mediapipe as mp
 
-        height, width = rgb_frame.shape[:2]
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+        rgb_contig = np.ascontiguousarray(rgb_frame)
+        height, width = rgb_contig.shape[:2]
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_contig)
 
         with self._lock:
             if self._closed or self._landmarker is None:

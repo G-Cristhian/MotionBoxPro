@@ -6,9 +6,12 @@ track's 'meta' atom, make and model in the movie's.
 import numpy as np
 import pytest
 
-from mocap_pipeline import check_videos
+from mocap_pipeline import check_videos, run_pipeline
+from mocap_pipeline.stage2_reconstruct import calibrate
 from mocap_pipeline.stage2_reconstruct import iphone_camera as ic
-from tests.apple_metadata import add_apple_metadata, trak_box, write_mov
+import struct
+
+from tests.apple_metadata import add_apple_metadata, box, trak_box, write_mov
 from tests.synthetic_video import write_video
 
 MOVIE = {ic.MAKE_KEY: "Apple", ic.MODEL_KEY: "iPhone 17 Pro Max", ic.SOFTWARE_KEY: "26.6.2"}
@@ -49,6 +52,85 @@ def test_only_the_video_track_is_read(tmp_path):
     decoy = trak_box(b"meta", {ic.FOCAL_35MM_KEY: "77"})     # a timed metadata track listed first
     path = iphone_file(tmp_path, tracks_before=[decoy])
     assert ic.focal_35mm(ic.read_metadata(path)) == 25.0
+
+
+DAMAGED = ("has damaged QuickTime metadata (cut short or corrupted?). "
+           "To fix: copy original from the phone again and rerun.")
+
+
+def test_every_cut_inside_the_moov_is_damaged(tmp_path):
+    """
+    A copy that stopped early, cut at every length inside its moov atom: never a value read
+    (a cut inside the focal length's text used to read "25" as "2"), never a struct.error.
+    """
+    data = open(iphone_file(tmp_path), "rb").read()
+    moov_start = data.index(b"moov") - 4
+    path = tmp_path / "cut.MOV"
+    for length in range(moov_start + 1, len(data)):
+        path.write_bytes(data[:length])
+        with pytest.raises(ic.IPhoneMetadataError) as info:
+            ic.read_metadata(str(path))
+        if length < moov_start + 8:     # not even the moov's header: nothing says metadata was there
+            assert "has no QuickTime metadata" in str(info.value)
+        else:
+            assert str(info.value) == f"{path} {DAMAGED}", length
+
+
+def test_a_cut_iphone_file_falls_back_to_fov(tmp_path, capsys):
+    """--camera iphone with the file cut inside its focal length ("25" -> "2"): --fov, not 2 mm."""
+    data = open(iphone_file(tmp_path), "rb").read()
+    path = tmp_path / "cut.MOV"
+    path.write_bytes(data[:data.rindex(b"25") + 1])
+
+    class Keypoints:
+        width, height = 1920, 1080
+
+    (K,) = run_pipeline.camera_intrinsics([Keypoints()], [str(path)], ["iphone"], [60.0])
+    np.testing.assert_array_equal(K, calibrate.initial_intrinsics(1920, 1080, 60.0))
+    assert capsys.readouterr().out == f"{path} {DAMAGED}\nFalling back to --fov 60.0 for this camera\n"
+
+
+def test_an_atom_running_past_its_parent_is_damaged(tmp_path):
+    """A complete file whose focal length's data atom claims 100 bytes more than its parent holds."""
+    data = bytearray(open(iphone_file(tmp_path), "rb").read())
+    value = data.rindex(b"25")
+    data_atom = value - 16                          # size (4), "data" (4), type (4), locale (4), "25"
+    assert data[data_atom + 4:data_atom + 8] == b"data"
+    size = struct.unpack(">I", data[data_atom:data_atom + 4])[0]
+    data[data_atom:data_atom + 4] = struct.pack(">I", size + 100)
+    path = tmp_path / "overrun.MOV"
+    path.write_bytes(bytes(data))
+    with pytest.raises(ic.IPhoneMetadataError, match="damaged QuickTime metadata"):
+        ic.read_metadata(str(path))
+
+
+FTYP = box(b"ftyp", b"qt  \0\0\0\0qt  ")
+MOOV_PAYLOAD = box(b"moov", trak_box(b"vide", MAIN))[8:]
+
+
+def test_a_keys_entry_smaller_than_its_header_is_damaged(tmp_path):
+    # a size-0 entry used to stop the loop's position while it ran `count` times (up to 4 billion);
+    # a million keeps this test quick if the guard is ever lost
+    keys = box(b"keys", struct.pack(">II", 0, 1_000_000) + struct.pack(">I4s", 0, b"mdta"))
+    path = tmp_path / "keys.MOV"
+    path.write_bytes(FTYP + box(b"moov", box(b"meta", keys + box(b"ilst"))))
+    with pytest.raises(ic.IPhoneMetadataError, match="damaged QuickTime metadata"):
+        ic.read_metadata(str(path))
+
+
+@pytest.mark.parametrize("bits, size", [(32, size) for size in range(2, 8)] + [(64, size) for size in range(1, 16)])
+def test_a_moov_smaller_than_its_header_is_damaged(tmp_path, bits, size):
+    header = struct.pack(">I4s", size, b"moov") if bits == 32 else struct.pack(">I4sQ", 1, b"moov", size)
+    path = tmp_path / "small_moov.MOV"
+    path.write_bytes(FTYP + header + MOOV_PAYLOAD)
+    with pytest.raises(ic.IPhoneMetadataError, match="damaged QuickTime metadata"):
+        ic.read_metadata(str(path))     # was ValueError from fp.read() with a negative length
+
+
+def test_a_moov_of_size_zero_runs_to_the_end_of_the_file(tmp_path):
+    path = tmp_path / "last_moov.MOV"
+    path.write_bytes(FTYP + struct.pack(">I4s", 0, b"moov") + MOOV_PAYLOAD)
+    assert ic.focal_35mm(ic.read_metadata(str(path))) == 25.0
 
 
 @pytest.mark.parametrize("value, expected", [("25", 25.0), ("50.00mm", 50.0), (" 13.5 mm", 13.5), (26, 26.0),

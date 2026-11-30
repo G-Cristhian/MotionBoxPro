@@ -21,6 +21,7 @@ import { AddCameraModal } from './AddCameraModal'
 import { CameraSyncModal } from './CameraSyncModal'
 import { useClapDetector } from './useClapDetector'
 import { useBrowserCameraIngest } from './useBrowserCameraIngest'
+import { resolveLiveDesktopWsUrl } from './streamingHelpers'
 import './streaming.css'
 
 type ViewportMode = 'grid' | '3d' | 'split' | 'pip'
@@ -132,16 +133,7 @@ export function StreamingPage() {
   }, [])
 
   // Derive WebSocket URL
-  const wsUrl = (() => {
-    try {
-      const url = new URL(API_URL)
-      const protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-      return `${protocol}//${url.host}/ws/live`
-    } catch {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      return `${protocol}//${window.location.host}/ws/live`
-    }
-  })()
+  const wsUrl = resolveLiveDesktopWsUrl(API_URL, window.location.origin)
 
   // Connect studio WebSocket
   useEffect(() => {
@@ -357,7 +349,7 @@ export function StreamingPage() {
 
   // Remove Camera handler
   const handleRemoveCamera = async (camId: string) => {
-    browserIngest.stopStream(camId)
+    browserIngest.stopStream(camId, false)
     try {
       const res = await fetch(`${API_URL}/api/live/cameras/remove`, {
         method: 'POST',
@@ -494,26 +486,28 @@ export function StreamingPage() {
 
   // Merge backend broadcast cameras with active local browser camera streams
   const mergedCameras: Record<string, CameraSnapshot> = { ...cameras }
-  for (const [camId, stream] of Object.entries(browserIngest.localStreams)) {
+  for (const [camId, localCam] of Object.entries(browserIngest.localCameras)) {
     if (!mergedCameras[camId]) {
-      const dev = browserIngest.devices.find((d) => d.inUse)
       mergedCameras[camId] = {
         cam_id: camId,
-        name: dev?.label || `Browser (${camId})`,
+        name: localCam.label || `Browser (${camId})`,
         source: 'browser',
         status: 'running',
+        error: localCam.error,
         fps: 30,
         latency_ms: 0,
         width: 1280,
         height: 720,
         landmarks_2d: null,
         image: null,
-        localStream: stream,
+        localStream: localCam.stream,
       }
     } else {
       mergedCameras[camId] = {
         ...mergedCameras[camId],
-        localStream: stream,
+        name: mergedCameras[camId].name || localCam.label,
+        error: mergedCameras[camId].error || localCam.error,
+        localStream: localCam.stream,
       }
     }
   }
@@ -654,10 +648,14 @@ export function StreamingPage() {
                   <span style={{ fontSize: 13, fontWeight: 700 }}>Auto T-Pose Calibration</span>
                   <span
                     className={`badge ${
-                      tposeStatus?.calibrated ? 'badge--suit' : 'badge--ai'
+                      tposeStatus?.has_calibration || tposeStatus?.state === 'calibrated'
+                        ? 'badge--suit'
+                        : 'badge--ai'
                     }`}
                   >
-                    {tposeStatus?.calibrated ? 'Calibrated' : 'Stand in T-Pose'}
+                    {tposeStatus?.has_calibration || tposeStatus?.state === 'calibrated'
+                      ? 'Calibrated'
+                      : 'Stand in T-Pose'}
                   </span>
                 </div>
                 <p className="page-sub" style={{ fontSize: 12.5, margin: 0 }}>
@@ -889,20 +887,23 @@ export function StreamingPage() {
           </div>
         )}
 
-        {studioError && (
+        {(studioError || browserIngest.ingestError) && (
           <div
             className="alert"
             role="alert"
             style={{ borderColor: 'var(--pink)', color: 'var(--pink)' }}
           >
             <AlertIcon />
-            <span>{studioError}</span>
+            <span>{studioError || browserIngest.ingestError}</span>
             <span className="spacer" />
             <button
               type="button"
               className="iconbtn"
               aria-label="Dismiss studio error"
-              onClick={() => setStudioError(null)}
+              onClick={() => {
+                setStudioError(null)
+                browserIngest.clearIngestError()
+              }}
             >
               <CloseIcon size={16} />
             </button>
@@ -1003,7 +1004,11 @@ export function StreamingPage() {
           )}
 
           {viewportMode === '3d' && (
-            <LiveSpatialViewport pose3D={pose3D} calibrated={calibrated} />
+            <LiveSpatialViewport
+              pose3D={pose3D}
+              calibrated={calibrated}
+              tposeCalibrated={Boolean(tposeStatus?.has_calibration)}
+            />
           )}
 
           {viewportMode === 'split' && (
@@ -1024,13 +1029,21 @@ export function StreamingPage() {
                   </div>
                 )}
               </div>
-              <LiveSpatialViewport pose3D={pose3D} calibrated={calibrated} />
+              <LiveSpatialViewport
+                pose3D={pose3D}
+                calibrated={calibrated}
+                tposeCalibrated={Boolean(tposeStatus?.has_calibration)}
+              />
             </div>
           )}
 
           {viewportMode === 'pip' && (
             <div className="record__pip-view">
-              <LiveSpatialViewport pose3D={pose3D} calibrated={calibrated} />
+              <LiveSpatialViewport
+                pose3D={pose3D}
+                calibrated={calibrated}
+                tposeCalibrated={Boolean(tposeStatus?.has_calibration)}
+              />
               <div className="record__pip-overlay">
                 {cameraList.slice(0, 2).map((cam) => (
                   <div key={cam.cam_id} style={{ height: 160 }}>
@@ -1056,10 +1069,18 @@ export function StreamingPage() {
         onAddCamera={handleAddCamera}
         browserDevices={browserIngest.devices}
         permissionGranted={browserIngest.permissionGranted}
+        scanError={browserIngest.scanError}
         onScanBrowserDevices={browserIngest.scanDevices}
-        onStartBrowserDevices={browserIngest.startMultipleDevices}
+        onStartBrowserDevices={(selected) =>
+          browserIngest.startMultipleDevices(selected, Object.keys(cameras))
+        }
         onStopBrowserDevice={browserIngest.stopStreamByDeviceId}
         isStreamingDevice={browserIngest.isStreamingDevice}
+        onRefreshHostDevices={() => {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ action: 'list_devices' }))
+          }
+        }}
       />
 
       {/* Post-Recording Sync & Offset Modal (Option B) */}

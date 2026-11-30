@@ -343,14 +343,24 @@ code 1 if anything failed.
   there.
 - **`clap_time(path, threshold, signal)`**. The clap time in seconds (or the
   chirp's, when `signal` is "chirp") using the same functions step 2a uses,
-  or None and the reason.
-- **`check(video_paths, threshold, signal)`**. For every video, prints the size, frame rate,
+  or None and the reason, without the "no clap: " prefix. When the audio track
+  cannot be decoded, the reason contains `SOUND_UNREADABLE` ("the sound could
+  not be read"), which the website's wording looks for. An out-of-memory error
+  from ffmpeg is raised, not reported as a reason.
+- **`check_data(video_paths, threshold, signal)`**. The whole check as data,
+  for `check` to print and for the website's "Check videos" button
+  (`motionboxpro/apps/motions/video_check.py`) to word. Each video's entry
+  carries the clap time or `clap_reason`, and `audio_unreadable` when the
+  reason is `SOUND_UNREADABLE`.
+- **`check(video_paths, threshold, signal)`**. Prints `check_data`'s results. For every video, prints the size, frame rate,
   length, lens information (`lens_report`) and clap (or chirp) time, with a warning if the frame rate is
   under 50, if a `.MOV` file lacks iPhone metadata (it was probably
   re-exported), or if the clap sits near the end of the search window. Then
   across cameras: warns if frame rates or resolutions differ, if lengths
   differ by more than 5 seconds, and, for claps only, runs the cross-check from step 2a to
-  show the refined clap times. Returns 1 if any file failed.
+  show the refined clap times. A video with `audio_unreadable` fails with
+  "Audio is unreadable." instead of "no clap: ...", since a lower
+  `--clap-threshold` cannot help it. Returns 1 if any file failed.
 - **`main()`**. Command-line wrapper around `check`, with the same
   `--clap-threshold` and `--sync-signal` flags as the pipeline.
 
@@ -481,9 +491,16 @@ offset. After this step, frame i means the same instant in every camera.
 - **`ClapNotFoundError`** (class). Raised when no clear clap is found, so the
   user re-records or gives the times by hand rather than getting silently
   wrong 3D. A missing chirp raises a subclass of it.
+- **`AudioUnreadableError`** (class). A subclass of `ClapNotFoundError` for an
+  audio track that ffmpeg cannot decode (a damaged copy, or a codec it lacks).
+  Its message is just "<file name>: Audio is unreadable.", and the pipeline
+  drops the `--clap-threshold` advice for it because a lower threshold cannot
+  help.
 - **`_read_audio(video_path, max_seconds)`**. Decode the first `max_seconds`
   of the audio track with the PyAV library, resampled to mono at 16 kHz,
-  as one float array. Raises `ClapNotFoundError` if the file has no audio.
+  as one float array. Raises `ClapNotFoundError` if the file has no audio,
+  and `AudioUnreadableError` if decoding fails anywhere in that span, even
+  after some audio came out. Running out of memory is passed on as it is.
 - **`_loudness(audio)`**. The root-mean-square loudness every 2 milliseconds,
   each value averaged over a centred 10 millisecond span. The averaging stops
   the pitch of a voice from looking like a string of tiny claps. Uses a

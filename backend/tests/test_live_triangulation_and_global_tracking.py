@@ -271,3 +271,29 @@ def test_tpose_calibration_different_body_1080p():
     assert l_wrist["x"] < -0.4
     assert r_wrist["x"] > 0.4
 
+
+def test_triangulator_remove_camera_and_default_resolutions():
+    """
+    Verifies remove_camera clears extrinsics/calibration state when < 2 cameras remain,
+    and triangulate honors camera_resolutions when initializing default layout.
+    """
+    triangulator = LiveTriangulator()
+    kps = {
+        "cam0": [
+            {"index": i, "name": name, "px_x": 320.0 + i, "px_y": 240.0 + i, "visibility": 0.95}
+            for i, name in enumerate(LANDMARK_NAMES)
+        ],
+        "cam1": [
+            {"index": i, "name": name, "px_x": 300.0 + i, "px_y": 240.0 + i, "visibility": 0.95}
+            for i, name in enumerate(LANDMARK_NAMES)
+        ],
+    }
+    triangulator.triangulate(kps, camera_resolutions={"cam0": (640, 480), "cam1": (640, 480)})
+    assert triangulator.camera_intrinsics["cam0"][0, 2] == 320.0
+    assert triangulator.is_calibrated is True
+
+    triangulator.remove_camera("cam1")
+    assert "cam1" not in triangulator.projection_matrices
+    assert triangulator.is_calibrated is False
+
+

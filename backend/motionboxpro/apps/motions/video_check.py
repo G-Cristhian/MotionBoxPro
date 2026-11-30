@@ -109,7 +109,7 @@ def words(data: dict, names: list[str], window_s: float, slots: list[int] | None
             notes.append(_note(PROBLEM, f"This video has no sound, so its {sound} can't be heard and it can't be matched "
                                         "in time with the others. Upload the original file from the phone (an exported "
                                         "or edited copy may have lost its sound), or record again with the microphone on."))
-        elif v["clap_s"] is None and "the sound could not be read" in reason:
+        elif v["clap_s"] is None and (v.get("audio_unreadable") or "the sound could not be read" in reason):
             notes.append(_note(PROBLEM, "This video's sound can't be read on the server (the file may be damaged), so "
                                         f"its {sound} can't be found. Upload the original file from the phone again."))
         elif v["clap_s"] is None:

@@ -6,6 +6,7 @@ Decoupled capture + inference threading prevents lag and maximizes FPS.
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import platform
 import threading
@@ -16,6 +17,8 @@ import numpy as np
 
 from .detector import create_live_detector, get_best_onnx_device
 from .security import validate_camera_source, validate_safe_id
+
+logger = logging.getLogger("live_stream.camera")
 
 
 def parse_source(source_val: Union[int, str]) -> Union[int, str]:
@@ -156,7 +159,7 @@ class CameraWorker:
             self._newest_frame = frame
             self._newest_frame_time = ts
             self._newest_frame_id += 1
-        if self.status != "running":
+        if self.status not in ("running", "error"):
             self.status = "running"
             self.error_message = None
         if self.recorder and getattr(self.recorder, "is_recording", False):
@@ -177,7 +180,7 @@ class CameraWorker:
                 cap = None
                 configured_mjpg = False
                 if isinstance(self.source, int) and platform.system() == "Windows":
-                    fourcc = cv2.VideoWriter_fourcc(*"MJPG")
+                    fourcc = cv2.VideoWriter.fourcc("M", "J", "P", "G")
                     params = [
                         cv2.CAP_PROP_FOURCC, fourcc,
                         cv2.CAP_PROP_FRAME_WIDTH, 1280,
@@ -187,7 +190,12 @@ class CameraWorker:
                     try:
                         cap = cv2.VideoCapture(self.source, cv2.CAP_DSHOW, params)
                         if cap and cap.isOpened():
-                            configured_mjpg = True
+                            ok, _ = cap.read()
+                            if ok:
+                                configured_mjpg = True
+                            else:
+                                cap.release()
+                                cap = None
                     except Exception:
                         cap = None
 
@@ -204,7 +212,7 @@ class CameraWorker:
                         cap = cv2.VideoCapture(self.source)
                     if cap and cap.isOpened():
                         try:
-                            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc("M", "J", "P", "G"))
                         except Exception:
                             pass
                 else:
@@ -376,6 +384,7 @@ class CameraWorker:
         except Exception as e:
             self.status = "error"
             self.error_message = f"Failed to initialize detector {self.model_type}: {e}"
+            logger.warning(f"[{self.cam_id}] {self.error_message}")
 
         frame_count = 0
         fps_start = time.time()
@@ -419,8 +428,8 @@ class CameraWorker:
                     det = self._detector
                     if det and self._running:
                         lm_2d, lm_3d = det.detect(rgb_frame, frame_ms)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"[{self.cam_id}] Pose detection error: {e}")
             det_latency = (time.time() - det_t0) * 1000.0
 
             # Log detected landmarks if recording is active (raw video frames are recorded at capture/ingest time)

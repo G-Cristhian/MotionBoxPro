@@ -123,18 +123,32 @@ def lens_report(path: str, lens: dict | None = None) -> list[str]:
     return lines
 
 
+# in clap_time's reason when the audio track is there but cannot be decoded; the website's wording
+# (motionboxpro apps/motions/video_check.py) looks for it too
+SOUND_UNREADABLE = "the sound could not be read"
+
+
 def clap_time(path: str, threshold: float = 1.0, signal: str = "clap") -> tuple[float | None, str | None]:
-    """Clap (or chirp) time in seconds, or (None, reason). threshold as in sync.find_clap_time."""
+    """
+    Clap (or chirp) time in seconds, or (None, reason). The reason is the raw cause, without check()'s
+    "no clap: " prefix; it contains SOUND_UNREADABLE when the audio cannot be decoded. threshold as in
+    sync.find_clap_time.
+    """
     try:
         if signal == "chirp":
             return sync.find_chirp_time(path, threshold), None
         audio = sync._read_audio(path, config.CLAP_SEARCH_WINDOW_S)
         return sync._clap_from_loudness(sync._loudness(audio), path, threshold), None
+    except sync.AudioUnreadableError:
+        return None, f"{path}: {SOUND_UNREADABLE} (Audio is unreadable.)"
     except sync.ClapNotFoundError as e:
         return None, str(e)
+    except av.error.MemoryError:
+        # out of memory is not a damaged file (as in sync._read_audio)
+        raise
     except (av.error.FFmpegError, OSError, ValueError) as e:
         # damaged sound data fails while decoding, past the opening that ClapNotFoundError covers
-        return None, f"{path}: the sound could not be read ({e})"
+        return None, f"{path}: {SOUND_UNREADABLE} ({e})"
 
 
 def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") -> dict:
@@ -159,6 +173,8 @@ def check_data(video_paths: list[str], threshold: float = 1.0, signal: str = "cl
             readable=True, width=info["width"], height=info["height"], fps=info["fps"], frames=info["frames"],
             duration_s=duration, low_fps=bool(info["fps"] and info["fps"] < MIN_RECOMMENDED_FPS),
             lens=lens_check(path), clap_s=t, clap_reason=reason,
+            # not "no clap": a lower threshold (the desktop tester's advice for those) cannot help here
+            audio_unreadable=t is None and SOUND_UNREADABLE in (reason or ""),
             clap_late=t is not None and t > config.CLAP_SEARCH_WINDOW_S - 1.0,
         )
 
@@ -200,7 +216,9 @@ def check(video_paths: list[str], threshold: float = 1.0, signal: str = "clap") 
             print(f"  WARNING frame rate under {MIN_RECOMMENDED_FPS:.0f}; the protocol asks for 60 (or 120 for set C)")
         for line in lens_report(v["path"], v["lens"]):
             print(line)
-        if v["clap_s"] is None:
+        if v["clap_s"] is None and v["audio_unreadable"]:
+            print("  FAIL    Audio is unreadable.")
+        elif v["clap_s"] is None:
             print(f"  FAIL    no {signal}: {v['clap_reason']}")
         else:
             print(f"  {signal:<7} {v['clap_s']:.3f} s")

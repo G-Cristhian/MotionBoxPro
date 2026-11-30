@@ -12,6 +12,8 @@ hand (run_pipeline.py --sync).
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from .. import config, metrics
@@ -26,8 +28,21 @@ class ClapNotFoundError(Exception):
     """No usable sync mark in a video (chirp.ChirpNotFoundError is one too)."""
 
 
+class AudioUnreadableError(ClapNotFoundError):
+    """
+    The audio track is there but ffmpeg cannot decode it (damaged file, or a
+    codec it lacks). A ClapNotFoundError, so callers still stop and point to
+    --sync, but a lower --clap-threshold cannot help.
+    """
+
+
 def _read_audio(video_path: str, max_seconds: float) -> np.ndarray:
-    """First max_seconds of the video's audio, mono float32 at config.CLAP_AUDIO_RATE."""
+    """
+    First max_seconds of the video's audio, mono float32 at config.CLAP_AUDIO_RATE.
+    Raises AudioUnreadableError if decoding fails anywhere in that span, even
+    after some audio came out: a clap past the damage would otherwise be
+    reported as missing.
+    """
     import av
 
     try:
@@ -45,13 +60,20 @@ def _read_audio(video_path: str, max_seconds: float) -> np.ndarray:
 
         chunks, n = [], 0
 
-        for frame in container.decode(stream):
-            for out in resampler.resample(frame):
-                chunk = out.to_ndarray().reshape(-1)
-                chunks.append(chunk)
-                n += len(chunk)
-            if n >= max_samples:
-                break
+        try:
+            for frame in container.decode(stream):
+                for out in resampler.resample(frame):
+                    chunk = out.to_ndarray().reshape(-1)
+                    chunks.append(chunk)
+                    n += len(chunk)
+                if n >= max_samples:
+                    break
+        except av.error.MemoryError:
+            # out of memory is not a damaged file; the desktop tester gives its own advice for it
+            raise
+        except av.error.FFmpegError as e:
+            # ffmpeg's own text ('avcodec_send_packet()', error numbers) means nothing to the user
+            raise AudioUnreadableError(f"{Path(video_path).name}: Audio is unreadable.") from e
 
     if not chunks:
         raise ClapNotFoundError(f"{video_path}: audio track is empty")

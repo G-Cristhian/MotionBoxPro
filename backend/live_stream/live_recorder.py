@@ -94,7 +94,7 @@ class CameraVideoWriter:
 
         for code, path in fourcc_candidates:
             try:
-                fourcc = cv2.VideoWriter_fourcc(*code)
+                fourcc = cv2.VideoWriter.fourcc(code[0], code[1], code[2], code[3])
                 writer = cv2.VideoWriter(str(path), fourcc, self.fps, (w, h))
                 if writer.isOpened():
                     self.file_path = path
