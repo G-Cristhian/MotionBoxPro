@@ -46,7 +46,7 @@ class MotionFolderTests(TestCase):
         other_url = reverse("motion_recordings", kwargs={"motion_uuid": other.uuid})
         response = self.client.put(other_url, {"recordings": [uuids[0]]}, format="json")
         self.assertEqual(response.status_code, 400)
-        self.assertIn('is in "Warm-up"', str(response.content))
+        self.assertIn('is in "Warm-up"', response.json()["recordings"][0])
         self.assertEqual(other.motion_recordings.count(), 0)
 
     def test_a_recording_taken_out_of_its_motion_can_go_into_another(self):
