@@ -24,6 +24,11 @@ function isPlaying() {
   return starting || (audio !== null && !audio.paused && !audio.ended)
 }
 
+/** True for this computer's own addresses, which a phone cannot open. */
+export function isLocalAddress(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost')
+}
+
 /** The sound file, fetched once and kept for the page's life. */
 function getFile(): Promise<string> {
   if (fileUrl) return Promise.resolve(fileUrl)
@@ -130,7 +135,12 @@ export function SyncSound({ showPublicLink = true }: { showPublicLink?: boolean 
       </p>
       {showPublicLink && (
         <p className="rsettings__hint">
-          On a phone that is not signed in, open <b>{`${window.location.host}/sync-sound`}</b>. No account needed.
+          {/* a local copy's address (localhost) means nothing on a phone, so name the page instead */}
+          {isLocalAddress(window.location.hostname) ? (
+            <>On a phone that is not signed in, open the live site and add <b>/sync-sound</b> to its address. No account needed.</>
+          ) : (
+            <>On a phone that is not signed in, open <b>{`${window.location.host}/sync-sound`}</b>. No account needed.</>
+          )}
         </p>
       )}
       {problem && (
