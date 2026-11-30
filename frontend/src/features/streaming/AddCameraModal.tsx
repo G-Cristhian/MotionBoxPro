@@ -2,15 +2,18 @@ import { useState, useEffect, useRef } from 'react'
 import { API_URL } from '@/lib/api'
 import { Modal } from '@/components/ui/Modal'
 import { QRCodeView } from '@/components/ui/QRCodeView'
+import { isLoopbackHost, resolvePhoneOrigin } from './streamingHelpers'
 import type { BrowserVideoDevice } from './useBrowserCameraIngest'
 
 function newPhoneCamId(): string {
   return `phone_${Math.floor(1000 + Math.random() * 9000)}`
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  const h = hostname.toLowerCase()
-  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]'
+interface StartDeviceResult {
+  deviceId: string
+  camId: string
+  success: boolean
+  error?: string
 }
 
 interface Props {
@@ -20,10 +23,12 @@ interface Props {
   onAddCamera: (camId: string, source: string | number, name: string) => Promise<void>
   browserDevices: BrowserVideoDevice[]
   permissionGranted: boolean
+  scanError?: string | null
   onScanBrowserDevices: () => Promise<BrowserVideoDevice[]>
-  onStartBrowserDevices: (devices: Array<{ deviceId: string; label: string }>) => Promise<any>
+  onStartBrowserDevices: (devices: Array<{ deviceId: string; label: string }>) => Promise<StartDeviceResult[]>
   onStopBrowserDevice: (deviceId: string) => void
   isStreamingDevice: (deviceId: string) => boolean
+  onRefreshHostDevices?: () => void
 }
 
 export function AddCameraModal({
@@ -33,10 +38,12 @@ export function AddCameraModal({
   onAddCamera,
   browserDevices,
   permissionGranted,
+  scanError,
   onScanBrowserDevices,
   onStartBrowserDevices,
   onStopBrowserDevice,
   isStreamingDevice,
+  onRefreshHostDevices,
 }: Props) {
   const [tab, setTab] = useState<'browser' | 'webcam' | 'phone' | 'network'>('browser')
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([])
@@ -45,12 +52,13 @@ export function AddCameraModal({
   const [phoneCamId, setPhoneCamId] = useState(newPhoneCamId)
   const [phoneOrigin, setPhoneOrigin] = useState(() => window.location.origin)
   const [lanIps, setLanIps] = useState<string[]>([])
+  const [phoneHttpsPort, setPhoneHttpsPort] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [scanning, setScanning] = useState(false)
 
-  // Generate fresh phone camera ID & discover LAN IP when opening modal
+  // Generate fresh phone camera ID & discover LAN IP / HTTPS phone proxy port when opening modal
   useEffect(() => {
     if (!open) return
     setPhoneCamId(newPhoneCamId())
@@ -60,10 +68,12 @@ export function AddCameraModal({
       .then((info) => {
         if (cancelled || !info || !Array.isArray(info.lan_ips)) return
         setLanIps(info.lan_ips)
-        if (isLoopbackHost(window.location.hostname) && info.lan_ips.length > 0) {
-          const port = window.location.port ? `:${window.location.port}` : ''
-          setPhoneOrigin(`${window.location.protocol}//${info.lan_ips[0]}${port}`)
-        }
+        const httpsPort =
+          typeof info.phone_https_port === 'number' && info.phone_https_port > 0
+            ? info.phone_https_port
+            : null
+        setPhoneHttpsPort(httpsPort)
+        setPhoneOrigin(resolvePhoneOrigin(window.location.origin, info.lan_ips, httpsPort))
       })
       .catch(() => {})
     return () => {
@@ -72,19 +82,42 @@ export function AddCameraModal({
   }, [open])
 
   const hasAutoScannedRef = useRef(false)
+  const hasRefreshedHostRef = useRef(false)
 
-  // Auto scan browser devices at most once per modal open on the browser tab
+  // Reset transient modal error/selection state when opening/closing
   useEffect(() => {
     if (!open) {
       hasAutoScannedRef.current = false
-      return
+      hasRefreshedHostRef.current = false
+      setSelectedDeviceIds([])
+      setError(null)
     }
-    if (tab === 'browser' && !hasAutoScannedRef.current && browserDevices.length === 0 && !scanning) {
+  }, [open])
+
+  // Auto scan browser devices once per modal open on the browser tab
+  useEffect(() => {
+    if (!open) return
+    if (tab === 'browser' && !hasAutoScannedRef.current && !scanning) {
       hasAutoScannedRef.current = true
       setScanning(true)
       onScanBrowserDevices().finally(() => setScanning(false))
+    } else if (tab === 'webcam' && !hasRefreshedHostRef.current) {
+      hasRefreshedHostRef.current = true
+      onRefreshHostDevices?.()
     }
-  }, [open, tab, browserDevices.length, onScanBrowserDevices, scanning])
+  }, [open, tab, onScanBrowserDevices, onRefreshHostDevices, scanning])
+
+  // Drop selected IDs that are no longer available or already streaming
+  useEffect(() => {
+    if (!open) return
+    const validAvailable = new Set(
+      browserDevices.filter((d) => !isStreamingDevice(d.deviceId)).map((d) => d.deviceId),
+    )
+    setSelectedDeviceIds((prev) => {
+      const filtered = prev.filter((id) => validAvailable.has(id))
+      return filtered.length === prev.length ? prev : filtered
+    })
+  }, [open, browserDevices, isStreamingDevice])
 
   if (!open) return null
 
@@ -99,6 +132,7 @@ export function AddCameraModal({
     }
   })()
   const phoneUsesPlainHttpLan = phoneUrl.startsWith('http://') && !phonePointsToLoopback
+  const phoneUsesSelfSignedHttps = Boolean(phoneHttpsPort) && phoneUrl.startsWith('https://') && !phonePointsToLoopback
 
   const handleScan = async () => {
     setScanning(true)
@@ -120,7 +154,9 @@ export function AddCameraModal({
 
   const handleSelectAll = () => {
     const available = browserDevices.filter((d) => !isStreamingDevice(d.deviceId))
-    if (selectedDeviceIds.length === available.length) {
+    const allSelected =
+      available.length > 0 && available.every((d) => selectedDeviceIds.includes(d.deviceId))
+    if (allSelected) {
       setSelectedDeviceIds([])
     } else {
       setSelectedDeviceIds(available.map((d) => d.deviceId))
@@ -136,7 +172,14 @@ export function AddCameraModal({
         .filter((d) => selectedDeviceIds.includes(d.deviceId))
         .map((d) => ({ deviceId: d.deviceId, label: d.label }))
 
-      await onStartBrowserDevices(toConnect)
+      const results = await onStartBrowserDevices(toConnect)
+      const failed = Array.isArray(results) ? results.filter((r) => !r.success) : []
+      if (failed.length > 0) {
+        const msg = failed.find((r) => r.error)?.error || 'Failed to start selected camera stream.'
+        setError(msg)
+        setSelectedDeviceIds(failed.map((r) => r.deviceId))
+        return
+      }
       setSelectedDeviceIds([])
       onClose()
     } catch (e) {
@@ -272,7 +315,7 @@ export function AddCameraModal({
                       onClick={handleSelectAll}
                       style={{ fontSize: 12, padding: '2px 8px' }}
                     >
-                      {selectedDeviceIds.length === availableBrowserCams.length
+                      {availableBrowserCams.every((d) => selectedDeviceIds.includes(d.deviceId))
                         ? 'Deselect All'
                         : 'Select All Available'}
                     </button>
@@ -312,7 +355,9 @@ export function AddCameraModal({
                             type="checkbox"
                             checked={isSelected || streaming}
                             disabled={streaming}
-                            onChange={() => toggleSelectDevice(dev.deviceId)}
+                            aria-label={`Select ${dev.label}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => !streaming && toggleSelectDevice(dev.deviceId)}
                             style={{ cursor: streaming ? 'default' : 'pointer' }}
                           />
                           <span className={`dot ${streaming ? 'dot--live' : 'dot--subtle'}`} />
@@ -401,9 +446,20 @@ export function AddCameraModal({
 
         {tab === 'webcam' && (
           <div className="stack" style={{ gap: 14 }}>
-            <p className="page-sub" style={{ margin: 0 }}>
-              Connect directly via backend OpenCV device index. Recommended only for native host capture.
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <p className="page-sub" style={{ margin: 0 }}>
+                Connect directly via backend OpenCV device index. Recommended only for native host capture.
+              </p>
+              {onRefreshHostDevices && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={onRefreshHostDevices}
+                >
+                  Refresh
+                </button>
+              )}
+            </div>
 
             <div className="stack" style={{ gap: 10 }}>
               {detectedDevices.length > 0 ? (
@@ -492,13 +548,50 @@ export function AddCameraModal({
                 {phoneUsesPlainHttpLan && (
                   <div>
                     <strong>HTTPS required on phones:</strong> Mobile browsers block camera access over plain <code>http://</code> LAN URLs.
-                    Serve the Studio over <code>https://</code> (or a local TLS proxy/tunnel) before scanning.
+                    Start with <code>.\start.ps1</code> (or serve over <code>https://</code> via a TLS proxy/tunnel) before scanning.
                   </div>
                 )}
               </div>
             )}
 
+            {phoneUsesSelfSignedHttps && (
+              <div
+                role="note"
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '10px 12px',
+                  borderRadius: 'var(--r-md)',
+                  border: '1px solid var(--line)',
+                  background: 'var(--surface-2)',
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                  color: 'var(--muted)',
+                }}
+              >
+                <strong>First scan tip:</strong> Your phone browser will show a one-time security warning for the local certificate — tap{' '}
+                <em>Advanced &rarr; Proceed</em> (Android) or <em>Show Details &rarr; Visit this website</em> (iPhone) to enable the camera.
+              </div>
+            )}
+
             <QRCodeView text={phoneUrl} size={190} />
+
+            {lanIps.length > 1 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%' }}>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>Detected IPs:</span>
+                {lanIps.map((ip) => (
+                  <button
+                    key={ip}
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    style={{ fontSize: 12, padding: '2px 8px' }}
+                    onClick={() => setPhoneOrigin(resolvePhoneOrigin(window.location.origin, [ip], phoneHttpsPort))}
+                  >
+                    {ip}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
               <input
@@ -507,7 +600,7 @@ export function AddCameraModal({
                 className="select mono"
                 value={phoneOrigin}
                 onChange={(e) => setPhoneOrigin(e.target.value)}
-                placeholder="https://192.168.1.x:5173"
+                placeholder="https://192.168.1.x:5443"
                 style={{ fontSize: 12.5 }}
               />
               <button
@@ -564,9 +657,9 @@ export function AddCameraModal({
           </div>
         )}
 
-        {error && (
+        {(error || (tab === 'browser' && scanError)) && (
           <div role="alert" style={{ color: 'var(--pink)', fontSize: 13, fontWeight: 600 }}>
-            {error}
+            {error || scanError}
           </div>
         )}
 

@@ -1605,6 +1605,88 @@ def test_recording_persists_performer_and_engine_failure_returns_500(tmp_path, c
     assert take_info["performer"] == "guest"
 
 
+def test_camera_worker_push_frame_preserves_detector_init_error(monkeypatch):
+    """
+    If detector initialization fails in _process_loop, push_frame must not
+    overwrite status='error' with 'running' and clear error_message.
+    """
+    import time
+    import numpy as np
+    from live_stream.camera_stream import CameraWorker
+
+    def broken_detector(*args, **kwargs):
+        raise RuntimeError("broken detector")
+
+    monkeypatch.setattr("live_stream.camera_stream.create_live_detector", broken_detector)
+
+    worker = CameraWorker(cam_id="err_cam", source="websocket")
+    worker.start()
+    try:
+        for _ in range(40):
+            if worker.status == "error":
+                break
+            time.sleep(0.02)
+        assert worker.status == "error"
+        assert "broken detector" in (worker.error_message or "")
+
+        frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        worker.push_frame(frame, time.time())
+        assert worker.status == "error"
+        assert "broken detector" in (worker.error_message or "")
+    finally:
+        worker.stop()
+
+
+def test_engine_switch_with_zero_cameras_checks_rtmpose_dependencies(client, monkeypatch):
+    """
+    Switching to rtmpose when no cameras are active should validate dependencies
+    and return HTTP 500 rather than leaving current_model_type broken for future cameras.
+    """
+    from live_stream import live_router
+
+    orig_type = live_router.current_model_type
+    orig_variant = live_router.current_model_variant
+    orig_device = live_router.current_device
+    monkeypatch.setattr(live_router.camera_manager, "switch_all_engines", lambda m, v, d: {})
+    monkeypatch.setattr(
+        live_router,
+        "_check_engine_available",
+        lambda m: "RTMPose dependencies are not installed" if m == "rtmpose" else None,
+    )
+    try:
+        res = client.post(
+            "/api/live/model/engine",
+            json={"model_type": "rtmpose", "model_variant": "balanced", "device": "auto"},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert res.status_code == 500
+        assert "RTMPose dependencies" in res.json().get("detail", "")
+        assert live_router.current_model_type == orig_type
+    finally:
+        live_router.current_model_type = orig_type
+        live_router.current_model_variant = orig_variant
+        live_router.current_device = orig_device
+
+
+def test_network_info_includes_phone_https_port_and_filters_link_local(client, monkeypatch):
+    """Verifies /network-info reports MOCAP_PHONE_HTTPS_PORT and filters 169.254.x.x addresses."""
+    from live_stream import live_router
+
+    monkeypatch.setenv("MOCAP_PHONE_HTTPS_PORT", "5443")
+    res = client.get("/api/live/network-info")
+    assert res.status_code == 200
+    assert res.json().get("phone_https_port") == 5443
+
+    monkeypatch.delenv("MOCAP_PHONE_HTTPS_PORT", raising=False)
+    res_unset = client.get("/api/live/network-info")
+    assert res_unset.status_code == 200
+    assert res_unset.json().get("phone_https_port") is None
+
+    for ip in live_router._discover_lan_ips():
+        assert not ip.startswith(("127.", "169.254."))
+
+
+
 
 
 

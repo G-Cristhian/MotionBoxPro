@@ -150,7 +150,19 @@ class LiveTriangulator:
     def is_calibrated(self) -> bool:
         return (self.camera_group is not None) or (len(self.projection_matrices) >= 2)
 
-    def initialize_default_camera_layout(self, active_cameras: List[str], width: int = 1280, height: int = 720):
+    def remove_camera(self, cam_id: str) -> None:
+        """Removes cached extrinsics/intrinsics for a disconnected/removed camera."""
+        self.projection_matrices.pop(cam_id, None)
+        self.camera_intrinsics.pop(cam_id, None)
+        self.camera_poses.pop(cam_id, None)
+
+    def initialize_default_camera_layout(
+        self,
+        active_cameras: List[str],
+        width: int = 1280,
+        height: int = 720,
+        camera_resolutions: Optional[Dict[str, Tuple[int, int]]] = None,
+    ):
         """
         Establishes default camera geometry so 2+ cameras can triangulate immediately.
         Camera 0: Front facing (0, 1.2, 2.5) pointing at (0, 1.0, 0)
@@ -161,7 +173,6 @@ class LiveTriangulator:
         if not active_cameras:
             return
 
-        K = build_camera_intrinsics(width, height)
         angles_and_positions = [
             (0.0, np.array([0.0, 1.2, 2.5])),
             (45.0, np.array([1.8, 1.2, 1.8])),
@@ -171,6 +182,12 @@ class LiveTriangulator:
         ]
 
         for idx, cam_id in enumerate(active_cameras):
+            cw, ch = (
+                camera_resolutions[cam_id]
+                if camera_resolutions and cam_id in camera_resolutions
+                else (width, height)
+            )
+            K = build_camera_intrinsics(cw, ch)
             angle_deg, pos = angles_and_positions[idx % len(angles_and_positions)]
             theta = np.radians(angle_deg)
             c, s = np.cos(theta), np.sin(theta)
@@ -306,6 +323,7 @@ class LiveTriangulator:
     def triangulate(
         self,
         camera_keypoints: Dict[str, List[Dict[str, Any]]],
+        camera_resolutions: Optional[Dict[str, Tuple[int, int]]] = None,
     ) -> Optional[List[Dict[str, Any]]]:
         """
         Triangulates 33 pose landmarks from active cameras.
@@ -322,7 +340,7 @@ class LiveTriangulator:
         # 2. If no projection matrices exist for these cameras yet, initialize default geometry
         missing = [cid for cid in active_ids if cid not in self.projection_matrices]
         if missing or len(self.projection_matrices) < 2:
-            self.initialize_default_camera_layout(active_ids)
+            self.initialize_default_camera_layout(active_ids, camera_resolutions=camera_resolutions)
 
         n_joints = 33
         triangulated: List[Dict[str, Any]] = []

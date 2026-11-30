@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { CloseIcon } from '@/components/ui/Icons'
+import { getContainRect } from './streamingHelpers'
 
 interface Landmark2D {
   x: number
@@ -45,20 +46,71 @@ const CONNECTIONS: [number, number][] = [
   [9, 10],
 ]
 
+function drawSkeleton(
+  ctx: CanvasRenderingContext2D,
+  lms: Landmark2D[] | null | undefined,
+  rect: { x: number; y: number; w: number; h: number },
+) {
+  if (!lms || lms.length === 0) return
+
+  // Bones (Glowing Blue)
+  ctx.lineWidth = 3
+  ctx.strokeStyle = '#5b8cff'
+  ctx.lineCap = 'round'
+  ctx.globalAlpha = 0.9
+
+  for (const [i1, i2] of CONNECTIONS) {
+    const p1 = lms[i1]
+    const p2 = lms[i2]
+    if (
+      p1 &&
+      p2 &&
+      (p1.visibility === undefined || p1.visibility >= 0.3) &&
+      (p2.visibility === undefined || p2.visibility >= 0.3)
+    ) {
+      ctx.beginPath()
+      ctx.moveTo(rect.x + p1.x * rect.w, rect.y + p1.y * rect.h)
+      ctx.lineTo(rect.x + p2.x * rect.w, rect.y + p2.y * rect.h)
+      ctx.stroke()
+    }
+  }
+
+  // Joints (Accent Pink)
+  ctx.globalAlpha = 1.0
+  ctx.fillStyle = '#e31c79'
+  for (let i = 0; i < lms.length; i++) {
+    const p = lms[i]
+    if (p && (p.visibility === undefined || p.visibility >= 0.3)) {
+      ctx.beginPath()
+      ctx.arc(rect.x + p.x * rect.w, rect.y + p.y * rect.h, 3.8, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+}
+
 export function CameraFeedTile({ camera, recording, elapsedText, onRemove }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const imgRef = useRef<HTMLImageElement>(new Image())
+  const landmarksRef = useRef<Landmark2D[] | null | undefined>(camera.landmarks_2d)
+  landmarksRef.current = camera.landmarks_2d
 
   const hasLocalStream = Boolean(camera.localStream)
   const imageSource = camera.image || camera.jpeg_base64
 
   // Attach local MediaStream to video element if available
   useEffect(() => {
-    if (videoRef.current && camera.localStream) {
-      if (videoRef.current.srcObject !== camera.localStream) {
-        videoRef.current.srcObject = camera.localStream
-        videoRef.current.play().catch(() => {})
+    const video = videoRef.current
+    if (!video || !camera.localStream) return
+
+    if (video.srcObject !== camera.localStream) {
+      video.srcObject = camera.localStream
+      void video.play().catch(() => {})
+    }
+
+    return () => {
+      if (video.srcObject) {
+        video.srcObject = null
       }
     }
   }, [camera.localStream])
@@ -70,78 +122,93 @@ export function CameraFeedTile({ camera, recording, elapsedText, onRemove }: Pro
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const drawSkeleton = (w: number, h: number) => {
-      const lms = camera.landmarks_2d
-      if (!lms || lms.length === 0) return
-
-      // Bones (Glowing Blue)
-      ctx.lineWidth = 3
-      ctx.strokeStyle = '#5b8cff'
-      ctx.lineCap = 'round'
-      ctx.globalAlpha = 0.9
-
-      for (const [i1, i2] of CONNECTIONS) {
-        const p1 = lms[i1]
-        const p2 = lms[i2]
-        if (
-          p1 &&
-          p2 &&
-          (p1.visibility === undefined || p1.visibility > 0.45) &&
-          (p2.visibility === undefined || p2.visibility > 0.45)
-        ) {
-          ctx.beginPath()
-          ctx.moveTo(p1.x * w, p1.y * h)
-          ctx.lineTo(p2.x * w, p2.y * h)
-          ctx.stroke()
-        }
-      }
-
-      // Joints (Accent Pink)
-      ctx.globalAlpha = 1.0
-      ctx.fillStyle = '#e31c79'
-      for (let i = 0; i < lms.length; i++) {
-        const p = lms[i]
-        if (p && (p.visibility === undefined || p.visibility > 0.45)) {
-          ctx.beginPath()
-          ctx.arc(p.x * w, p.y * h, 3.5, 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-    }
+    let disposed = false
 
     if (hasLocalStream) {
-      // Local hardware video is playing underneath in <video> element.
-      // Transparent overlay canvas only paints the skeleton.
-      canvas.width = canvas.clientWidth || 640
-      canvas.height = canvas.clientHeight || 480
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
-      drawSkeleton(canvas.width, canvas.height)
-      return
+      const paintOverlay = () => {
+        if (disposed) return
+        const cw = canvas.clientWidth || 640
+        const ch = canvas.clientHeight || 480
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw
+          canvas.height = ch
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+        const video = videoRef.current
+        const vw = video?.videoWidth || camera.width || 1280
+        const vh = video?.videoHeight || camera.height || 720
+        const rect = getContainRect(canvas.width, canvas.height, vw, vh)
+        drawSkeleton(ctx, landmarksRef.current, rect)
+      }
+
+      paintOverlay()
+
+      const video = videoRef.current
+      video?.addEventListener('loadedmetadata', paintOverlay)
+      video?.addEventListener('resize', paintOverlay)
+
+      let observer: ResizeObserver | null = null
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => paintOverlay())
+        observer.observe(canvas)
+      }
+
+      return () => {
+        disposed = true
+        video?.removeEventListener('loadedmetadata', paintOverlay)
+        video?.removeEventListener('resize', paintOverlay)
+        observer?.disconnect()
+      }
     }
 
     // Remote camera feed (JPEG base64 from server)
     if (!imageSource) {
+      canvas.width = canvas.clientWidth || 640
+      canvas.height = canvas.clientHeight || 480
       ctx.fillStyle = '#0a0a0c'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)'
+      ctx.fillStyle = camera.status === 'error' ? '#ff7eb3' : 'rgba(255, 255, 255, 0.55)'
       ctx.font = '13px sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText('Waiting for camera feed…', canvas.width / 2, canvas.height / 2)
+      const msg =
+        camera.status === 'error' || camera.status === 'offline'
+          ? camera.error || 'Camera disconnected'
+          : 'Waiting for camera feed…'
+      ctx.fillText(msg, canvas.width / 2, canvas.height / 2)
       return
     }
 
     const img = imgRef.current
-    img.onload = () => {
-      canvas.width = img.naturalWidth || 640
-      canvas.height = img.naturalHeight || 480
-
+    const paintRemote = () => {
+      if (disposed) return
+      canvas.width = img.naturalWidth || camera.width || 640
+      canvas.height = img.naturalHeight || camera.height || 480
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-      drawSkeleton(canvas.width, canvas.height)
+      drawSkeleton(ctx, landmarksRef.current, {
+        x: 0,
+        y: 0,
+        w: canvas.width,
+        h: canvas.height,
+      })
     }
 
-    img.src = `data:image/jpeg;base64,${imageSource}`
-  }, [hasLocalStream, imageSource, camera.landmarks_2d])
+    const nextSrc = `data:image/jpeg;base64,${imageSource}`
+    if (img.src === nextSrc && img.complete && img.naturalWidth > 0) {
+      paintRemote()
+    } else {
+      img.onload = paintRemote
+      img.src = nextSrc
+    }
+
+    return () => {
+      disposed = true
+      if (img.onload === paintRemote) {
+        img.onload = null
+      }
+    }
+  }, [hasLocalStream, imageSource, camera.landmarks_2d, camera.width, camera.height, camera.status, camera.error])
 
   return (
     <div
@@ -189,6 +256,26 @@ export function CameraFeedTile({ camera, recording, elapsedText, onRemove }: Pro
         </span>
       )}
 
+      {camera.error && hasLocalStream && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 10,
+            left: 10,
+            right: 10,
+            background: 'rgba(180, 20, 80, 0.85)',
+            color: '#fff',
+            fontSize: 11.5,
+            padding: '4px 10px',
+            borderRadius: 6,
+            zIndex: 4,
+            textAlign: 'center',
+          }}
+        >
+          {camera.error}
+        </div>
+      )}
+
       <button
         type="button"
         className="iconbtn"
@@ -233,7 +320,7 @@ export function CameraFeedTile({ camera, recording, elapsedText, onRemove }: Pro
           position: 'relative',
           width: '100%',
           height: '100%',
-          objectFit: 'contain',
+          objectFit: hasLocalStream ? undefined : 'contain',
           display: 'block',
           zIndex: 2,
           pointerEvents: 'none',

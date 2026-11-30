@@ -3,21 +3,12 @@ import { Canvas } from '@react-three/fiber'
 import { Grid, OrbitControls } from '@react-three/drei'
 import { Color, Mesh, Vector3, Quaternion } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-
-interface Joint3D {
-  name: string
-  x: number
-  y: number
-  z: number
-  score?: number
-}
+import { buildSpatialJoints, type Pose3DInput } from './streamingHelpers'
 
 interface Props {
-  pose3D: {
-    source: string
-    joints: Joint3D[] | Record<string, [number, number, number]> | null
-  } | null
+  pose3D: Pose3DInput | null
   calibrated?: boolean
+  tposeCalibrated?: boolean
   className?: string
 }
 
@@ -32,8 +23,10 @@ const POSE_PAIRS: [string, string][] = [
   ['RIGHT_ELBOW', 'RIGHT_WRIST'],
   ['LEFT_HIP', 'LEFT_KNEE'],
   ['LEFT_KNEE', 'LEFT_ANKLE'],
+  ['LEFT_ANKLE', 'LEFT_FOOT_INDEX'],
   ['RIGHT_HIP', 'RIGHT_KNEE'],
   ['RIGHT_KNEE', 'RIGHT_ANKLE'],
+  ['RIGHT_ANKLE', 'RIGHT_FOOT_INDEX'],
   ['NOSE', 'LEFT_SHOULDER'],
   ['NOSE', 'RIGHT_SHOULDER'],
 ]
@@ -105,33 +98,25 @@ function SkeletonScene({
   )
 }
 
-export function LiveSpatialViewport({ pose3D, calibrated, className = '' }: Props) {
+export function LiveSpatialViewport({
+  pose3D,
+  calibrated,
+  tposeCalibrated,
+  className = '',
+}: Props) {
   const controlsRef = useRef<OrbitControlsImpl>(null)
 
   const jointColor = useMemo(() => tokenColor('--pink', '#e31c79'), [])
   const boneColor = useMemo(() => tokenColor('--purple', '#6d4aff'), [])
 
-  // Parse joints into Vector3 Map
+  // Parse Y-up 3D joints into Three.js Vector3 Map
   const jointsMap = useMemo(() => {
     const map = new Map<string, Vector3>()
-    if (!pose3D || !pose3D.joints) return map
-
-    if (Array.isArray(pose3D.joints)) {
-      for (const j of pose3D.joints) {
-        if (j && typeof j.x === 'number') {
-          // Adjust coordinates to Three.js standard (Y up, Z out)
-          map.set(j.name, new Vector3(j.x, -j.y + 1.2, -j.z))
-        }
-      }
-    } else if (typeof pose3D.joints === 'object') {
-      for (const [name, pt] of Object.entries(pose3D.joints)) {
-        if (Array.isArray(pt) && pt.length >= 3) {
-          map.set(name, new Vector3(pt[0], -pt[1] + 1.2, -pt[2]))
-        }
-      }
+    for (const j of buildSpatialJoints(pose3D, tposeCalibrated)) {
+      map.set(j.name, new Vector3(j.x, j.y, j.z))
     }
     return map
-  }, [pose3D])
+  }, [pose3D, tposeCalibrated])
 
   const resetView = () => {
     if (controlsRef.current) {
