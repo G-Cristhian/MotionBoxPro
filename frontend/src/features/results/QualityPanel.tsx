@@ -119,7 +119,7 @@ export function QualityPanel({
           const x0 = x(start)
           const w = Math.max(x(f) - x0, 0.75)
           if (oneCamera && q === Q.Unknown) {
-            // no error from this camera: left empty (dark), as the key above says
+            // no error from this camera: left empty (the chart's background), as the key above says
           } else if (q === Q.Untracked) {
             g.strokeStyle = fillOf(q)
             g.lineWidth = 1
@@ -218,7 +218,7 @@ export function QualityPanel({
 
       {ready && camera !== 'all' && (
         <p className="qpanel__key">
-          Each cell is this camera&apos;s own error for the joint, in the same colours. Empty (dark) cells: no error from
+          Each cell is this camera&apos;s own error for the joint, in the same colours. Empty cells: no error from
           this camera (it did not see the joint confidently, or nothing was triangulated).
         </p>
       )}

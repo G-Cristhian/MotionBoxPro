@@ -419,7 +419,7 @@
   /* placed by QualityPanel with a percentage left */
   width: 2px;
   margin-left: -1px;
-  /* fixed white over the always-dark chart (scan 1, F6) */
+  /* the chart's ink with a halo in its background, light or dark with the theme (issue #258) */
   background: var(--chart-ink);
   box-shadow: 0 0 0 1px var(--scene-bg);
   pointer-events: none;
@@ -622,7 +622,7 @@
   fill: var(--chart-ink);
   font-size: 11px;
   font-weight: 700;
-  /* a dark outline, so the label reads over any spike colour */
+  /* an outline in the chart's background, so the label reads over any spike colour */
   paint-order: stroke;
   stroke: var(--scene-bg);
   stroke-width: 3px;
@@ -683,10 +683,10 @@
   white-space: nowrap;
 }
 .glance__row--good {
-  border-left-color: #56b4e9;
+  border-left-color: var(--chart-good);
 }
 .glance__row--bad {
-  border-left-color: #d55e00;
+  border-left-color: var(--chart-lost);
 }
 .glance__grade {
   font-size: calc(12px * var(--font-scale));
@@ -800,7 +800,7 @@
 }
 .qtimeline__mark--lost,
 .qtimeline__swatch--lost {
-  background: #d55e00;
+  background: var(--chart-lost);
 }
 .qtimeline__mark--camera,
 .qtimeline__swatch--camera {
@@ -848,7 +848,7 @@
   background: var(--surface-2);
 }
 .qtimeline__markitem--lost {
-  border-left-color: #d55e00;
+  border-left-color: var(--chart-lost);
 }
 .qtimeline__markitem--camera {
   border-left-color: var(--purple);
