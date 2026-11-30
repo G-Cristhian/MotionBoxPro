@@ -27,3 +27,11 @@
 
 - 30 November 2026: the take is no longer played through three's AnimationMixer. A mixer writes a bone only when its value changed since its last write, so after the skeleton was put back at rest to match a new character, a paused take stayed in its rest pose. Keyframes are now sampled and written directly (test: "a paused take re-poses after its skeleton was put back at rest").
 - 30 November 2026: the recorded sample take plays first; the synthetic walk barely moves the legs.
+- 30 November 2026, after the scan (Sonnet at xhigh, checked by Opus and Fable; reports in the session work folder), all 17 findings fixed, each with a test that fails on the code before the fix:
+  - Characters under a turned or scaled Armature no longer come in lying down: the bind pose is rebuilt against each bone's real parent instead of three's Skeleton.pose() (test/loadRig.test.ts).
+  - A-pose characters' hands follow their straightened forearms; feet and head keep their rest.
+  - Rigify's two-segment limbs start at the first segment; two-neck rigs (UE5, CMU) keep both necks out of the spine.
+  - Z-up takes stand on the floor (floor and start measured along the take's own up); ":" joint names find their floor (keyframes sampled directly, no AnimationMixer); "nan" takes and cut-short files get plain messages.
+  - Names as three's loaders rename them ("mixamorig1Hips", "thighl"), CMU ASF names (lfemur) and unknown prefix words ("Character1_") match.
+  - The character is lifted by its ankle height so shoes stay on the floor.
+  - Page: replaced characters free their graphics memory; Space ticks the follow checkbox; the size limit is checked before reading; "Opening ..." is announced and failures only once; files dropped anywhere on the page open; clearing a required bone leaves the character at rest.

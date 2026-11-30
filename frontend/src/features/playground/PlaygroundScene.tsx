@@ -149,7 +149,8 @@ function TakeSkeleton({
     holder.scale.setScalar(scale)
     if (retarget) holder.quaternion.copy(retarget.facing)
     else holder.quaternion.identity()
-    const start = take.extent.start.clone().setY(take.extent.groundY).multiplyScalar(scale).applyQuaternion(holder.quaternion)
+    // the spot on the take's floor under its first frame's hips (in the take's own up, so a Z-up file works)
+    const start = take.extent.origin.clone().multiplyScalar(scale).applyQuaternion(holder.quaternion)
     const width = rig ? new Box3().setFromObject(rig.root, true).getSize(new Vector3()).x : 0.6
     const side = view === 'beside' ? Math.max(width, 0.5) + 0.3 : 0
     holder.position.set(side - start.x, -start.y, -start.z)

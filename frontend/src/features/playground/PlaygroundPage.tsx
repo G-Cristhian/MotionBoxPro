@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
 import type { Object3D } from 'three'
 import { useSettings } from '@/app/SettingsProvider'
+import { ApiError } from '@/lib/django'
 import { getMotion, listMotions, loadVersionBvhText } from '@/lib/motions'
 import { Transport } from '@/features/results/Transport'
 import { ViewButtons } from '@/features/results/ViewButtons'
@@ -13,7 +14,7 @@ import { hasWebGL, SceneErrorBoundary } from '@/features/results/sceneSupport'
 import type { ViewControls } from '@/features/results/sceneSupport'
 import { matchBones, missingRequired, SLOT_LABEL, SLOTS } from './boneMap'
 import type { BoneMap, Slot } from './boneMap'
-import { extensionOf, isRigFile, loadRig, RigError } from './loadRig'
+import { disposeRig, extensionOf, isRigFile, loadRig, MAX_RIG_BYTES, RigError } from './loadRig'
 import type { LoadedRig } from './loadRig'
 import { createRetarget, snapshotPose } from './retarget'
 import type { PoseSnapshot, Retarget } from './retarget'
@@ -50,7 +51,8 @@ interface YourTake {
 }
 
 function keyTarget(target: EventTarget): KeyTarget | null {
-  if (target instanceof HTMLButtonElement) return 'button'
+  // a checkbox, like a button, ticks itself on Space ("Follow the character" must stay switchable by keyboard)
+  if (target instanceof HTMLButtonElement || (target instanceof HTMLInputElement && target.type === 'checkbox')) return 'button'
   if (target instanceof HTMLInputElement && target.type === 'range') return 'range'
   // a drop-down or a text box keeps its own keys (letters pick options there)
   if (target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) return null
@@ -59,18 +61,19 @@ function keyTarget(target: EventTarget): KeyTarget | null {
 }
 
 function readError(err: unknown): string {
-  if (err instanceof RigError || err instanceof TakeError) return err.message
-  if (err instanceof Error && err.message) return err.message
-  return 'Something went wrong while opening the file.'
+  // our own messages, and the server's (already in plain words); never a library's internal error text
+  if (err instanceof RigError || err instanceof TakeError || err instanceof ApiError) return err.message
+  return 'Something went wrong while opening the file. Try again, or try another file.'
 }
 
 /** Puts both skeletons back at rest and joins them; null when the character lacks what a take needs. */
 function connect(take: Take, rig: LoadedRig, rest: PoseSnapshot, map: BoneMap<Object3D>): Retarget | null {
-  if (missingRequired(map).length) return null
   take.rest.restore()
   take.holder.updateMatrixWorld(true)
   rest.restore()
   rig.root.updateMatrixWorld(true)
+  // a character that cannot move stands at rest under the message, not frozen mid-step
+  if (missingRequired(map).length) return null
   return createRetarget({
     sourceRoot: take.root,
     sourceBones: take.map,
@@ -114,10 +117,12 @@ export function PlaygroundPage() {
     const request = ++rigRequest.current
     setRigState({ kind: 'loading', what: name })
     setRigProblem(null)
+    setAnnounce(`Opening ${name}…`)
     try {
       const data = await read()
       const loaded = await loadRig(fileName, data, name)
-      if (request !== rigRequest.current) return
+      // a newer choice overtook this one: it is never shown, so its graphics memory is freed now
+      if (request !== rigRequest.current) return disposeRig(loaded.root)
       const value = { rig: loaded, rest: snapshotPose(loaded.bones), source }
       setRig(value)
       setOverrides({})
@@ -148,6 +153,7 @@ export function PlaygroundPage() {
     const request = ++takeRequest.current
     setTakeState({ kind: 'loading', what: name })
     setTakeProblem(null)
+    setAnnounce(`Opening ${name}…`)
     try {
       const text = await read()
       const parsed = parseTake(name, text)
@@ -219,7 +225,11 @@ export function PlaygroundPage() {
       if (!list.length) return
       const character = list.find((f) => isRigFile(f.name))
       const bvh = list.find((f) => extensionOf(f.name) === '.bvh')
-      if (character) void openRig(character.name, character.name, `file:${character.name}`, () => character.arrayBuffer())
+      if (character) {
+        // checked before reading: a huge file would otherwise be read whole into memory first
+        if (character.size > MAX_RIG_BYTES) setRigProblem(`${character.name} is ${Math.round(character.size / 1048576)} MB. The playground opens characters up to 150 MB.`)
+        else void openRig(character.name, character.name, `file:${character.name}`, () => character.arrayBuffer())
+      }
       if (bvh) {
         if (bvh.size > MAX_BVH_BYTES) setTakeProblem(`${bvh.name} is ${Math.round(bvh.size / 1048576)} MB. The playground opens takes up to 200 MB.`)
         else void openTake(bvh.name, `file:${bvh.name}`, () => bvh.text())
@@ -231,16 +241,27 @@ export function PlaygroundPage() {
     [openRig, openTake],
   )
 
-  // a file dropped beside the drop area must not make the browser leave the page to open it
+  // a file dropped anywhere on the page opens (the side panels are a natural place to drop it), and the browser
+  // never leaves the page to show the file itself
+  const openFilesRef = useRef(openFiles)
+  openFilesRef.current = openFiles
   useEffect(() => {
-    const stop = (e: globalThis.DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+    const over = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
     }
-    window.addEventListener('dragover', stop)
-    window.addEventListener('drop', stop)
+    const drop = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      setDragging(false)
+      openFilesRef.current(e.dataTransfer.files)
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
     return () => {
-      window.removeEventListener('dragover', stop)
-      window.removeEventListener('drop', stop)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
     }
   }, [])
 
@@ -253,16 +274,33 @@ export function PlaygroundPage() {
   const onDragLeave = (e: DragEvent<HTMLElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
   }
-  const onDrop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault()
-    setDragging(false)
-    openFiles(e.dataTransfer.files)
-  }
   const onPick = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) openFiles(e.target.files)
     // the same file can be picked again after a change on disk
     e.target.value = ''
   }
+
+  // ---- freeing replaced characters ----
+  // Each character is freed once it is no longer the one shown, or the page closes. The check runs a moment
+  // later, so React's development double run of effects (StrictMode) never frees the character on screen.
+  const shownRig = useRef<LoadedRig | null>(null)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  useEffect(() => {
+    const current = rig?.rig ?? null
+    shownRig.current = current
+    return () => {
+      if (!current) return
+      setTimeout(() => {
+        if (shownRig.current !== current || !mounted.current) disposeRig(current.root)
+      }, 0)
+    }
+  }, [rig])
 
   // ---- matching and playing ----
   const autoMap = useMemo<BoneMap<Object3D>>(() => (rig ? rig.rig.named ?? matchBones(rig.rig.bones) : {}), [rig])
@@ -295,11 +333,11 @@ export function PlaygroundPage() {
     if (rigState.kind === 'ready') {
       const r = rigState.value.rig
       setAnnounce(`${r.name} opened. ${SLOTS.filter((s) => (r.named ?? matchBones(r.bones))[s]).length} of ${SLOTS.length} body parts matched.`)
-    } else if (rigState.kind === 'failed') setAnnounce(rigState.message)
+    }
+    // a failure is read out by its alert, so it is not repeated here
   }, [rigState])
   useEffect(() => {
     if (takeState.kind === 'ready') setAnnounce(`${takeState.value.take.name} is playing.`)
-    else if (takeState.kind === 'failed') setAnnounce(takeState.message)
   }, [takeState])
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -336,7 +374,6 @@ export function PlaygroundPage() {
             onDragEnter={onDragOver}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
-            onDrop={onDrop}
           >
             {!webgl ? (
               <div className="results__scene-message" role="alert">

@@ -3,11 +3,11 @@
 // from a dropped file.
 
 import { Group } from 'three'
-import type { AnimationClip, Bone, Interpolant, KeyframeTrack } from 'three'
+import type { AnimationClip, Bone } from 'three'
 import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js'
 import { matchBones, missingRequired } from './boneMap.ts'
 import type { BoneMap } from './boneMap.ts'
-import { snapshotPose, sourceExtent } from './retarget.ts'
+import { clipSampler, extentIsUsable, snapshotPose, sourceExtent } from './retarget.ts'
 import type { PoseSnapshot, SourceExtent } from './retarget.ts'
 
 /** Bigger than an hour of the pipeline's output; a larger .bvh is almost certainly not a take. */
@@ -37,9 +37,9 @@ export function parseTake(name: string, text: string): Take {
   let parsed: ReturnType<BVHLoader['parse']>
   try {
     parsed = new BVHLoader().parse(text)
-  } catch (err) {
-    const detail = err instanceof Error && err.message ? ` (${err.message})` : ''
-    throw new TakeError(`${name} could not be read as a .bvh take${detail}.`)
+  } catch {
+    // the loader's own error text ("Cannot read properties of undefined") means nothing to a user
+    throw new TakeError(`${name} could not be read as a .bvh take. It looks cut short or damaged: try exporting it again.`)
   }
   const { skeleton, clip } = parsed
   const bones = skeleton.bones
@@ -60,19 +60,12 @@ export function parseTake(name: string, text: string): Take {
   holder.add(root)
   holder.updateMatrixWorld(true)
   const rest = snapshotPose(bones)
-  const extent = sourceExtent(root, bones, clip, map.hips!)
-
-  // Each frame is read straight from the clip's tracks and written to the bones. Not an AnimationMixer: a
-  // mixer only writes a bone when its value differs from the one it wrote last, so after the skeleton is put
-  // back at rest (to match a new character) a paused take would stay in its resting pose.
-  const byName = new Map(bones.map((b) => [b.name, b]))
-  const samplers: { bone: Bone; property: 'position' | 'quaternion'; interpolant: Interpolant }[] = []
-  for (const track of clip.tracks) {
-    const dot = track.name.lastIndexOf('.')
-    const bone = byName.get(track.name.slice(0, dot))
-    const property = track.name.slice(dot + 1)
-    if (bone && (property === 'position' || property === 'quaternion')) samplers.push({ bone, property, interpolant: (track as KeyframeTrack & { createInterpolant(): Interpolant }).createInterpolant() })
+  const extent = sourceExtent(root, bones, clip, map)
+  if (!extentIsUsable(extent)) {
+    throw new TakeError(`${name} has missing numbers ("nan") where the body should be, so the playground cannot tell where the take stands.`)
   }
+
+  const pose = clipSampler(bones, clip)
 
   return {
     name,
@@ -86,16 +79,9 @@ export function parseTake(name: string, text: string): Take {
     fps,
     frames,
     setTime(seconds) {
-      const t = Math.min(Math.max(seconds, 0), clip.duration)
-      for (const { bone, property, interpolant } of samplers) {
-        const v = interpolant.evaluate(t)
-        if (property === 'position') bone.position.set(v[0], v[1], v[2])
-        else bone.quaternion.set(v[0], v[1], v[2], v[3])
-      }
+      pose(seconds)
       holder.updateMatrixWorld(true)
     },
-    dispose() {
-      samplers.length = 0
-    },
+    dispose() {},
   }
 }

@@ -16,6 +16,8 @@ A logged-in user of the site, and people watching a demo of it.
 - Our own bone matcher, no new package: "2 a".
 - Logged-in users, as a top-bar tab like the others: "3 a".
 - A free (CC0) sample character ships with the site, after its licence is checked: "4 a (show me what it looks like first)". Screenshots go to Gianni before anything is pushed.
+- The Mixamo X Bot is not shipped (a copy of Adobe's Mixamo FAQ forbids "Any type of free distribution of character or animation raw files"); it stays a personal test file: "1a".
+- All 17 scan findings fixed on this branch; a bone matching panel for the take side goes to a GitHub issue: "1 a 2 yes".
 - Samples: both Quaternius superheroes, not the robot (its feet are separate control bones, so its legs bunch up): "1A", and on the look: "2 yes it looks great!"; Gianni will test further at home.
 
 ## Out of scope

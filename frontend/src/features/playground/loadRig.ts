@@ -2,8 +2,8 @@
 // stays in the browser; nothing is uploaded. The character comes back at rest (its bind pose), standing
 // on the floor at the middle of the scene, a person's size if the file's units were off.
 
-import { Box3, Vector3 } from 'three'
-import type { Bone, Object3D, SkinnedMesh } from 'three'
+import { Box3, Matrix4, Vector3 } from 'three'
+import type { Bone, Mesh, Object3D, SkinnedMesh, Texture } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
@@ -106,10 +106,63 @@ export async function loadRig(fileName: string, data: ArrayBuffer, name = fileNa
     }
   } catch (err) {
     if (err instanceof RigError) throw err
-    const detail = err instanceof Error && err.message ? ` (${err.message})` : ''
-    throw new RigError(`${name} could not be opened${detail}. It may be damaged, or saved in a format version this page does not read.`)
+    // the loaders' own error text means nothing to a user
+    throw new RigError(`${name} could not be opened. It may be damaged, or saved in a format version this page does not read: try exporting it again as .glb.`)
   }
   return prepare(name, root, named)
+}
+
+/**
+ * Puts every bone back where the body was built around it (its bind pose). Not three's Skeleton.pose(): for a
+ * bone whose parent is not a bone (an "Armature" node, often turned 90 degrees and scaled 0.01 by a Blender
+ * export), pose() copies the bone's whole world placement into its own, so the Armature is applied twice and
+ * the character comes in lying down. Here each bone is placed relative to its real parent.
+ */
+export function bindPose(root: Object3D, skinned: SkinnedMesh[]): void {
+  root.updateMatrixWorld(true)
+  // where each bone was in the world when the body was bound to it
+  const bindWorld = new Map<Object3D, Matrix4>()
+  for (const mesh of skinned) {
+    mesh.skeleton.bones.forEach((bone, i) => {
+      const inverse = mesh.skeleton.boneInverses[i]
+      if (bone && inverse && !bindWorld.has(bone)) bindWorld.set(bone, inverse.clone().invert())
+    })
+  }
+  const depth = (o: Object3D) => {
+    let d = 0
+    for (let p = o.parent; p; p = p.parent) d++
+    return d
+  }
+  // parents first, so each bone is placed against its parent's bind placement
+  const parentWorld = new Matrix4()
+  const local = new Matrix4()
+  for (const bone of [...bindWorld.keys()].sort((a, b) => depth(a) - depth(b))) {
+    const parent = bone.parent
+    if (parent) parentWorld.copy(bindWorld.get(parent) ?? parent.matrixWorld)
+    else parentWorld.identity()
+    local.copy(parentWorld).invert().multiply(bindWorld.get(bone)!)
+    local.decompose(bone.position, bone.quaternion, bone.scale)
+  }
+  root.updateMatrixWorld(true)
+}
+
+/**
+ * Frees a character's graphics memory: its meshes, materials, their textures and skeletons. react-three-fiber
+ * never frees objects passed to <primitive>, so a replaced character would otherwise stay on the GPU.
+ */
+export function disposeRig(root: Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as Mesh & Partial<SkinnedMesh>
+    if (!mesh.isMesh) return
+    mesh.geometry?.dispose()
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const material of materials) {
+      if (!material) continue
+      for (const value of Object.values(material)) if ((value as Texture | null)?.isTexture) (value as Texture).dispose()
+      material.dispose()
+    }
+    mesh.skeleton?.dispose()
+  })
 }
 
 /** Puts a loaded character at rest, on the floor in the middle, at a person's size if its units were off. */
@@ -128,12 +181,9 @@ export function prepare(name: string, root: Object3D, named: BoneMap<Object3D> |
     )
   }
   // the pose the body was built in; a file saved mid-animation would otherwise start bent
-  for (const mesh of skinned) {
-    mesh.skeleton.pose()
-    // the body moves far from where it was built; the bind-pose bounds would hide it at the edge of view
-    mesh.frustumCulled = false
-  }
-  root.updateMatrixWorld(true)
+  bindPose(root, skinned)
+  // the body moves far from where it was built; the bind-pose bounds would hide it at the edge of view
+  for (const mesh of skinned) mesh.frustumCulled = false
 
   let box = new Box3().setFromObject(root, true)
   let height = box.max.y - box.min.y

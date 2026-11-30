@@ -177,7 +177,7 @@ const near = (a: Vector3, b: Vector3, tol = 1e-6) => assert.ok(a.distanceTo(b) <
 function setUp(opts?: { turned?: boolean }) {
   const t = take()
   const c = character(opts)
-  const extent = sourceExtent(t.root, t.bones, t.clip, t.map.hips!)
+  const extent = sourceExtent(t.root, t.bones, t.clip, t.map)
   const retarget = createRetarget({
     sourceRoot: t.root,
     sourceBones: t.map,
@@ -266,12 +266,13 @@ test('a take with a Head joint (files since 14 November 2026) moves the head too
 
 test('the hips move with the take, scaled, and stand on the floor', () => {
   const { t, c, pose } = setUp()
-  // first frame: hips at 90 cm, on the spot it started
+  // first frame: hips at 90 cm, on the spot it started. The take's floor is its ankles; the character's ankles
+  // sit 5 cm above its floor (its feet end there), so it stands 5 cm higher than the take's hips (scan F12)
   pose(() => t.root.position.set(0, 90, 0))
-  near(pos(c.map.hips!), new Vector3(0, 0.9, 0))
-  // a metre to the take's left and 20 cm crouch: the character goes 1 m * 0.01... in its own metres
+  near(pos(c.map.hips!), new Vector3(0, 0.95, 0))
+  // a metre to the take's left and 20 cm crouch: the character goes 1 m left and 20 cm down
   pose(() => t.root.position.set(100, 70, 0))
-  near(pos(c.map.hips!), new Vector3(1, 0.7, 0))
+  near(pos(c.map.hips!), new Vector3(1, 0.75, 0))
 })
 
 test('the clip plays: frame 2 of the take moves the character 1 m', () => {
@@ -287,7 +288,7 @@ test('the clip plays: frame 2 of the take moves the character 1 m', () => {
   t.root.updateMatrixWorld(true)
   retarget.apply()
   c.root.updateMatrixWorld(true)
-  near(pos(c.map.hips!), new Vector3(1, 0.9, 0), 1e-4)
+  near(pos(c.map.hips!), new Vector3(1, 0.95, 0), 1e-4)
 })
 
 test('a foot that is a separate control bone is carried along with its shin', () => {
@@ -318,7 +319,7 @@ test('a foot that is a separate control bone is carried along with its shin', ()
   })
   const map = matchBones(bones) as BoneMap<Bone>
   assert.equal(map.leftFoot?.name, 'Foot.L')
-  const extent = sourceExtent(t.root, t.bones, t.clip, t.map.hips!)
+  const extent = sourceExtent(t.root, t.bones, t.clip, t.map)
   const retarget = createRetarget({ sourceRoot: t.root, sourceBones: t.map, sourceExtent: extent, targetRoot: root, targetBones: map, targetGroundY: 0 })
   // bend the take's left knee so the shin points back
   t.root.position.set(0, 90, 0)
@@ -354,4 +355,79 @@ test('a paused take re-poses after its skeleton was put back at rest (switching 
   t.rest.restore()
   t.setTime(18.3)
   assert.ok(elbow.quaternion.angleTo(posed) < 1e-9, `elbow ${elbow.quaternion.angleTo(posed)} rad off`)
+})
+
+// ---- scan fixes (docs/specs/rig-playground/PLAN.md, "Changes during the build") ----
+
+/** The test take with Z up instead of Y up: every offset and the root position turned +90 degrees about x. */
+function zUp(text: string): string {
+  const [head, motion] = text.split('MOTION')
+  const turned = head.replace(/OFFSET (\S+) (\S+) (\S+)/g, (_, x, y, z) => `OFFSET ${x} ${-Number(z)} ${y}`)
+  const rows = motion.trim().split('\n')
+  const frames = rows.slice(2).map((row) => {
+    const v = row.trim().split(/\s+/).map(Number)
+    ;[v[1], v[2]] = [-v[2], v[1]]
+    return v.join(' ')
+  })
+  return `${turned}MOTION\n${rows[0]}\n${rows[1]}\n${frames.join('\n')}\n`
+}
+
+async function playOn(text: string) {
+  const { parseTake } = await import('../src/features/playground/take.ts')
+  const t = parseTake('take', text)
+  const c = character()
+  const retarget = createRetarget({ sourceRoot: t.root, sourceBones: t.map, sourceExtent: t.extent, targetRoot: c.root, targetBones: c.map, targetGroundY: 0 })
+  const at = (seconds: number) => {
+    t.setTime(seconds)
+    retarget.apply()
+    c.root.updateMatrixWorld(true)
+  }
+  return { t, c, at }
+}
+
+test('a take saved with Z up stands on the floor like the same take with Y up (scan F2)', async () => {
+  const y = await playOn(BVH)
+  const z = await playOn(zUp(BVH))
+  for (const time of [0, 1 / 30]) {
+    y.at(time)
+    z.at(time)
+    near(pos(z.c.map.hips!), pos(y.c.map.hips!), 1e-6)
+    near(pos(z.c.map.leftFoot!), pos(y.c.map.leftFoot!), 1e-6)
+  }
+  near(pos(z.c.map.hips!), new Vector3(1, 0.95, 0), 1e-6)
+})
+
+test('joint names with ":" ("mixamorig:Hips") give the same floor and start as plain names (scan F4)', async () => {
+  const plain = await playOn(BVH)
+  const colon = await playOn(BVH.replace(/(ROOT|JOINT) (\w+)/g, '$1 mixamorig:$2'))
+  assert.equal(colon.t.map.hips?.name, 'mixamorig:Hip')
+  assert.ok(Math.abs(colon.t.extent.groundY - plain.t.extent.groundY) < 1e-9, `ground ${colon.t.extent.groundY}`)
+  near(colon.t.extent.start, plain.t.extent.start)
+  colon.at(0)
+  near(pos(colon.c.map.hips!), new Vector3(0, 0.95, 0))
+})
+
+test("an A-pose character's hands stay in line with its straightened forearms (scan F5)", () => {
+  const { t, c, pose } = setUp()
+  pose(() => t.root.position.set(0, 90, 0))
+  for (const side of ['left', 'right'] as const) {
+    const hand = c.map[`${side}Hand`]!.getWorldQuaternion(new Quaternion())
+    const fore = c.map[`${side}LowerArm`]!.getWorldQuaternion(new Quaternion())
+    assert.ok(hand.angleTo(fore) < 1e-6, `${side} wrist bent ${((hand.angleTo(fore) * 180) / Math.PI).toFixed(1)} degrees`)
+  }
+})
+
+test('a take with "nan" where the body should be is refused with a plain message (scan F10)', async () => {
+  const { parseTake, TakeError } = await import('../src/features/playground/take.ts')
+  const broken = BVH.replace(/\n100 90 0/, '\nnan 90 0')
+  assert.throws(() => parseTake('broken.bvh', broken), (err: unknown) => err instanceof TakeError && /nan/.test((err as Error).message))
+})
+
+test('a cut-short .bvh gets a plain message, not the loader\'s internal error (scan check flag A)', async () => {
+  const { parseTake, TakeError } = await import('../src/features/playground/take.ts')
+  const cut = BVH.slice(0, BVH.indexOf('JOINT Spine') + 30)
+  assert.throws(
+    () => parseTake('cut.bvh', cut),
+    (err: unknown) => err instanceof TakeError && /cut short or damaged/.test((err as Error).message) && !/Cannot read|undefined/.test((err as Error).message),
+  )
 })

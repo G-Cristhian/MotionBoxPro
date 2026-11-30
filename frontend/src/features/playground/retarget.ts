@@ -14,8 +14,8 @@
 // Then on every frame, each matched part of the character turns by the same amount (in the world, about the
 // same axis) as the take's part has turned from rest, and the hips move with the take's hips.
 
-import { AnimationMixer, LoopOnce, Matrix4, Quaternion, Vector3 } from 'three'
-import type { AnimationClip, Object3D } from 'three'
+import { Matrix4, Quaternion, Vector3 } from 'three'
+import type { AnimationClip, Interpolant, KeyframeTrack, Object3D } from 'three'
 import { AIM_AT, SLOT_PARENT, SLOTS, isAncestor } from './boneMap.ts'
 import type { BoneMap, Slot } from './boneMap.ts'
 
@@ -37,46 +37,98 @@ export function snapshotPose(objects: Object3D[]): PoseSnapshot {
   }
 }
 
-/** Where the take stands: the floor height (its lowest joint over the take) and the hips at the first frame. */
+/**
+ * Where the take stands, measured in its own body directions (up from the hips to the neck, left across the
+ * thighs), so a take saved with Z up stands the same as one with Y up.
+ */
 export interface SourceExtent {
+  /** the take's own turn: takes its left, up and forward onto x, y and z of its file (identity for the pipeline's takes) */
+  facing: Quaternion
+  /** the floor: the lowest any joint gets over the take, along the take's own up */
   groundY: number
+  /** the hips at the first frame, in the take's own directions */
   start: Vector3
+  /** the spot on the floor under the first frame's hips, in the file's own space (to place the take's skeleton) */
+  origin: Vector3
 }
 
 /**
- * Plays the take through once to find its floor and starting point, in the units of the .bvh, relative to
- * the root's parent. Leaves the skeleton at rest afterwards.
+ * Poses a skeleton straight from a clip's keyframes. Not an AnimationMixer: a mixer only writes a bone when its
+ * value differs from the one it wrote last (so a paused take would stay at rest after the skeleton was put back
+ * at rest), and it reads ":" in a joint name ("mixamorig:Hips") as a path, so it cannot find those joints at all.
  */
-export function sourceExtent(root: Object3D, bones: Object3D[], clip: AnimationClip, hips: Object3D): SourceExtent {
+export function clipSampler(bones: Object3D[], clip: AnimationClip): (seconds: number) => void {
+  const byName = new Map(bones.map((b) => [b.name, b]))
+  const samplers: { bone: Object3D; property: 'position' | 'quaternion'; interpolant: Interpolant }[] = []
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf('.')
+    const bone = byName.get(track.name.slice(0, dot))
+    const property = track.name.slice(dot + 1)
+    if (bone && (property === 'position' || property === 'quaternion')) {
+      samplers.push({ bone, property, interpolant: (track as KeyframeTrack & { createInterpolant(): Interpolant }).createInterpolant() })
+    }
+  }
+  return (seconds) => {
+    const t = Math.min(Math.max(seconds, 0), clip.duration)
+    for (const { bone, property, interpolant } of samplers) {
+      const v = interpolant.evaluate(t)
+      if (property === 'position') bone.position.set(v[0], v[1], v[2])
+      else bone.quaternion.set(v[0], v[1], v[2], v[3])
+    }
+  }
+}
+
+/**
+ * Plays the take through once to find its floor and starting point, in the units of the .bvh, relative to the
+ * root's parent. The skeleton must be at rest when called, and is left at rest afterwards. Numbers that are not
+ * finite (a file with "nan" in it) come back as they are, for the caller to refuse.
+ */
+export function sourceExtent(root: Object3D, bones: Object3D[], clip: AnimationClip, map: BoneMap<Object3D>): SourceExtent {
+  root.updateMatrixWorld(true)
+  const space = () => (root.parent ? root.parent.matrixWorld.clone().invert() : new Matrix4())
+  const restPos = (slot: Slot) => {
+    const b = map[slot]
+    return b ? new Vector3().setFromMatrixPosition(b.matrixWorld).applyMatrix4(space()) : null
+  }
+  const facing = facingOf(restPos) ?? new Quaternion()
+  const own = facing.clone().invert()
   const rest = snapshotPose(bones)
-  const mixer = new AnimationMixer(root)
-  const action = mixer.clipAction(clip)
-  action.setLoop(LoopOnce, 1)
-  action.clampWhenFinished = true
-  action.play()
-  const space = new Matrix4()
+  const setTime = clipSampler(bones, clip)
+  const hips = map.hips
   const p = new Vector3()
-  const start = new Vector3()
+  const start = new Vector3(NaN, NaN, NaN)
   let groundY = Infinity
   const steps = Math.max(2, Math.min(600, Math.round(clip.duration * 30)))
   for (let i = 0; i <= steps; i++) {
-    mixer.setTime((clip.duration * i) / steps)
+    setTime((clip.duration * i) / steps)
     root.updateMatrixWorld(true)
-    space.copy(root.parent ? root.parent.matrixWorld : new Matrix4()).invert()
+    const m = space()
     for (const b of bones) {
-      p.setFromMatrixPosition(b.matrixWorld).applyMatrix4(space)
+      p.setFromMatrixPosition(b.matrixWorld).applyMatrix4(m).applyQuaternion(own)
       if (Number.isFinite(p.y)) groundY = Math.min(groundY, p.y)
     }
-    if (i === 0) start.setFromMatrixPosition(hips.matrixWorld).applyMatrix4(space)
+    if (i === 0 && hips) start.setFromMatrixPosition(hips.matrixWorld).applyMatrix4(m).applyQuaternion(own)
   }
-  mixer.stopAllAction()
-  mixer.uncacheRoot(root)
   rest.restore()
   root.updateMatrixWorld(true)
-  return { groundY: Number.isFinite(groundY) ? groundY : 0, start }
+  if (!Number.isFinite(groundY)) groundY = NaN
+  const origin = new Vector3(start.x, groundY, start.z).applyQuaternion(facing)
+  return { facing, groundY, start, origin }
+}
+
+/** True when the take's floor and start are real numbers (a file with "nan" in its first frames gives NaN). */
+export function extentIsUsable(extent: SourceExtent): boolean {
+  return [extent.groundY, extent.start.x, extent.start.y, extent.start.z].every(Number.isFinite)
 }
 
 const UP = new Vector3(0, 1, 0)
+
+/** Every bone under a skeleton's root, the root included. */
+function sourceBonesAll(root: Object3D): Object3D[] {
+  const out: Object3D[] = []
+  root.traverse((o) => out.push(o))
+  return out
+}
 
 /** A turn that takes a skeleton's own left, up and forward onto the world's x, y and z; null if it has no thighs. */
 function facingOf(get: (slot: Slot) => Vector3 | null): Quaternion | null {
@@ -140,7 +192,7 @@ export function createRetarget(input: RetargetInput): Retarget {
   }
 
   // 1. facing: A turns a direction in the take's space into the same body direction for the character
-  const facingS = facingOf(srcPos) ?? new Quaternion()
+  const facingS = extent.facing
   const facingT = facingOf(tgtPos) ?? new Quaternion()
   const A = facingT.clone().multiply(facingS.clone().invert())
   const Ainv = A.clone().invert()
@@ -173,6 +225,9 @@ export function createRetarget(input: RetargetInput): Retarget {
 
   const sourceRestInv = new Map<Slot, Quaternion>()
   const targetRest = new Map<Slot, Quaternion>()
+  // the straightening turn of each aimed part; a hand takes its forearm's, so it stays in line with it (feet
+  // and the head keep their own rest, which keeps soles flat and the head upright)
+  const straighten = new Map<Slot, Quaternion>()
   const spaceTurn = sourceSpaceTurn()
   for (const slot of slots) {
     const qs = sourceBones[slot]!.getWorldQuaternion(new Quaternion()).premultiply(spaceTurn)
@@ -184,7 +239,14 @@ export function createRetarget(input: RetargetInput): Retarget {
     if (aim) {
       const ds = srcPos(aim)!.sub(srcPos(slot)!).applyQuaternion(A)
       const dt = tgtPos(aim)!.sub(tgtPos(slot)!)
-      if (ds.lengthSq() > 1e-12 && dt.lengthSq() > 1e-12) qt.premultiply(new Quaternion().setFromUnitVectors(dt.normalize(), ds.normalize()))
+      if (ds.lengthSq() > 1e-12 && dt.lengthSq() > 1e-12) {
+        const turn = new Quaternion().setFromUnitVectors(dt.normalize(), ds.normalize())
+        straighten.set(slot, turn)
+        qt.premultiply(turn)
+      }
+    } else if (slot === 'leftHand' || slot === 'rightHand') {
+      const turn = straighten.get(SLOT_PARENT[slot]!)
+      if (turn) qt.premultiply(turn)
     }
     targetRest.set(slot, qt)
   }
@@ -201,9 +263,18 @@ export function createRetarget(input: RetargetInput): Retarget {
     }
   }
 
-  // where the character's hips stand at rest, on its floor
+  // where the character's hips stand at rest, on its floor. The take's floor is its lowest joint (the
+  // pipeline's ankles), the character's is the bottom of its soles, so the character is lifted by how far its
+  // ankles sit above its soles, less the same for the take; otherwise its shoes dip through the floor.
   const hipsT = tgtPos('hips') ?? new Vector3()
-  const floorT = new Vector3(hipsT.x, targetGroundY, hipsT.z)
+  const ownS = facingS.clone().invert()
+  const ankleHeight = (pos: (s: Slot) => Vector3 | null, floor: number, toOwn: Quaternion) => {
+    const ys = (['leftFoot', 'rightFoot'] as Slot[]).map((s) => pos(s)?.applyQuaternion(toOwn).y).filter((y): y is number => y !== undefined && Number.isFinite(y))
+    return ys.length ? Math.max(0, Math.min(...ys) - floor) : 0
+  }
+  const restFloorS = Math.min(...sourceBonesAll(sourceRoot).map((b) => new Vector3().setFromMatrixPosition(b.matrixWorld).applyMatrix4(sourceSpace()).applyQuaternion(ownS).y))
+  const lift = Math.max(0, ankleHeight(tgtPos, targetGroundY, new Quaternion()) - ankleHeight(srcPos, restFloorS, ownS) * scale)
+  const floorT = new Vector3(hipsT.x, targetGroundY + lift, hipsT.z)
   const startS = new Vector3(extent.start.x, extent.groundY, extent.start.z)
 
   const qs = new Quaternion()
@@ -232,7 +303,8 @@ export function createRetarget(input: RetargetInput): Retarget {
         tb.quaternion.copy(parentTurn.invert().multiply(world))
 
         if (slot === 'hips') {
-          p.setFromMatrixPosition(sb.matrixWorld).applyMatrix4(space).sub(startS).multiplyScalar(scale).applyQuaternion(A).add(floorT)
+          // in the take's own directions, from its start on its floor, scaled, then turned to the character's
+          p.setFromMatrixPosition(sb.matrixWorld).applyMatrix4(space).applyQuaternion(ownS).sub(startS).multiplyScalar(scale).applyQuaternion(facingT).add(floorT)
           if (tb.parent) {
             tb.parent.updateWorldMatrix(true, false)
             tb.parent.worldToLocal(p)

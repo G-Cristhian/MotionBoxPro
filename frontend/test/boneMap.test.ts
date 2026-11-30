@@ -158,3 +158,87 @@ test('a VRM file names its own bones: VRM 1.0 and 0.x, upper chest preferred for
   assert.equal(vrmHumanBones({}), null)
   assert.equal(vrmHumanBones(undefined), null)
 })
+
+// Names as three's loaders hand them over: GLTFLoader and FBXLoader delete [ ] . : / from every node name
+// (PropertyBinding.sanitizeNodeName), so "mixamorig1:Hips" arrives as "mixamorig1Hips" and "thigh.l" as "thighl".
+const sanitize = (tree: Tree): Tree => {
+  const [name, ...children] = tree
+  return [name.replace(/[[\].:/]/g, ''), ...children.map(sanitize)]
+}
+
+test('Mixamo files with a numbered prefix ("mixamorig1:") still match all 17 parts after the loader renames them (scan F11)', () => {
+  for (const prefix of ['mixamorig1:', 'mixamorig2:', 'mixamorig:']) {
+    const map = names(matchBones(build(sanitize(mixamo(prefix)))))
+    assert.equal(Object.keys(map).length, 17, `${prefix}: ${JSON.stringify(map)}`)
+    assert.equal(map.leftUpperArm, `${prefix.replace(':', '')}LeftArm`)
+  }
+})
+
+test('lowercase Blender side endings (".l", ".r") are read as sides after the loader renames them (scan F11)', () => {
+  const side = (s: string): Tree[] => [[`upper_arm.${s}`, [`forearm.${s}`, [`hand.${s}`]]], [`thigh.${s}`, [`shin.${s}`, [`foot.${s}`]]]]
+  const tree: Tree = ['hips', ['spine', ['chest', ['neck', ['head']], ...side('l').slice(0, 1), ...side('r').slice(0, 1)]], ...side('l').slice(1), ...side('r').slice(1)]
+  const map = names(matchBones(build(sanitize(tree))))
+  assert.equal(Object.keys(map).length, 17, JSON.stringify(map))
+  assert.equal(map.leftUpperLeg, 'thighl')
+  assert.equal(map.rightLowerArm, 'forearmr')
+})
+
+test('Blender Rigify: each limb is two segments, and the limb starts at the first one, not the ".001" half (scan F3)', () => {
+  const seg = (name: string, s: string, child: Tree[]): Tree => [`DEF-${name}.${s}`, [`DEF-${name}.${s}.001`, ...child]]
+  const leg = (s: string): Tree => seg('thigh', s, [seg('shin', s, [[`DEF-foot.${s}`, [`DEF-toe.${s}`]]])])
+  const arm = (s: string): Tree => [`DEF-shoulder.${s}`, seg('upper_arm', s, [seg('forearm', s, [[`DEF-hand.${s}`]])])]
+  const tree: Tree = ['DEF-spine', ['DEF-spine.001', ['DEF-spine.002', ['DEF-spine.003', arm('L'), arm('R')]]], leg('L'), leg('R')]
+  for (const t of [tree, sanitize(tree)]) {
+    const map = names(matchBones(build(t)))
+    const dots = t === tree ? '.' : ''
+    assert.equal(map.leftUpperLeg, `DEF-thigh${dots}L`)
+    assert.equal(map.leftLowerLeg, `DEF-shin${dots}L`)
+    assert.equal(map.leftFoot, `DEF-foot${dots}L`)
+    assert.equal(map.rightUpperArm, `DEF-upper_arm${dots}R`)
+    assert.equal(map.rightLowerArm, `DEF-forearm${dots}R`)
+    assert.equal(map.rightHand, `DEF-hand${dots}R`)
+  }
+})
+
+test('two neck bones (UE5 mannequin, CMU takes): the chest is the top spine bone, not the lower neck (scan F6)', () => {
+  const ue5Arm = (s: string): Tree => [`clavicle_${s}`, [`upperarm_${s}`, [`lowerarm_${s}`, [`hand_${s}`]]]]
+  const ue5Leg = (s: string): Tree => [`thigh_${s}`, [`calf_${s}`, [`foot_${s}`]]]
+  const ue5: Tree = ['root', ['pelvis', ['spine_01', ['spine_02', ['spine_03', ['spine_04', ['spine_05', ['neck_01', ['neck_02', ['head']]], ue5Arm('l'), ue5Arm('r')]]]]], ue5Leg('l'), ue5Leg('r')]]
+  const a = names(matchBones(build(ue5)))
+  assert.equal(a.spine, 'spine_01')
+  assert.equal(a.chest, 'spine_05')
+  assert.equal(a.neck, 'neck_02')
+  const cmuArm = (s: string): Tree => [`${s}Shoulder`, [`${s}Arm`, [`${s}ForeArm`, [`${s}Hand`]]]]
+  const cmuLeg = (s: string): Tree => [`${s}UpLeg`, [`${s}Leg`, [`${s}Foot`]]]
+  const cmu: Tree = ['Hips', ['LowerBack', ['Spine', ['Spine1', ['Neck', ['Neck1', ['Head']]], cmuArm('Left'), cmuArm('Right')]]], cmuLeg('Left'), cmuLeg('Right')]
+  const b = names(matchBones(build(cmu)))
+  assert.equal(b.spine, 'LowerBack')
+  assert.equal(b.chest, 'Spine1')
+})
+
+test("CMU's ASF-style joint names (lfemur, ltibia, lhumerus) are understood (scan F9)", () => {
+  const leg = (s: string): Tree => [`${s}hipjoint`, [`${s}femur`, [`${s}tibia`, [`${s}foot`, [`${s}toes`]]]]]
+  const arm = (s: string): Tree => [`${s}clavicle`, [`${s}humerus`, [`${s}radius`, [`${s}wrist`, [`${s}hand`]]]]]
+  const tree: Tree = ['root', leg('l'), leg('r'), ['lowerback', ['upperback', ['thorax', ['lowerneck', ['upperneck', ['head']]], arm('l'), arm('r')]]]]
+  const map = names(matchBones(build(tree)))
+  assert.equal(map.hips, 'root')
+  assert.equal(map.leftUpperLeg, 'lfemur')
+  assert.equal(map.leftLowerLeg, 'ltibia')
+  assert.equal(map.leftFoot, 'lfoot')
+  assert.equal(map.rightUpperArm, 'rhumerus')
+  assert.equal(map.rightLowerArm, 'rradius')
+  assert.equal(map.neck, 'upperneck')
+  assert.equal(map.chest, 'thorax')
+})
+
+test('an unknown prefix word ("Character1_", "rig/") is skipped, a known whole name is not shortened (scan F9)', () => {
+  const arm = (p: string, s: string): Tree => [`${p}${s}Arm`, [`${p}${s}ForeArm`, [`${p}${s}Hand`]]]
+  const leg = (p: string, s: string): Tree => [`${p}${s}UpLeg`, [`${p}${s}Leg`, [`${p}${s}Foot`]]]
+  for (const p of ['Character1_', 'rig/', 'Armature_Skel_']) {
+    const tree: Tree = [`${p}Hips`, [`${p}Spine`, [`${p}Chest`, [`${p}Neck`, [`${p}Head`]], arm(p, 'Left'), arm(p, 'Right')]], leg(p, 'Left'), leg(p, 'Right')]
+    const map = names(matchBones(build(tree)))
+    assert.equal(Object.keys(map).length, 17, `${p}: ${JSON.stringify(map)}`)
+    assert.equal(map.leftUpperArm, `${p}LeftArm`, p)
+    assert.equal(map.leftLowerArm, `${p}LeftForeArm`, p)
+  }
+})
