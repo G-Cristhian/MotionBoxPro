@@ -16,6 +16,7 @@ A logged-in user of the site, and people watching a demo of it.
 - Our own bone matcher, no new package: "2 a".
 - Logged-in users, as a top-bar tab like the others: "3 a".
 - A free (CC0) sample character ships with the site, after its licence is checked: "4 a (show me what it looks like first)". Screenshots go to Gianni before anything is pushed.
+- Samples: both Quaternius superheroes, not the robot (its feet are separate control bones, so its legs bunch up): "1A", and on the look: "2 yes it looks great!"; Gianni will test further at home.
 
 ## Out of scope
 

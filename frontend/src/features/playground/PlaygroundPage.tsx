@@ -31,7 +31,6 @@ const BASE = import.meta.env.BASE_URL
 const SAMPLE_CHARACTERS = [
   { id: 'sample:superhero-female', label: 'Superhero, female', file: 'superhero-female.glb' },
   { id: 'sample:superhero-male', label: 'Superhero, male', file: 'superhero-male.glb' },
-  { id: 'sample:robot', label: 'Robot', file: 'robot.glb' },
 ] as const
 
 /** Takes that ship with the site (public/samples). */
@@ -579,7 +578,7 @@ export function PlaygroundPage() {
           )}
 
           <p className="playground__credit">
-            Sample characters: Quaternius and Tomás Laulhé, CC0 (free to use).
+            Sample characters: Universal Base Characters by Quaternius, CC0 (free to use).
           </p>
         </aside>
       </div>
