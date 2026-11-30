@@ -1,59 +1,33 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { MotionCard } from '@/components/ui/MotionCard'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
 import { NewProjectDialog } from '@/components/ui/NewProjectDialog'
-import { ChevronDownIcon, FolderIcon, GridIcon, ListIcon, PlusIcon, SearchIcon, SortIcon } from '@/components/ui/Icons'
+import { FolderIcon, GridIcon, ListIcon, PlusIcon, SearchIcon } from '@/components/ui/Icons'
 import { motionsInProject, motionStatusLabel } from '@/lib/motions'
 import { deleteProject } from '@/lib/projects'
 import { MotionTable } from './MotionTable'
 import {
   countText,
+  DEFAULT_DIR,
   filterMotions,
   loadView,
   saveView,
-  SORT_LABEL,
   sortMotions,
-  STATUS_FILTERS,
+  statusCounts,
+  type SortDir,
   type SortKey,
   type ViewMode,
 } from './motionsView'
+import { SortMenu, StatusFilterMenu } from './ToolbarMenus'
 import './motionsHome.css'
-
-/** A dropdown in the toolbar: a native select (so keyboards and screen readers get the real thing), restyled. */
-function ToolbarSelect({
-  label,
-  value,
-  onChange,
-  icon,
-  children,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  icon?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <label className={`mselect${icon ? ' mselect--icon' : ''}`}>
-      <span className="sr-only">{label}</span>
-      {icon && <span className="mselect__icon">{icon}</span>}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {children}
-      </select>
-      <span className="mselect__chevron">
-        <ChevronDownIcon size={16} />
-      </span>
-    </label>
-  )
-}
 
 /**
  * Motions and projects in one place (Gianni, 2026-11-29, mock-up A: "I want to click into motions, and then
  * create a new project from within motions instead of having to exit to go to projects"). The projects are
- * listed on the left: "All motions" and each project with its count, and "+" for a new project. /motions shows
+ * listed on the left: "Motion Library" and each project with its count, and "+" for a new project. /motions shows
  * every motion; /projects/<id> is the same page with that project picked, its description and its actions.
  * The motions can be searched, filtered by status, sorted, and shown as cards or as a list; the browser
  * remembers cards or list, while the filter and sort start over on each visit (and carry across projects).
@@ -81,6 +55,7 @@ export function MotionsPage() {
   const [searchBox, setSearchBox] = useState('')
   const [status, setStatus] = useState('')
   const [sort, setSort] = useState<SortKey>('name')
+  const [dir, setDir] = useState<SortDir>(DEFAULT_DIR.name)
   const [view, setView] = useState<ViewMode>(loadView)
 
   function changeView(next: ViewMode) {
@@ -90,7 +65,9 @@ export function MotionsPage() {
 
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined
   const inScope = project ? motionsInProject(motions, project.id) : motions
-  const display = sortMotions(filterMotions(inScope, status, searchBox), sort)
+  const display = sortMotions(filterMotions(inScope, status, searchBox), sort, dir)
+  // the filter's counts follow the search, so each one is what picking that status would show
+  const counts = statusCounts(filterMotions(inScope, '', searchBox))
   const filtering = status !== '' || searchBox.trim() !== ''
   const focusTitle = () => headingRef.current?.focus()
 
@@ -121,7 +98,7 @@ export function MotionsPage() {
           <li>
             <Link className="mhome__project" to="/motions" aria-current={!projectId ? 'page' : undefined}>
               <FolderIcon size={20} />
-              <span className="mhome__projectname">All motions</span>
+              <span className="mhome__projectname">Motion Library</span>
               <span className="mhome__count">{motions.length}</span>
             </Link>
           </li>
@@ -146,7 +123,7 @@ export function MotionsPage() {
         <div className="page-head">
           <div>
             <h1 className="page-title mhome__title" ref={headingRef} tabIndex={-1}>
-              {project ? project.name : 'All motions'}
+              {project ? project.name : 'Motion Library'}
             </h1>
             {project?.description && <p className="project__desc">{project.description}</p>}
             <p className="mhome__countline" aria-live="polite">
@@ -186,21 +163,15 @@ export function MotionsPage() {
               }}
             />
           </label>
-          <ToolbarSelect label="Filter by status" value={status} onChange={setStatus}>
-            <option value="">All statuses</option>
-            {STATUS_FILTERS.map((s) => (
-              <option key={s} value={s}>
-                {motionStatusLabel(s)}
-              </option>
-            ))}
-          </ToolbarSelect>
-          <ToolbarSelect label="Sort by" value={sort} onChange={(v) => setSort(v as SortKey)} icon={<SortIcon size={17} />}>
-            {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => (
-              <option key={k} value={k}>
-                {SORT_LABEL[k]}
-              </option>
-            ))}
-          </ToolbarSelect>
+          <StatusFilterMenu value={status} onChange={setStatus} counts={counts} />
+          <SortMenu
+            sort={sort}
+            dir={dir}
+            onChange={(nextSort, nextDir) => {
+              setSort(nextSort)
+              setDir(nextDir)
+            }}
+          />
           <div className="mviewtoggle" role="group" aria-label="View">
             <button type="button" aria-label="Grid view" aria-pressed={view === 'grid'} onClick={() => changeView('grid')}>
               <GridIcon />

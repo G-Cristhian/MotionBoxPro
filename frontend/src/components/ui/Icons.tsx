@@ -218,3 +218,117 @@ export const SortIcon = ({ size = 18 }: IconProps) => (
     <path d="M7 19V5M3.5 8.5L7 5l3.5 3.5M17 5v14M13.5 15.5L17 19l3.5-3.5" />
   </svg>
 )
+
+/* ---- popout icons (motion menu, dialogs, top-bar panels) ---- */
+
+/** A box with an arrow leaving it: open */
+export const OpenIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M14 4h6v6M20 4l-9 9" />
+    <path d="M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4" />
+  </svg>
+)
+
+export const ArrowRightIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </svg>
+)
+
+export const ChevronRightIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+)
+
+export const PencilIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M4 20h4L19 9a2.1 2.1 0 00-3-3L5 17z" />
+    <path d="M14.5 7.5l3 3" />
+  </svg>
+)
+
+/** Stacked sheets: projects */
+export const LayersIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M12 4l8 4-8 4-8-4z" />
+    <path d="M4 12l8 4 8-4M4 16l8 4 8-4" />
+  </svg>
+)
+
+export const TrashIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5" />
+  </svg>
+)
+
+export const FolderPlusIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+    <path d="M12 10.5v5M9.5 13h5" />
+  </svg>
+)
+
+/** A running figure: a motion */
+export const RunnerIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <circle cx="14" cy="4.5" r="1.8" />
+    <path d="M7 10l3.5-2.5 3 1.5-2 4.5 3 3V20M11.5 13.5L9 20M13.5 9l2.5 2.5h3" />
+  </svg>
+)
+
+/** A sound wave: the sync sound */
+export const WaveIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0" />
+  </svg>
+)
+
+export const ClockIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </svg>
+)
+
+export const CalendarIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <rect x="3.5" y="5" width="17" height="15" rx="2" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+  </svg>
+)
+
+/** A, Z and a down arrow: sort by name */
+export const SortAZIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M4 10l2.5-6L9 10M4.8 8h3.4M4 14h5l-5 6h5M17 4v16M14 17l3 3 3-3" />
+  </svg>
+)
+
+export const UserIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="8" r="3.8" />
+    <path d="M4.5 20a7.5 7.5 0 0115 0" />
+  </svg>
+)
+
+export const KeyboardIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <rect x="2.5" y="6" width="19" height="12" rx="2" />
+    <path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10" />
+  </svg>
+)
+
+/** A half-filled circle: light or dark theme */
+export const ContrastIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5v17a8.5 8.5 0 000-17z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+export const SignOutIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4M10 16l-4-4 4-4M6 12h10" />
+  </svg>
+)

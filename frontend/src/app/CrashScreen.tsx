@@ -7,12 +7,12 @@ import './CrashScreen.css'
 const SETTINGS_KEY = 'hybrid-mocap.settings'
 
 const PAGE_NAMES = new Map([
-  // named after the top bar tabs: Projects opens the motions page, Library the recordings
+  // named after the top bar tabs: Projects opens the motions page, Recordings the recordings
   ['home', 'Home'],
   ['projects', 'Projects'],
   ['motions', 'Projects'],
-  ['recordings', 'Library'],
-  ['library', 'Library'],
+  ['recordings', 'Recordings'],
+  ['library', 'Recordings'],
   ['streaming', 'Streaming'],
   ['settings', 'Settings'],
 ])

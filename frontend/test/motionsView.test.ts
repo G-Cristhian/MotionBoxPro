@@ -1,7 +1,7 @@
 // The Motions page's status filter, search, sort and "3 of 13 motions" count.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { countText, filterMotions, sortMotions } from '../src/features/motions/motionsView.ts'
+import { countText, filterMotions, sortMotions, statusCounts } from '../src/features/motions/motionsView.ts'
 import type { Motion } from '../src/types/index.ts'
 
 const motion = (name: string, status: string, createdAt: string, lastEdited: string): Motion => ({
@@ -37,6 +37,17 @@ test('sorts by last updated and date created, newest first', () => {
 
 test('sorts by status in the filter order, then by name', () => {
   assert.deepEqual(names(sortMotions(list, 'status')), ['Jump and land', 'jump 9', 'jump 10', 'Wall run test', 'Slice serve – Sam'])
+})
+
+test('a direction turns the order round, ties still going by name A–Z', () => {
+  assert.deepEqual(names(sortMotions(list, 'name', 'desc')), ['Wall run test', 'Slice serve – Sam', 'Jump and land', 'jump 10', 'jump 9'])
+  assert.equal(sortMotions(list, 'updated', 'asc')[0].name, 'Jump and land')
+  assert.equal(sortMotions(list, 'created', 'asc')[0].name, 'Wall run test')
+  assert.deepEqual(names(sortMotions(list, 'status', 'desc')), ['Slice serve – Sam', 'jump 10', 'Wall run test', 'jump 9', 'Jump and land'])
+})
+
+test('counts the motions of each status, and all of them under ""', () => {
+  assert.deepEqual(statusCounts(list), { '': 5, done: 2, draft: 1, failed: 1, running: 1 })
 })
 
 test('sorting leaves the given list as it was', () => {

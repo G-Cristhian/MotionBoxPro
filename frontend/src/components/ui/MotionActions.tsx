@@ -5,15 +5,17 @@ import { deleteMotion, removeMotionFromProject } from '@/lib/motions'
 import type { Motion } from '@/types'
 import { AddToProjectDialog } from './AddToProjectDialog'
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog'
-import { MoreIcon } from './Icons'
+import { ArrowRightIcon, FolderIcon, InfoIcon, LayersIcon, MoreIcon, OpenIcon, PencilIcon, TrashIcon } from './Icons'
 import { Modal } from './Modal'
+import { MotionIdentity } from './MotionIdentity'
+import { MotionInfoDialog } from './MotionInfoDialog'
 import { RenameMotionDialog } from './RenameMotionDialog'
 import { useOutsideClick } from './outsidePress'
 
-type Dialog = 'rename' | 'add' | 'delete' | { error: string } | null
+type Dialog = 'info' | 'rename' | 'add' | 'delete' | { error: string } | null
 
 /**
- * A motion's "…" menu, on its card and on its row in the list view: Open, Rename, Add to project,
+ * A motion's "…" menu, on its card and on its row in the list view: Open, Motion information, Rename, Add to project,
  * Remove from project (only when a project is picked, `projectId`) and Delete.
  * `onGone` runs once the motion has left the list being shown (deleted, or taken out of this project),
  * so the page can move focus somewhere that still exists.
@@ -88,39 +90,69 @@ export function MotionActions({
           <MoreIcon />
         </button>
         {open && (
-          <div className="mactions__list" role="menu">
-            <button type="button" role="menuitem" onClick={() => pick(() => navigate(`/motions/${motion.id}`))}>
-              Open
-            </button>
-            <button type="button" role="menuitem" onClick={() => pick(() => setDialog('rename'))}>
-              Rename
-            </button>
-            <button type="button" role="menuitem" onClick={() => pick(() => setDialog('add'))}>
-              Add to project
-            </button>
-            {inProject && (
-              <button type="button" role="menuitem" onClick={() => pick(() => void removeFromProject())}>
-                Remove from project
-              </button>
-            )}
+          <div className="mactions__list pop-menu" role="menu" aria-label={`Actions for ${motion.name}`}>
+            <div className="pop-menu__head">
+              <MotionIdentity motion={motion} small />
+            </div>
+            <div className="pop-menu__sep" role="separator" />
             <button
               type="button"
               role="menuitem"
-              className="mactions__danger"
+              className="pop-menu__item mactions__primary"
+              onClick={() => pick(() => navigate(`/motions/${motion.id}`))}
+            >
+              <OpenIcon />
+              <span className="pop-menu__label">Open motion</span>
+              <ArrowRightIcon size={16} />
+            </button>
+            <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('info'))}>
+              <InfoIcon size={18} />
+              <span className="pop-menu__label">Motion information</span>
+            </button>
+            <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('rename'))}>
+              <PencilIcon />
+              <span className="pop-menu__label">Rename</span>
+            </button>
+            <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('add'))}>
+              <LayersIcon />
+              <span className="pop-menu__label">Add to project</span>
+            </button>
+            {inProject && (
+              <button
+                type="button"
+                role="menuitem"
+                className="pop-menu__item"
+                onClick={() => pick(() => void removeFromProject())}
+              >
+                <FolderIcon size={18} />
+                <span className="pop-menu__label">Remove from project</span>
+              </button>
+            )}
+            <div className="pop-menu__sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="pop-menu__item pop-menu__danger"
               onClick={() => pick(() => setDialog('delete'))}
             >
-              Delete
+              <TrashIcon />
+              <span className="pop-menu__label">Delete motion</span>
             </button>
           </div>
         )}
       </div>
 
+      {dialog === 'info' && (
+        <MotionInfoDialog motion={motion} onClose={() => setDialog(null)} onEdit={() => setDialog('rename')} />
+      )}
       {dialog === 'rename' && <RenameMotionDialog motion={motion} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <AddToProjectDialog motion={motion} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && (
         <ConfirmDeleteDialog
-          title={`Delete the motion "${motion.name}"?`}
+          title="Delete motion"
           confirmLabel="Delete motion"
+          preview={<MotionIdentity motion={motion} />}
+          irreversible
           onClose={() => setDialog(null)}
           onConfirm={async () => {
             await deleteMotion(motion.id)
@@ -130,7 +162,7 @@ export function MotionActions({
           }}
         >
           <p>
-            The motion and all its renders go. Its recordings stay in the Library. This can't be undone.
+            The motion and all its renders go. Its recordings stay in Recordings.
           </p>
         </ConfirmDeleteDialog>
       )}

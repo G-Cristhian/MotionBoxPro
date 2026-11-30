@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
@@ -7,11 +7,10 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/componen
 import { Progress } from '@/components/shadcn/progress'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
 import { NewProjectDialog } from '@/components/ui/NewProjectDialog'
-import { CameraIcon, FolderIcon, PlusIcon, UploadIcon } from '@/components/ui/Icons'
+import { CameraIcon, FolderIcon, PlusIcon } from '@/components/ui/Icons'
 import { motionsInProject, motionStatusLabel } from '@/lib/motions'
-import { fetchPlan, formatSize, PLANS, uploadProblem, type PlanStatus } from '@/lib/plans'
+import { fetchPlan, formatSize, PLANS, type PlanStatus } from '@/lib/plans'
 import { updatedText } from '@/lib/projects'
-import { uploadRecording } from '@/lib/recordings'
 import type { Motion, Recording } from '@/types'
 import './home.css'
 
@@ -19,7 +18,7 @@ import './home.css'
 const RECENT = 6
 
 /**
- * Home (Gianni's mock-up, light and dark): a welcome with "Upload recordings", then four cards. Your projects with
+ * Home (Gianni's mock-up, light and dark): a welcome with "Go to Projects", then four cards. Your projects with
  * Storage beside it, and below them Recent motions and Recent recordings. Each card links to its full page.
  * Built from shadcn/ui (src/components/shadcn) and Tailwind; home.css holds only the mock-up's colours.
  */
@@ -54,7 +53,7 @@ const DASHED = 'border border-dashed border-(--home-dash) bg-(--surface-inset)'
 export function HomePage() {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const { projects, motions, recordings, recordingsLoading, refreshMotions, refreshRecordings } = useStudio()
+  const { projects, motions, recordings, recordingsLoading, refreshMotions } = useStudio()
   const [newMotion, setNewMotion] = useState(false)
   const [newProject, setNewProject] = useState(false)
 
@@ -71,48 +70,6 @@ export function HomePage() {
       .then(setPlan)
       .catch(() => setPlanError(true))
   }, [])
-
-  // Upload recordings: the same checks as the Library, one file after another
-  const fileInput = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState(false)
-  const [uploadNote, setUploadNote] = useState<{ ok: boolean; text: string } | null>(null)
-  async function onFilesChosen(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? [])
-    e.target.value = '' // so choosing the same files again still fires onChange
-    if (files.length === 0) return
-
-    setUploading(true)
-    setUploadNote(null)
-    let done = 0
-    const problems: string[] = []
-    try {
-      let status = await fetchPlan()
-      for (const file of files) {
-        // refuse here what the server would refuse, so a big file isn't sent first
-        const problem = uploadProblem(file, status)
-        if (problem) {
-          problems.push(problem)
-          continue
-        }
-        try {
-          await uploadRecording(file)
-          done += 1
-          status = { ...status, storage_used_bytes: status.storage_used_bytes + file.size }
-        } catch (err) {
-          problems.push(`${file.name}: ${err instanceof Error ? err.message : 'upload failed.'}`)
-        }
-      }
-      setPlan(await fetchPlan().catch(() => status))
-      setPlanError(false)
-    } catch (err) {
-      problems.push(err instanceof Error ? err.message : 'Upload failed. Try again.')
-    } finally {
-      setUploading(false)
-      if (done > 0) void refreshRecordings()
-      const uploaded = done > 0 ? `Uploaded ${done} ${done === 1 ? 'recording' : 'recordings'}.` : ''
-      setUploadNote({ ok: problems.length === 0, text: [uploaded, ...problems].filter(Boolean).join(' ') })
-    }
-  }
 
   // most recently edited first; a motion without a time (mock data) keeps the server's newest-first order
   const recentMotions = [...motions]
@@ -137,19 +94,12 @@ export function HomePage() {
         <h1 className="text-4xl leading-tight font-extrabold tracking-tight text-foreground" tabIndex={-1}>
           {firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
         </h1>
-        <input ref={fileInput} type="file" accept="video/*" multiple hidden onChange={onFilesChosen} />
-        <Button
-          size="lg"
-          className="h-12 gap-3 rounded-md px-6 text-lg font-medium text-white! [&_svg]:size-5!"
-          onClick={() => fileInput.current?.click()}
-          disabled={uploading}
-        >
-          <UploadIcon />
-          {uploading ? 'Uploading…' : 'Upload recordings'}
+        <Button asChild size="lg" className="h-12 gap-3 rounded-md px-6 text-lg font-medium text-white! no-underline! [&_svg]:size-5!">
+          <Link to="/motions">
+            <FolderIcon />
+            Go to Projects
+          </Link>
         </Button>
-      </div>
-      <div role="status" className={uploadNote ? `mt-2.5 ${uploadNote.ok ? 'text-muted-foreground' : 'text-destructive'}` : 'hidden'}>
-        {uploadNote?.text}
       </div>
 
       <div className="mt-7 grid flex-none grid-cols-1 gap-4.5 min-[861px]:grid-cols-[minmax(0,2.5fr)_minmax(0,1fr)]">
