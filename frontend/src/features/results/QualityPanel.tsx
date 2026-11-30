@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
-import { blendOver, QUALITY_LOOK, SCENE_BACKGROUND, SIDE_STYLE } from './appearance'
+import { useSettings } from '@/app/SettingsProvider'
+import { chartFill, sceneBackground, SIDE_STYLE } from './appearance'
 import type { Marker } from './appearance'
 import { cameraClasses, frameAtX, moveCursor, readout } from './panel'
 import type { Cursor, PanelRow } from './panel'
@@ -12,9 +13,6 @@ import type { QualityFile } from './qualityFile'
 
 /** Row height, CSS pixels: 24, the WCAG 2.2 minimum target size (2.5.8), so a tap lands on the joint meant. */
 const ROW_H = 24
-
-/** The colour a cell is filled with: the state's colour as the 3D view draws it, over the dark background. */
-const fillOf = (q: QualityClass) => blendOver(QUALITY_LOOK[q].colour, QUALITY_LOOK[q].opacity, SCENE_BACKGROUND)
 
 function MarkerIcon({ marker }: { marker: Marker }) {
   // the label column follows the theme, so its side marks do too (scan 1, F6)
@@ -61,6 +59,10 @@ export function QualityPanel({
   goTo?: { row: number; frame: number; seq: number } | null
 }) {
   const [camera, setCamera] = useState('all')
+  // light or dark with the site, like the 3D view above it (issue #258)
+  const { theme } = useSettings()
+  /** The colour a cell is filled with: the state's colour as the 3D view draws it, over the charts' background. */
+  const fillOf = (q: QualityClass) => chartFill(q, theme)
   const [cursor, setCursor] = useState<Cursor>({ row: 0, frame: 0 })
   const [hover, setHover] = useState<Cursor | null>(null)
   const [focused, setFocused] = useState(false)
@@ -103,7 +105,7 @@ export function QualityPanel({
       const g = el.getContext('2d')
       if (!g) return
       g.setTransform(dpr, 0, 0, dpr, 0, 0)
-      g.fillStyle = SCENE_BACKGROUND
+      g.fillStyle = sceneBackground(theme)
       g.fillRect(0, 0, width, height)
       const x = (f: number) => (f / frames) * width
       const oneCamera = camera !== 'all'
@@ -131,7 +133,7 @@ export function QualityPanel({
               g.beginPath()
               g.rect(x0, top, w, h)
               g.clip()
-              g.strokeStyle = SCENE_BACKGROUND
+              g.strokeStyle = sceneBackground(theme)
               g.lineWidth = 1.5
               for (let s = x0 - h; s < x0 + w; s += 5) {
                 g.beginPath()
@@ -153,7 +155,7 @@ export function QualityPanel({
     const observer = new ResizeObserver(draw)
     observer.observe(box)
     return () => observer.disconnect()
-  }, [classes, rows, frames, camera])
+  }, [classes, rows, frames, camera, theme])
 
   // the "now" line follows the playhead without re-rendering React
   useEffect(() => {
