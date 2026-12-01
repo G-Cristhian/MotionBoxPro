@@ -604,7 +604,8 @@
 }
 .qtimeline__graph {
   position: relative;
-  height: 96px;
+  /* QualityTimeline's HEIGHT */
+  height: 64px;
   background: var(--scene-bg);
   border-radius: var(--r-sm);
   cursor: pointer;
@@ -905,4 +906,832 @@
   flex-direction: column;
   gap: 14px;
   margin-top: 12px;
+}
+
+/* ================= tab mock-ups (MotionBoxPro-Tab-Mockups.pdf, 2026-11-30) =================
+   Two columns of white cards on the page background: the player and the capture quality card on the left, the
+   Overview / Setup / Export panel on the right. The motion page (MotionPage, .ws--two) and the version page
+   (TakeResultsPage, .results__layout) share it. Sizes and colours follow the PDF. */
+
+/* ---------- cards ---------- */
+.tcard {
+  background: var(--surface);
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+}
+.tcard__title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+/* label on the left, value on the right, a line between rows */
+.tcard__rows {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tcard__rows > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: calc(14px * var(--font-scale));
+}
+.tcard__rows > div:last-child {
+  border-bottom: 0;
+}
+.tcard__rows dt {
+  color: var(--ink);
+}
+.tcard__rows dd {
+  margin: 0;
+  color: var(--ink);
+  text-align: right;
+}
+/* numbers in the rows read in the page's font, as drawn */
+.tcard__rows dd.mono,
+.tcard .glance__value {
+  font-family: inherit;
+}
+
+/* ---------- page layout ---------- */
+.ws.ws--two {
+  grid-template-columns: minmax(0, 1fr) 372px;
+  background: var(--page-bg);
+}
+.ws--two .ws__center {
+  padding: 20px 7px 24px 20px;
+  gap: 12px;
+}
+.ws--two .ws__right.results__side {
+  border-left: 0;
+  background: transparent;
+  padding: 20px 20px 24px 7px;
+}
+.results__layout {
+  grid-template-columns: minmax(0, 1fr) 372px;
+  gap: 14px;
+}
+@media (max-width: 1280px) {
+  .ws.ws--two,
+  .results__layout {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+}
+/* narrower: one column, the player first, then the side panel (DESIGN.md mobile stack order) */
+@media (max-width: 1080px) {
+  .ws.ws--two,
+  .results__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws--two .ws__center,
+  .ws--two .ws__right.results__side {
+    padding: 16px;
+  }
+}
+
+/* ---------- header: crumbs | title, version, ⋮, Export take ---------- */
+.ws__crumbs a {
+  color: var(--purple);
+  text-decoration: none;
+}
+.ws__crumbs a:hover {
+  text-decoration: underline;
+}
+.ws__crumbdiv {
+  width: 1px;
+  height: 22px;
+  margin: 0 6px;
+  background: var(--line-card);
+}
+.ws__crumbtitle {
+  color: var(--ink);
+  font-size: calc(18px * var(--font-scale));
+  font-weight: 800;
+}
+/* phone width: the title on its own line under the crumbs, no divider left at a line's end */
+@media (max-width: 720px) {
+  .ws__crumbdiv {
+    display: none;
+  }
+  .ws__crumbtitle {
+    flex-basis: 100%;
+  }
+}
+.ws__iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ws__iconbtn:hover,
+.ws__iconbtn[aria-expanded='true'] {
+  background: var(--surface-2);
+}
+.ws__iconbtn:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
+.ws__bar > .btn {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+}
+.ws__version {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+}
+
+/* ---------- the player card: the 3D view edge to edge, the banner, the transport ---------- */
+.results__viewer.tcard {
+  padding: 0;
+  gap: 0;
+}
+.results__viewer.tcard > .results__scene {
+  height: clamp(240px, 34vh, 440px);
+  min-height: 0;
+  box-shadow: none;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  border-bottom: 1px solid var(--line);
+}
+.results__viewer.tcard > .calbanner,
+.results__viewer.tcard > .rprogress {
+  margin: 10px 10px 0;
+}
+.results__viewer.tcard > .results__transport {
+  padding: 10px 10px 12px;
+}
+.results__viewbtns {
+  top: 8px;
+  right: 8px;
+  gap: 6px;
+}
+.results__vbtn {
+  min-width: 32px;
+  height: 32px;
+  border-color: #c9d0da;
+  border-radius: 6px;
+  background: #fff;
+  font-size: calc(13px * var(--font-scale));
+}
+.results__tbtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+}
+
+/* the cameras' numbers over the 3D view */
+.results__camnum {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #5b6070;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  transform: translateY(-60%);
+}
+.results__camnum--check {
+  background: #d55e00;
+}
+.results__camnum--unknown {
+  background: #fff;
+  color: #5b6070;
+  border: 2px dashed #5b6070;
+}
+
+/* the calibration banner: one amber line that opens to say more */
+.calbanner {
+  border: 1px solid #f1d39b;
+  border-radius: var(--r-sm);
+  background: #fdf3de;
+  color: #8a4500;
+}
+.calbanner > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.calbanner > summary::-webkit-details-marker {
+  display: none;
+}
+/* a chevron at the right end, turned up when open */
+.calbanner > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.calbanner[open] > summary::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+.calbanner > summary:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.calbanner > p {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: #5c3a12;
+  font-size: calc(14px * var(--font-scale));
+}
+:root[data-theme='dark'] .calbanner {
+  border-color: #6b4a14;
+  background: #33260f;
+  color: #f7c77c;
+}
+:root[data-theme='dark'] .calbanner > p {
+  color: #f0dcbc;
+}
+
+/* ---------- popovers (the gear's viewer settings, the keys) ---------- */
+.popbtn {
+  position: relative;
+  display: inline-flex;
+}
+.popbtn__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+  max-width: min(340px, 80vw);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  white-space: normal;
+  text-align: left;
+  font-size: calc(14px * var(--font-scale));
+}
+.popbtn__panel[hidden] {
+  display: none;
+}
+/* the keys open upward: the transport is at the bottom of the player */
+.popbtn__panel.results__keyspop {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.popbtn__panel p {
+  margin: 0;
+}
+.results__transport .popbtn {
+  margin-left: auto;
+}
+
+/* ---------- the capture quality card ---------- */
+.qtimeline.tcard {
+  gap: 8px;
+  padding: 14px 16px 12px;
+}
+.qtimeline__title {
+  margin: 0;
+  font-size: calc(20px * var(--font-scale));
+  font-weight: 800;
+}
+.qtimeline__sub {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: calc(14px * var(--font-scale));
+}
+.qtimeline__head > .btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-color: var(--line-control);
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+}
+.qtimeline__summary {
+  color: var(--ink);
+  font-size: calc(14px * var(--font-scale));
+}
+.qtimeline__summary .qtimeline__worst {
+  margin-left: 20px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.qtimeline__summary .qtimeline__worst:hover {
+  text-decoration: underline;
+}
+.qtimeline__tabs {
+  margin-top: 4px;
+}
+.qtimeline__tabs .ktabs__panel {
+  padding-top: 10px;
+}
+.qtimeline__tabs .jsummary {
+  margin-top: 0;
+}
+/* the tab names the table and the camera views, so their own headings are for screen readers only */
+.qtimeline__tabs .jsummary > h2,
+.qtimeline__tabs .ctiles > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* the two tables: a slate header row, compact striped rows, plain purple jump links */
+.qtimeline__tabs .results__muted {
+  font-size: calc(13px * var(--font-scale));
+}
+.qtimeline__tabs .jsummary__scroll {
+  border: 0;
+  border-radius: 0;
+}
+.qtimeline__tabs .jsummary__table {
+  width: 100%;
+  font-size: calc(13px * var(--font-scale));
+}
+.qtimeline__tabs .jsummary__table th,
+.qtimeline__tabs .jsummary__table td {
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.qtimeline__tabs .jsummary__table thead th {
+  background: var(--page-bg);
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom: 0;
+}
+.qtimeline__tabs .jsummary__table thead th:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.qtimeline__tabs .jsummary__table thead th:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.qtimeline__tabs .jsummary__table tbody tr:nth-child(even) {
+  background: var(--surface-inset);
+}
+.qtimeline__tabs .jsummary__table tbody th,
+.qtimeline__tabs .marktable__table td:first-child {
+  font-weight: 700;
+}
+.qtimeline__tabs .jsummary__swatch {
+  display: none;
+}
+/* rows about 27 px apart, so a 20 px link still meets WCAG 2.2's 24 px target spacing (2.5.8) */
+.qtimeline__tabs .jsummary__jump {
+  min-height: 20px;
+  padding: 1px 0;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.qtimeline__tabs .jsummary__jump:hover {
+  text-decoration: underline;
+}
+.marktable {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.marktable .jsummary__scroll {
+  max-height: 340px;
+  overflow-y: auto;
+}
+.marktable__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.marktable__table .jsummary__num {
+  width: 2.5em;
+}
+.marktable__when {
+  width: 9em;
+}
+
+/* ---------- the side panel: one card with its tabs, small cards inside ---------- */
+.mside .ktabs {
+  background: var(--surface);
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-md);
+  padding: 0 12px 12px;
+}
+.mside .ktabs__tab {
+  min-height: 48px;
+}
+.mside__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+.mside .tcard {
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.mside__body > .results__muted.tcard {
+  margin: 0;
+}
+/* buttons and fields at the panel's size */
+.mside .btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+}
+.mside .btn--ghost {
+  border: 1px solid var(--line-control);
+  background: var(--surface);
+  color: var(--ink);
+}
+.mside .btn:disabled {
+  opacity: 1;
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.mside .select {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font-size: calc(14px * var(--font-scale));
+}
+.mside .field__label {
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+}
+.mside .ws__note {
+  margin-top: 6px;
+  font-size: calc(12.5px * var(--font-scale));
+}
+.mside .vcheck > .btn {
+  width: 100%;
+  margin-top: 8px;
+}
+/* "At a glance" as a card: its title as the other cards', plain rows with lines between */
+.tcard > .glance > .eyebrow {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: calc(17px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.tcard .glance__list {
+  gap: 0;
+}
+.tcard .glance__row {
+  padding: 7px 0;
+  border-left: 0;
+  border-bottom: 1px solid var(--line);
+}
+.tcard .glance__row:last-child {
+  border-bottom: 0;
+}
+.tcard .glance__row dt {
+  color: var(--ink);
+}
+.tcard .glance__row dd {
+  align-items: center;
+}
+/* the grade tag (option B): "Good" in blue, "Check" in orange, like the Setup tab's calibration badges */
+.glance__pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+.glance__pill--good {
+  background: #e1f1fb;
+  color: #1d5c82;
+}
+.glance__pill--bad {
+  background: #fde6cc;
+  color: #9a3f00;
+}
+:root[data-theme='dark'] .glance__pill--good {
+  background: #12304a;
+  color: #9fd3f5;
+}
+:root[data-theme='dark'] .glance__pill--bad {
+  background: #3a2410;
+  color: #ffb784;
+}
+/* "Colours and cameras" */
+.results__more.tcard {
+  border-top: 1px solid var(--line-card);
+  padding: 12px 14px;
+}
+.results__more.tcard > summary {
+  font-size: calc(15px * var(--font-scale));
+}
+
+/* Setup: cameras */
+.setup__cams {
+  display: flex;
+  flex-direction: column;
+}
+.setup__cam {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.setup__cam:last-child {
+  border-bottom: 0;
+}
+.setup__camtext {
+  flex: 1;
+  min-width: 0;
+}
+.setup__camname {
+  margin: 0;
+  color: var(--purple);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* the name is the whole line, not a link inside a sentence, so it is plain bold purple as drawn (as specific as
+   global.css's underline for links in text, and later) */
+.tcard .setup__camname a:not(.btn) {
+  color: inherit;
+  text-decoration: none;
+}
+.setup__camname a:hover {
+  text-decoration: underline;
+}
+.setup__camspec {
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+}
+.setup__btn {
+  margin-top: 8px;
+}
+.setup__performer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.setup__performer p {
+  margin: 0;
+  font-size: calc(14px * var(--font-scale));
+  overflow-wrap: anywhere;
+}
+.setup__performer .setup__btn {
+  margin-top: 0;
+}
+.setup__start.btn {
+  min-height: 40px;
+}
+.setup__error {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pink-strong);
+  font-size: calc(13px * var(--font-scale));
+}
+/* "More settings": a full-width outlined button that opens the form */
+.mside .rsettings {
+  margin-top: 8px;
+}
+.mside .rsettings__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-size: calc(14px * var(--font-scale));
+}
+.mside .rsettings__toggle > span[aria-hidden='true'] {
+  display: none;
+}
+.mside .rsettings__toggle[aria-expanded='true'] {
+  background: var(--surface-2);
+}
+.mside .rsettings__panel {
+  margin-top: 10px;
+}
+
+/* a camera's calibration error in the Setup tab */
+.calbadge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.calbadge--check {
+  background: #fde6cc;
+  color: #9a3f00;
+}
+:root[data-theme='dark'] .calbadge--check {
+  background: #3a2410;
+  color: #ffb784;
+}
+
+/* Export */
+.exportp .tcard__rows {
+  margin-bottom: 4px;
+}
+.exportp > .btn {
+  min-height: 40px;
+}
+
+/* the run log under the side panel: its header is the card's top edge (the side panel's small-card padding is not
+   for it) */
+.mside > .logpanel.tcard {
+  padding: 0;
+  border-radius: var(--r-md);
+}
+
+/* ---------- fit to one screen (tab mock-ups follow-up, 2026-11-30: "minimize scrolling") ----------
+   When the window is wide and tall enough for two columns, they fill it under the header and scroll inside
+   themselves, as the mock-ups show: the player keeps its size and the capture quality card takes the rest of the
+   left column, its tables scrolling inside it; on the right the panel's tab scrolls and the run log stays pinned
+   under it. A narrower or shorter window scrolls the page as before. --fit-top comes from useFitToWindow. */
+@media (min-width: 1081px) and (min-height: 600px) {
+  .ws.fitcols {
+    height: calc(100dvh - var(--fit-top, 141px));
+    min-height: 0;
+  }
+  .results__layout.fitcols {
+    height: calc(100dvh - var(--fit-top, 160px) - 16px);
+    align-items: stretch;
+  }
+  .results:has(> .results__layout.fitcols) {
+    padding-bottom: 16px;
+  }
+  .fitcols > .vr__main,
+  .fitcols > .vr__side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* each part that scrolls is also where its absolutely placed text (the screen-reader-only headings and notes)
+     is placed from, so that text stays inside it instead of stretching the page */
+  .fitcols > .vr__main,
+  .fitcols > .vr__side,
+  .fitcols .ktabs__panel,
+  .fitcols .qtimeline,
+  .fitcols #qtimeline-joints,
+  .fitcols #logpanel-body {
+    position: relative;
+  }
+
+  /* left: the player keeps its size, the capture quality card takes the rest */
+  .fitcols > .vr__main {
+    display: flex;
+    flex-direction: column;
+  }
+  .fitcols > .vr__main > * {
+    flex: 0 0 auto;
+  }
+  .fitcols > .vr__main > .results__viewer > .results__scene {
+    height: clamp(170px, 22vh, 360px);
+  }
+  /* the mock-ups' tighter spacing, so the stretches table shows several rows on a laptop screen */
+  .ws.fitcols .ws__center {
+    padding-top: 12px;
+    padding-bottom: 12px;
+    gap: 10px;
+  }
+  .ws.fitcols .ws__right.results__side {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .fitcols .results__viewer.tcard > .calbanner,
+  .fitcols .results__viewer.tcard > .rprogress {
+    margin: 8px 10px 0;
+  }
+  .fitcols .calbanner > summary {
+    min-height: 32px;
+  }
+  .fitcols .results__viewer.tcard > .results__transport {
+    padding: 8px 10px;
+  }
+  .fitcols .qtimeline.tcard {
+    gap: 6px;
+    padding: 12px 16px 8px;
+  }
+  .fitcols .qtimeline__tabs .ktabs__tab {
+    min-height: 40px;
+  }
+  .fitcols .qtimeline__tabs .ktabs__panel {
+    padding-top: 6px;
+  }
+  .fitcols .marktable {
+    gap: 4px;
+  }
+  .fitcols > .vr__main > .qtimeline {
+    flex: 1 1 0;
+    min-height: 300px;
+    overflow: hidden;
+  }
+  .fitcols .qtimeline > #qtimeline-joints:not([hidden]) {
+    flex: 0 1 auto;
+    max-height: 40%;
+    overflow-y: auto;
+  }
+  .fitcols .qtimeline > .qtimeline__tabs {
+    flex: 1 1 0;
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+  }
+  .fitcols .qtimeline__tabs > .ktabs__list {
+    flex: none;
+  }
+  .fitcols .qtimeline__tabs > .ktabs__panel:not([hidden]) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* the tab scrolls, so the table inside it no longer needs its own height limit */
+  .fitcols .marktable .jsummary__scroll {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  /* right: the tabs card takes the rest, the run log sits under it */
+  .fitcols > .vr__side {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .fitcols > .vr__side > .ktabs {
+    flex: 1 1 0;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+  }
+  .fitcols > .vr__side > .ktabs > .ktabs__list {
+    flex: none;
+  }
+  .fitcols > .vr__side > .ktabs > .ktabs__panel:not([hidden]) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 2px;
+  }
+  .fitcols > .vr__side > .logpanel {
+    flex: none;
+  }
+  .fitcols > .vr__side > .logpanel--open {
+    flex: 0 1 45%;
+    min-height: 160px;
+    display: flex;
+    flex-direction: column;
+  }
+  .fitcols .logpanel--open > #logpanel-body {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .fitcols .logpanel--open .logpanel__text {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+  }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
+import { ChevronDownIcon } from '@/components/ui/Icons'
 import { getVersionLog, type ApiMotionVersion } from '@/lib/motions'
 import './renderPanels.css'
 
@@ -7,9 +8,10 @@ import './renderPanels.css'
 const LOG_POLL_MS = 2000
 
 /**
- * The run's log, in a panel at the bottom of the motion page, closed until opened (desktop port SPEC done
- * check 6; Gianni's "2A"): for any version, filling in while it renders. The server leaves out its folder
- * names and Python tracebacks. Scrolled to the newest line unless the reader has scrolled up.
+ * The run's log, as a card in the motion page's main column (tab mock-ups, 2026-11-30: kept visible, under the player
+ * and the capture quality card), closed until opened (desktop port SPEC done check 6; Gianni's "2A"): for any
+ * version, filling in while it renders. The server leaves out its folder names and Python tracebacks. Scrolled to the
+ * newest line unless the reader has scrolled up.
  */
 export function LogPanel({ motionId, version }: { motionId: string; version: ApiMotionVersion | null }) {
   const [open, setOpen] = useState(false)
@@ -84,46 +86,12 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
     if (el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [lines])
 
-  // open or closed, the page keeps room above the panel, so a control reached with Tab is never hidden behind it
-  // (WCAG 2.2, 2.4.11 Focus Not Obscured; scan C-F10). The closed bar is 40 px tall, enough to cover a button whole
-  // (the website checks of 2026-11-29); WCAG technique C43, scroll-padding
-  const panel = useRef<HTMLElement>(null)
-  const hasVersion = version !== null
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    if (!panel.current) return
-    const set = () => {
-      root.style.scrollPaddingBottom = `${(panel.current?.offsetHeight ?? 0) + 16}px`
-    }
-    set()
-    const observer = new ResizeObserver(set)
-    observer.observe(panel.current)
-    // a control that gets focus while already on screen is not scrolled by the browser, so one that would sit
-    // behind the panel is moved clear of it here
-    const onFocus = (e: FocusEvent) => {
-      const el = e.target as HTMLElement | null
-      const box = panel.current
-      if (!el || !box || box.contains(el)) return
-      // keyboard focus (and a text box, which browsers count as keyboard focus even when clicked: it is then moved
-      // clear of the panel too, which does no harm), and never inside a dialog or menu
-      if (!el.matches(':focus-visible') || el.closest('[role="dialog"], [role="menu"], #modal-root')) return
-      const overlap = el.getBoundingClientRect().bottom - box.getBoundingClientRect().top
-      if (overlap > 0) window.scrollBy({ top: overlap + 16 })
-    }
-    document.addEventListener('focusin', onFocus)
-    return () => {
-      observer.disconnect()
-      document.removeEventListener('focusin', onFocus)
-      root.style.scrollPaddingBottom = ''
-    }
-    // hasVersion: the panel is only on the page once there is a version
-  }, [open, lines, hasVersion])
-
   if (!version) return null
 
   return (
-    <section ref={panel} className={`logpanel${open ? ' logpanel--open' : ''}`} aria-label="Run log">
-      <div className="logpanel__bar">
+    <section className={`tcard logpanel${open ? ' logpanel--open' : ''}`} aria-labelledby="logpanel-title">
+      {/* the whole header opens and closes the log: the title, the version, and while open how many lines */}
+      <h2 id="logpanel-title" className="logpanel__head">
         <button
           type="button"
           className="logpanel__toggle"
@@ -131,11 +99,17 @@ export function LogPanel({ motionId, version }: { motionId: string; version: Api
           aria-controls="logpanel-body"
           onClick={() => setOpen((o) => !o)}
         >
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span> Log of version {version.number}
-          {running && open ? ' (updating)' : ''}
+          <span className="logpanel__title">Run log</span>
+          <span className="logpanel__meta">
+            version {version.number}
+            {open && running ? ' · updating' : ''}
+            {open && lines ? ` · ${lines.length.toLocaleString('en-US')} ${lines.length === 1 ? 'line' : 'lines'}` : ''}
+          </span>
+          <span className="logpanel__chevron" aria-hidden="true">
+            <ChevronDownIcon size={18} />
+          </span>
         </button>
-        {lines && open && <span className="logpanel__count">{lines.length.toLocaleString('en-US')} lines</span>}
-      </div>
+      </h2>
       <div id="logpanel-body" hidden={!open}>
         {open && (
           <>

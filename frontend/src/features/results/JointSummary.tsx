@@ -79,7 +79,7 @@ export function JointSummary({
       </h2>
       <p className="results__muted">
         {perFrame
-          ? 'The share of frames each joint spent in each state. The buttons jump the player to that moment and pick the joint.'
+          ? 'Select an error or gap to jump to the frame and highlight the joint.'
           : 'The share of frames each joint spent in each state, from the take’s stored summary. The per-frame data is not available, so there is nothing to jump to.'}
       </p>
       <div className="jsummary__scroll" tabIndex={0} role="region" aria-labelledby="jsummary-title">

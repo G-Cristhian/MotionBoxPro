@@ -1,8 +1,27 @@
 // The cameras of a take, as the results endpoint sends them (backend/mocap_pipeline/view_cameras.py),
 // and the plain geometry and words the view draws for them. No React or three.js, so it is
 // tested on its own (test/cameras.test.ts).
+import type { ApiMotionRecording, ApiVersionResults } from '@/lib/motions'
 
 export type Vec3 = [number, number, number]
+
+/** One camera's device line under its recording: its size and frame rate, as far as the recording knows them. */
+export function cameraSpec(r: Pick<ApiMotionRecording, 'width' | 'height' | 'fps'>) {
+  const size = r.width && r.height ? `${r.width}×${r.height}` : 'size unknown'
+  const rate = r.fps ? ` · ${Math.round(r.fps)} fps` : ''
+
+  return `${size}${rate}`
+}
+
+/** Each camera of a finished version by the recording whose video it is (the results name cameras by their video). */
+export function camerasByRecording(results: ApiVersionResults | null): Map<string, ViewCamera> {
+  const byRecording = new Map<string, ViewCamera>()
+  for (const c of results?.cameras ?? []) {
+    const video = results?.video_cameras?.[c.camera_id]
+    if (video) byRecording.set(video.recording, c)
+  }
+  return byRecording
+}
 
 /** One camera: where it stood (metres, Y up, the skeleton's frame), which way it faced, how good its calibration was. */
 export interface ViewCamera {
