@@ -722,7 +722,7 @@ export function MotionPage() {
                 {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
                 <button
                   type="button"
-                  className="takelist__action"
+                  className="btn btn--ghost btn--sm"
                   // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
                   aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
                   onClick={() => setChoosingPerformer(true)}
@@ -918,7 +918,7 @@ export function MotionPage() {
             setSelectedVersion(null)
             await reloadDetail('user')
             // the Delete button may be gone with the version; focus goes to the version picker (fix plan item 18)
-            requestAnimationFrame(() => (document.querySelector('.version__link') as HTMLElement | null)?.focus())
+            requestAnimationFrame(() => (document.querySelector('.version__btn') as HTMLElement | null)?.focus())
             // the motion cards show the motion's status
             void refreshMotions()
           }}
