@@ -1357,7 +1357,7 @@ uploaded video with its size, frame rate and duration, and its own height
 for when it has no performer).
 
 The routes, all under `api/v1/`. Every one needs a logged-in user except the
-`auth/` ones other than `auth/me/`.
+`auth/` ones other than `auth/me/`, and `sync-sound/`.
 
 | Route | Methods | What it does |
 |---|---|---|
