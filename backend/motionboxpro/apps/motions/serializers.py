@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import Case, Max, TextField, Value, When
 from django.db.models.functions import Right
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 
 from motionboxpro.apps.projects.models import Project, ProjectMotion
 from motionboxpro.apps.recordings.models import Performer, Recording
@@ -210,6 +211,7 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         min_length=0,
         max_length=MAX_CAMERAS,
+        error_messages={"max_length": "A motion can use at most four cameras."},
     )
 
     def validate_recordings(self, uuids):
@@ -220,7 +222,8 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
 
         found = {r.uuid: r for r in Recording.objects.filter(owner=self.context["request"].user, uuid__in=uuids)}
         if len(found) != len(uuids):
-            raise serializers.ValidationError("Some of these recordings are not yours.")
+            missing = next(u for u in uuids if u not in found)
+            raise serializers.ValidationError(f"Recording {missing} was not found or is not yours.")
 
         # a recording is a camera of one motion only. Checked for the recordings this change adds, so a motion
         # whose recording is also in another (from before this rule) can still be edited
@@ -257,6 +260,80 @@ class MotionRecordingsSetSerializer(serializers.Serializer):
                     MotionRecording.objects.create(motion=motion, recording=recording, camera_slot=free_slots.pop(0))
 
         return motion
+
+
+class MotionRecordingMoveItemSerializer(serializers.Serializer):
+    recording = serializers.UUIDField()
+    source = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+
+class MotionRecordingsMoveSerializer(serializers.Serializer):
+    """Move a whole selection, including loose recordings, using the set-recordings save path.
+
+    The view holds the user's render lock and one transaction around validation and saving.
+    All affected motions are locked in primary-key order before their membership is checked.
+    """
+
+    items = MotionRecordingMoveItemSerializer(many=True, allow_empty=False)
+
+    def validate_items(self, items):
+        seen = set()
+        for item in items:
+            if item["recording"] in seen:
+                raise serializers.ValidationError(f'Recording {item["recording"]} is listed more than once.')
+            seen.add(item["recording"])
+        return items
+
+    def _set_recordings(self, motion, uuids, role):
+        serializer = MotionRecordingsSetSerializer(
+            motion, data={"recordings": uuids}, context={**self.context, "motion": motion},
+        )
+        if not serializer.is_valid():
+            # These UUIDs have already been checked, so this field has flat rule errors.
+            message = " ".join(str(error) for error in serializer.errors["recordings"])
+            raise serializers.ValidationError({"detail": f'{role} motion "{motion}": {message}'})
+        return serializer.save()
+
+    def create(self, validated_data):
+        destination_uuid = validated_data["destination_uuid"]
+        items = validated_data["items"]
+        motion_uuids = {destination_uuid} | {item["source"] for item in items if item["source"] is not None}
+        motions = {
+            motion.uuid: motion for motion in Motion.objects.filter(
+                owner=self.context["request"].user, uuid__in=motion_uuids,
+            ).order_by("pk").select_for_update()
+        }
+        destination = motions.get(destination_uuid)
+        if destination is None:
+            raise NotFound(f"Destination motion {destination_uuid} was not found or is not yours.")
+
+        removals = {}
+        for item in items:
+            source_uuid = item["source"]
+            if source_uuid is None:
+                continue
+            source = motions.get(source_uuid)
+            if source is None:
+                raise NotFound(f"Source motion {source_uuid} was not found or is not yours.")
+            if source == destination:
+                raise serializers.ValidationError({"detail": "Source and destination motions must be different."})
+            if not source.motion_recordings.filter(recording__uuid=item["recording"]).exists():
+                raise serializers.ValidationError({
+                    "detail": f'Source motion "{source}" does not contain recording {item["recording"]}.',
+                })
+            removals.setdefault(source_uuid, set()).add(item["recording"])
+
+        # Source removals and destination additions use the same lock, ownership, single-motion,
+        # camera-limit and slot rules as PUT recordings/. A later refusal rolls back every removal.
+        for source_uuid, recording_uuids in removals.items():
+            source = motions[source_uuid]
+            remaining = list(source.motion_recordings.exclude(recording__uuid__in=recording_uuids)
+                             .values_list("recording__uuid", flat=True))
+            self._set_recordings(source, remaining, "Source")
+
+        wanted = list(destination.motion_recordings.values_list("recording__uuid", flat=True))
+        wanted.extend(item["recording"] for item in items if item["recording"] not in wanted)
+        return self._set_recordings(destination, wanted, "Destination")
 
 
 class CameraOrderSerializer(serializers.Serializer):

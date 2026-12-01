@@ -566,14 +566,38 @@ export async function addMotionToProject(motionUuid: string, projectUuid: string
 }
 
 /**
- * Sets which of the user's recordings the motion uses, all at once: two to four. Recordings that stay keep
- * their camera; the rest are added or taken out. The server refuses a count outside two to four.
+ * Sets which of the user's recordings the motion uses, all at once: zero to four. Recordings that stay keep
+ * their camera slot; the rest are added or taken out.
  */
 export async function setMotionRecordings(motionUuid: string, recordingUuids: string[]): Promise<void> {
   await djangoJson(`${BASE}${motionUuid}/recordings/`, {
     method: 'PUT',
     body: JSON.stringify({ recordings: recordingUuids }),
   })
+}
+
+/** One recording to move; null/omitted source means loose or already in the destination. */
+export interface MotionRecordingMoveItem {
+  recording: string
+  source?: string | null
+}
+
+/** Moves the whole selection atomically, keeping the destination's existing recordings. */
+export async function moveMotionRecordings(
+  destinationUuid: string,
+  items: MotionRecordingMoveItem[],
+): Promise<ApiMotion> {
+  try {
+    return await djangoJson<ApiMotion>(`${BASE}${destinationUuid}/recordings/move/`, {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    })
+  } catch (error) {
+    if ((error instanceof ApiError && error.status === undefined) || error instanceof TypeError) {
+      throw new Error('Could not confirm the move. Refresh to check where the recordings are, then try again.')
+    }
+    throw error
+  }
 }
 
 /** The files a finished version can be downloaded as (the server's export address). */
