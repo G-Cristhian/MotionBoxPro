@@ -99,7 +99,7 @@ export function RecordingActions({
             </button>
             <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('add'))}>
               <RunnerIcon />
-              <span className="pop-menu__label">{recording.motions.length > 0 ? 'Move to motion' : 'Add to motion'}</span>
+              <span className="pop-menu__label">{recording.motions.length > 0 ? 'Move to motion…' : 'Add to motion…'}</span>
             </button>
             {canRemove && (
               <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => void removeFromFolder())}>

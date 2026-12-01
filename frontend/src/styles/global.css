@@ -36,8 +36,9 @@ h4 {
 p {
   margin: 0;
 }
+/* the darker purple: --purple is 4.3:1 on the grey page (AA needs 4.5:1); this is 5.5:1 there, 6.6:1 on white and 9.4:1 in dark mode */
 a {
-  color: var(--purple);
+  color: var(--purple-strong);
   text-decoration: none;
 }
 a:not(.btn):hover {
@@ -269,7 +270,7 @@ textarea {
 }
 .badge--suit {
   background: var(--blue-50);
-  color: var(--blue-strong);
+  color: var(--blue-text);
 }
 .badge--review {
   background: var(--amber-50);
@@ -529,7 +530,8 @@ select.select--sm {
   padding: 0;
   font: inherit;
   cursor: pointer;
-  color: var(--blue-strong);
+  /* --blue-text, not --blue-strong: a link-like button also sits on the grey page, where --blue-strong is under 4.5:1 */
+  color: var(--blue-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -546,6 +548,15 @@ select.select--sm {
 .alert svg {
   color: var(--pink);
   flex: none;
+}
+/* A tip, not an error: blue instead of the error pink. The text stays --ink (17:1); the icon is 3.9:1 on the tint
+   (light) and 8.9:1 (dark), above the 3:1 an icon needs (WCAG 1.4.11) */
+.alert--info {
+  background: var(--blue-50);
+  border-color: var(--blue);
+}
+.alert--info svg {
+  color: var(--blue-strong);
 }
 
 /* Message shown where the cards would be, e.g. "No recordings yet." Same top spacing as .grid-cards */

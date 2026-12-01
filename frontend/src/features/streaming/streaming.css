@@ -154,7 +154,8 @@
 
 .camtile--offline {
   background: var(--viewport-2, #15151c);
-  color: var(--muted);
+  /* the tile stays dark in both themes, so --muted (3.0:1 here in light mode, AA needs 4.5:1) gives way to a grey made for it */
+  color: var(--viewport-muted);
 }
 
 .camtile__label {

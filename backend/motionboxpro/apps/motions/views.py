@@ -11,7 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from rest_framework import generics
 from rest_framework.exceptions import APIException, NotFound, ParseError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -369,9 +369,12 @@ class SyncSoundView(APIView):
     render's sync signal is "chirp", made by the pipeline's own code (stage2_reconstruct/chirp.write_chirp_wav), so
     the sound played on set is exactly the one searched for. Played once from one speaker while every camera
     records. Made once per server process.
+
+    No sign-in needed (issue #259): the speaker is often a helper's spare phone that is not signed in, and the file
+    is the same for everyone and holds no account data (Gianni, 2026-11-30: "it's very sensible").
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     def get(self, request):
         global _sync_sound
@@ -386,6 +389,7 @@ class SyncSoundView(APIView):
                 _sync_sound = path.read_bytes()
         response = HttpResponse(_sync_sound, content_type="audio/wav")
         response["Content-Disposition"] = 'inline; filename="sync-chirp.wav"'
+        # private, not public: a signed-in reply also carries the session cookie, which no shared cache may keep (scan 259, F1)
         response["Cache-Control"] = "private, max-age=86400"
         return response
 

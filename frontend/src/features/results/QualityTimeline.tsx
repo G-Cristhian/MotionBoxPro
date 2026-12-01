@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
-import { QUALITY_LOOK } from './appearance'
+import { useSettings } from '@/app/SettingsProvider'
+import { spikeColour } from './appearance'
 import { labelOf } from './panel'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
-import { Q, rigJointFor } from './quality'
+import { rigJointFor } from './quality'
 import type { QualityTable } from './quality'
 import type { TimelineMark } from './marks'
 import { columnAt, columnBox, frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
@@ -15,12 +16,6 @@ const HEIGHT = 96
 const COLUMN_PX = 2
 /** the strip under the spikes where moments with a filled-in or untracked joint are marked */
 const UNSEEN_STRIP = 6
-
-function spikeColour(error: number, good: number, bad: number): string {
-  if (error > bad) return QUALITY_LOOK[Q.Bad].colour
-  if (error >= good) return QUALITY_LOOK[Q.SoSo].colour
-  return QUALITY_LOOK[Q.Good].colour
-}
 
 /**
  * The quality timeline (desktop port SPEC done check 10; Gianni, 2026-11-26, "1a"): a spike graph of the
@@ -59,6 +54,8 @@ export function QualityTimeline({
   children: ReactNode
 }) {
   const [marksOpen, setMarksOpen] = useState(true)
+  // light or dark with the site, like the 3D view above it (issue #258)
+  const { theme } = useSettings()
   const graph = useRef<HTMLDivElement>(null)
   const nowLine = useRef<SVGLineElement>(null)
   const [width, setWidth] = useState(0)
@@ -185,7 +182,7 @@ export function QualityTimeline({
                       y={y(b.error)}
                       width={columnBox(i, bins.length, width).w}
                       height={Math.max(1, plot - y(b.error))}
-                      fill={spikeColour(b.error, good, bad)}
+                      fill={spikeColour(b.error, good, bad, theme)}
                     />
                   ) : null,
                 )}
