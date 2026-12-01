@@ -400,7 +400,7 @@
 .qpanel__chart {
   position: relative;
   cursor: crosshair;
-  background: #0e1116;
+  background: var(--scene-bg);
   min-width: 0;
 }
 .qpanel__chart:focus-visible {
@@ -419,15 +419,15 @@
   /* placed by QualityPanel with a percentage left */
   width: 2px;
   margin-left: -1px;
-  /* fixed white over the always-dark chart (scan 1, F6) */
-  background: #fff;
-  box-shadow: 0 0 0 1px #0e1116;
+  /* the chart's ink with a halo in its background, light or dark with the theme (issue #258) */
+  background: var(--chart-ink);
+  box-shadow: 0 0 0 1px var(--scene-bg);
   pointer-events: none;
 }
 .qpanel__cursor {
   position: absolute;
-  outline: 2px solid #ffffff;
-  box-shadow: 0 0 0 3px #0e1116;
+  outline: 2px solid var(--chart-ink);
+  box-shadow: 0 0 0 3px var(--scene-bg);
   pointer-events: none;
 }
 .qpanel__key {
@@ -605,7 +605,7 @@
 .qtimeline__graph {
   position: relative;
   height: 96px;
-  background: #0e1116;
+  background: var(--scene-bg);
   border-radius: var(--r-sm);
   cursor: pointer;
   overflow: hidden;
@@ -614,25 +614,25 @@
   display: block;
 }
 .qtimeline__rule {
-  stroke: rgba(255, 255, 255, 0.45);
+  stroke: var(--chart-rule);
   stroke-dasharray: 4 3;
   stroke-width: 1;
 }
 .qtimeline__rulelabel {
-  fill: #ffffff;
+  fill: var(--chart-ink);
   font-size: 11px;
   font-weight: 700;
-  /* a dark outline, so the label reads over any spike colour */
+  /* an outline in the chart's background, so the label reads over any spike colour */
   paint-order: stroke;
-  stroke: #0e1116;
+  stroke: var(--scene-bg);
   stroke-width: 3px;
 }
 .qtimeline__now {
-  stroke: #ffffff;
+  stroke: var(--chart-ink);
   stroke-width: 2;
 }
 .qtimeline__unseen {
-  fill: #8a909c;
+  fill: var(--chart-unseen);
 }
 .qtimeline__hover {
   position: absolute;
@@ -654,7 +654,7 @@
   margin-right: 4px;
 }
 .qtimeline__swatch--unseen {
-  background: #8a909c;
+  background: var(--chart-unseen);
 }
 
 /* the at-a-glance numbers (AtAGlance) */
@@ -683,10 +683,10 @@
   white-space: nowrap;
 }
 .glance__row--good {
-  border-left-color: #56b4e9;
+  border-left-color: var(--chart-good);
 }
 .glance__row--bad {
-  border-left-color: #d55e00;
+  border-left-color: var(--chart-lost);
 }
 .glance__grade {
   font-size: calc(12px * var(--font-scale));
@@ -800,7 +800,7 @@
 }
 .qtimeline__mark--lost,
 .qtimeline__swatch--lost {
-  background: #d55e00;
+  background: var(--chart-lost);
 }
 .qtimeline__mark--camera,
 .qtimeline__swatch--camera {
@@ -848,7 +848,7 @@
   background: var(--surface-2);
 }
 .qtimeline__markitem--lost {
-  border-left-color: #d55e00;
+  border-left-color: var(--chart-lost);
 }
 .qtimeline__markitem--camera {
   border-left-color: var(--purple);

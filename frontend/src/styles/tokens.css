@@ -76,6 +76,14 @@
   --scrim: rgba(11, 11, 18, 0.45);
   /* The 3D view: its background (features/results/appearance.ts sceneBackground) and text drawn on it */
   --scene-bg: #f2f3f6;
+  /* the quality charts under the 3D view (issue #258): lines and labels on --scene-bg, 3:1 or more */
+  --chart-ink: #14161c;
+  --chart-rule: rgba(20, 22, 28, 0.5);
+  --chart-unseen: #5b6070;
+  /* the timeline's "joint lost" marks: the theme's own bad colour (appearance.ts) */
+  --chart-lost: #b23c00;
+  /* the at-a-glance rows' good edge: the theme's own good colour */
+  --chart-good: #0072b2;
   --scene-ink: #0b0b12;
 
 
@@ -158,5 +166,10 @@
   --surface-3: #20202a;
   --scrim: rgba(0, 0, 0, 0.6);
   --scene-bg: #0e1116;
+  --chart-ink: #ffffff;
+  --chart-rule: rgba(255, 255, 255, 0.45);
+  --chart-unseen: #8a909c;
+  --chart-lost: #d55e00;
+  --chart-good: #56b4e9;
   --scene-ink: #f2f3f6;
 }
