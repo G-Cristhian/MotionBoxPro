@@ -82,6 +82,7 @@ test('the page wires Big view in: the column ref, its class, the button and the 
   assert.match(page, /onToggleBig=\{bigView\.toggle\}/)
   assert.match(page, /pickCount=\{pickCount\}/)
   assert.match(card, /\{onToggleBig && \(/)
+  assert.match(card, /onClick=\{onToggleBig\}/)
   assert.match(tiles, /hidden=\{alone !== null && alone !== camera\.id\}/)
   assert.match(tiles, /enlargedAfterPick\(id, picked\)/)
 })

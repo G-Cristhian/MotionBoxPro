@@ -1801,3 +1801,7 @@
   max-height: 75vh;
   margin: 0 auto;
 }
+/* in Big view the window's height already caps it (--ctile-h); 75vh would only cut a tall window's picture */
+.vr--bigq .ctiles__grid--alone .ctile__screen {
+  max-height: none;
+}
