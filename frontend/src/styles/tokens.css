@@ -15,6 +15,8 @@
   /* Tints used for thumbnails and row backgrounds */
   --purple-50: #eeebff;
   --blue-50: #e8effd;
+  /* Text on --blue-50 (the Queued and Running status chips): 6.7:1. --blue-strong there is only 3.9:1 */
+  --blue-text: #1f4ab8;
   --pink-50: #fdecf3;
   --orange-50: #fdefe2;
   --amber-50: #fdf3dc;
@@ -42,6 +44,8 @@
   --line-card: #d2dae6;
   --viewport: #0a0a0c;
   --viewport-2: #15151c;
+  /* grey text on the always-dark camera and 3D tiles: 7.6:1 on --viewport-2 */
+  --viewport-muted: #a6a6b6;
 
   /* Shape */
   --r-sm: 8px;
@@ -130,6 +134,7 @@
 
   --purple-50: #231d40;
   --blue-50: #172338;
+  --blue-text: #a9c2ff;
   --pink-50: #36152a;
   --orange-50: #33200f;
   --amber-50: #322811;
@@ -150,6 +155,8 @@
   --line-card: #2e3240;
   --viewport: #0a0a0c;
   --viewport-2: #15151c;
+  /* grey text on the always-dark camera and 3D tiles: 7.6:1 on --viewport-2 */
+  --viewport-muted: #a6a6b6;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);

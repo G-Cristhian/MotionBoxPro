@@ -792,7 +792,7 @@ export function StreamingPage() {
                 wsConnected && activeCount > 0 ? 'dot--live' : 'dot--warn'
               }`}
             />
-            {wsConnected ? 'Backend Connected' : 'Connecting to API…'}
+            {wsConnected ? 'Connected to the server' : 'Connecting to the server…'}
           </span>
 
           <span className="chip chip--static">
@@ -863,10 +863,12 @@ export function StreamingPage() {
 
         {/* 2+ Camera Recommendation Banner */}
         {!hasMultipleCameras && !alertDismissed && (
-          <div className="alert" role="status">
-            <AlertIcon />
+          <div className="alert alert--info" role="status">
+            <InfoIcon />
             <span>
-              <b>2 or more cameras recommended.</b> You currently have {activeCount} camera active. Connect your wireless phone or a second webcam to enable multi-camera 3D metric reconstruction.
+              <b>2 or more cameras recommended.</b> {activeCount === 0
+                ? 'No camera is on yet. Add two or more, such as a phone and a webcam, so the motion can be measured in 3D.'
+                : 'You have 1 camera on. Add a phone or a second webcam so the motion can be measured in 3D.'}
             </span>
             <span className="spacer" />
             <button

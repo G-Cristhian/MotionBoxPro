@@ -378,13 +378,10 @@
   padding: 0;
   font: inherit;
   font-weight: 700;
-  color: var(--purple);
+  /* the darker purple, as links use: --purple is 4.3:1 on the grey page and 4.4:1 on the shown row's tint (AA needs 4.5:1) */
+  color: var(--purple-strong);
   text-decoration: underline;
   cursor: pointer;
-}
-/* the row shown below: the darker purple keeps the button's text readable on the row's tint (4.4:1 before, AA needs 4.5) */
-.compare__row--current .compare__open {
-  color: var(--purple-strong);
 }
 .compare__scroll--loading th,
 .compare__scroll--loading td {
