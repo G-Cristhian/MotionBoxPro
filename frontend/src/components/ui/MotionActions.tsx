@@ -20,6 +20,8 @@ type Dialog = 'info' | 'rename' | 'add' | 'delete' | { error: string } | null
  * Remove from project (only when a project is picked, `projectId`) and Delete.
  * `onGone` runs once the motion has left the list being shown (deleted, or taken out of this project),
  * so the page can move focus somewhere that still exists.
+ * Items that open a dialog asking for more (information, a name, projects) end in "…" (the team's style guide);
+ * Delete does not, since its confirmation asks nothing more (Apple's rule for the ellipsis).
  */
 export function MotionActions({
   motion,
@@ -108,15 +110,15 @@ export function MotionActions({
             </button>
             <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('info'))}>
               <InfoIcon size={18} />
-              <span className="pop-menu__label">Motion information</span>
+              <span className="pop-menu__label">Motion information…</span>
             </button>
             <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('rename'))}>
               <PencilIcon />
-              <span className="pop-menu__label">Rename</span>
+              <span className="pop-menu__label">Rename…</span>
             </button>
             <button type="button" role="menuitem" className="pop-menu__item" onClick={() => pick(() => setDialog('add'))}>
               <LayersIcon />
-              <span className="pop-menu__label">Add to project</span>
+              <span className="pop-menu__label">Add to project…</span>
             </button>
             {inProject && (
               <button

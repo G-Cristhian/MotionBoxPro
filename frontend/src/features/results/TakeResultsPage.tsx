@@ -8,15 +8,23 @@ import { ApiError } from '@/lib/django'
 import {
   getMotion,
   getVersionResults,
-  POSE_LABEL,
-  SOURCE_LABEL,
+  versionLabel,
   type ApiMotion,
   type ApiVersionResults,
+  type ExportFormat,
 } from '@/lib/motions'
 import { createReplyGate, loadTake } from './loadTake'
 import { pollFailureIsFinal, viewState } from './resultsState'
 import type { MotionLoad } from './resultsState'
-import { VersionResults } from './VersionResults'
+import { VersionResults, type SideTab } from './VersionResults'
+import { CalibrationBadge } from './CameraList'
+import { cameraSpec, camerasByRecording } from './cameras'
+import { ExportIcon } from '@/components/ui/Icons'
+import { ExportPanel } from '@/features/motions/ExportPanel'
+import { EXPORT_FORMAT_ID } from '@/lib/motions'
+import { useFitToWindow } from '@/lib/useFitToWindow'
+import { RenderSettingsSummary } from '@/features/motions/RenderSettingsSummary'
+
 import '@/features/projects/projects.css'
 import './results.css'
 
@@ -167,15 +175,41 @@ export function TakeResultsPage() {
   const version = detail?.versions.find((v) => String(v.number) === numberParam) ?? null
   // keeps the project the motion was opened from, so its breadcrumb still leads back there (issue #260)
   const motionLink = motionId ? motionPath(motionId, searchParams.get('project')) : '/motions'
+  const cameraNames = (detail?.recordings ?? []).map((r) => `Cam ${r.camera_slot + 1}`)
+  const calibrationFor = camerasByRecording(results)
+
+  // the side panel's tab (tab mock-ups, 2026-11-30); the header's "Export take" opens Export with focus on the format
+  const [tab, setTab] = useState<SideTab>('overview')
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
+  // the two columns fill the window under the header, each scrolling inside itself (results.css, .fitcols)
+  const columnsRef = useRef<HTMLDivElement>(null)
+  useFitToWindow(columnsRef, state.kind === 'ready')
+
+  const openExport = () => {
+    setTab('export')
+    requestAnimationFrame(() => document.getElementById(EXPORT_FORMAT_ID)?.focus())
+  }
 
   return (
     <>
       <div className="ws__bar">
-        <Breadcrumbs items={resultsCrumbs(detail?.name ?? null, motionLink, numberParam ?? null)} />
+        {/* the motion it belongs to, then a divider and the version's results as the page's title */}
+        <Breadcrumbs items={resultsCrumbs(detail?.name ?? null, motionLink, numberParam ?? null)} titled />
+        <span className="spacer" />
+        {/* the version this page shows; other versions are picked on the motion page */}
+        {version && <span className="ws__version">{versionLabel(version)}</span>}
+        {state.kind === 'ready' && (
+          <button type="button" className="btn btn--primary btn--sm" onClick={openExport}>
+            <ExportIcon />
+            Export take
+          </button>
+        )}
       </div>
 
       <div className="results">
-        <h1 ref={title} className="results__title">
+        {/* the header names the take once it shows (tab mock-ups, 2026-11-30), so the heading is then for screen
+            readers and keyboard focus only; it stays visible above a message */}
+        <h1 ref={title} className={state.kind === 'ready' ? 'sr-only' : 'results__title'} tabIndex={-1}>
           {detail ? `${detail.name}: version ${numberParam} results` : 'Take results'}
         </h1>
 
@@ -260,7 +294,7 @@ export function TakeResultsPage() {
         )}
 
         {state.kind === 'ready' && motionId && (
-          <div className="results__layout">
+          <div className="results__layout fitcols" ref={columnsRef}>
             <VersionResults
               key={`${motionId}-${state.number}-${attempt}`}
               motionId={motionId}
@@ -271,34 +305,94 @@ export function TakeResultsPage() {
               retryingResults={retryingCameras}
               mainClassName="results__main"
               sideClassName="results__side"
-              sideTop={
-                <>
-                  <h2 className="eyebrow">Take</h2>
-                  <dl className="results__facts">
+              tab={tab}
+              onTabChange={setTab}
+              overviewTop={
+                <section className="tcard" aria-labelledby="take-facts-title">
+                  <h2 id="take-facts-title" className="tcard__title">
+                    Take
+                  </h2>
+                  <dl className="tcard__rows">
                     {version && (
-                      <>
+                      <div>
                         <dt>Version</dt>
-                        <dd>
-                          v{version.number} · {SOURCE_LABEL[version.source] ?? version.source}
-                          {version.source === 'pipeline' && POSE_LABEL[version.pose_model]
-                            ? ` · ${POSE_LABEL[version.pose_model]}`
-                            : ''}
-                        </dd>
-                      </>
+                        <dd>{versionLabel(version)}</dd>
+                      </div>
                     )}
                     {detail && (
-                      <>
+                      <div>
                         <dt>Cameras</dt>
                         <dd>{detail.recordings.length}</dd>
-                      </>
+                      </div>
                     )}
                   </dl>
+                </section>
+              }
+              overviewBottom={
+                <>
+                  {/* the settings it was made with; a rerun starts from the motion page, where renders are run */}
+                  {version && <RenderSettingsSummary version={version} cameraNames={cameraNames} />}
+                  <p className="results__back">
+                    <Link to={motionLink}>Back to the motion</Link>
+                  </p>
                 </>
               }
-              sideBottom={
-                <p className="results__back">
-                  <Link to={motionLink}>Back to the motion</Link>
-                </p>
+              // this page shows one finished version: its cameras and performer as they were, read only; they
+              // are changed, and new versions rendered, on the motion page
+              setup={
+                <>
+                  <section className="tcard" aria-labelledby="take-cameras-title">
+                    <h2 id="take-cameras-title" className="tcard__title">
+                      Cameras
+                    </h2>
+                    <div className="takelist">
+                      {(detail?.recordings ?? []).map((r, i) => (
+                        <div key={r.uuid} className="takelist__row takelist__row--order">
+                          <div className="takelist__text">
+                            <p className="takelist__name">
+                              <span className="ws__cam">Cam {r.camera_slot + 1}</span>{' '}
+                              <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                            </p>
+                            <p className="takelist__specs">
+                              {i === 0 && (detail?.recordings.length ?? 0) > 1 ? 'Reference · ' : ''}
+                              {cameraSpec(r)}
+                            </p>
+                          </div>
+                          <CalibrationBadge
+                            camera={calibrationFor.get(r.recording)}
+                            goodPx={results?.calibration_good_px ?? 3}
+                            versionNumber={state.number}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                  {version?.height_m != null && (
+                    <section className="tcard" aria-labelledby="take-performer-title">
+                      <h2 id="take-performer-title" className="tcard__title">
+                        Performer
+                      </h2>
+                      <p className="takelist__specs">{version.height_m.toFixed(2)} m tall in this version</p>
+                    </section>
+                  )}
+                  <p className="tcard results__muted">
+                    To change the cameras, the performer or the render settings, or to render a new version, go to{' '}
+                    <Link to={motionLink}>the motion page</Link>.
+                  </p>
+                </>
+              }
+              exportPanel={
+                detail ? (
+                  <ExportPanel
+                    key={version?.uuid ?? 'none'}
+                    motionUuid={motionId}
+                    motionName={detail.name}
+                    version={version}
+                    latestDone={[...detail.versions].reverse().find((v) => v.status === 'done') ?? null}
+                    format={exportFormat}
+                    onFormatChange={setExportFormat}
+                  />
+                ) : null
               }
             />
           </div>

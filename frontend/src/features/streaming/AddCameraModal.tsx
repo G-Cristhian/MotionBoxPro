@@ -283,7 +283,7 @@ export function AddCameraModal({
           <div className="stack" style={{ gap: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <p className="page-sub" style={{ margin: 0 }}>
-                Query the browser for all attached video devices. Select multiple cameras to capture simultaneously.
+                Find the webcams plugged into this computer. You can pick several to record at the same time.
               </p>
               <button
                 type="button"
@@ -428,8 +428,8 @@ export function AddCameraModal({
               >
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--muted)' }}>
                   {permissionGranted
-                    ? 'No browser video devices found. Make sure your webcams are plugged in.'
-                    : 'Click below to grant camera permissions and enumerate all connected webcams.'}
+                    ? 'No webcams found. Check that they are plugged in, then scan again.'
+                    : 'Allow camera access to see the webcams plugged into this computer.'}
                 </p>
                 <button
                   type="button"

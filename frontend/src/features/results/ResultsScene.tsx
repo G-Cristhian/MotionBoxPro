@@ -28,8 +28,6 @@ import { cameraColours, QUALITY_LOOK, qualityLook, sceneBackground, sideOf, SIDE
 import type { SceneTheme } from './appearance'
 import type { Marker } from './appearance'
 import { frameAt } from './playback'
-import { labelOrder, stackLabels } from './labelStack'
-import type { LabelBox } from './labelStack'
 import type { Playback } from './playback'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
@@ -104,7 +102,9 @@ export function ResultsScene({
       {motion && playback && (
         <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} theme={theme} />
       )}
-      {cameras && <CameraMarkers cameras={cameras} goodPx={calibrationGoodPx} theme={theme} />}
+      {cameras?.map((camera) => (
+        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} theme={theme} />
+      ))}
     </Canvas>
   )
 }
@@ -355,82 +355,8 @@ function Skeleton({
   )
 }
 
-/** A camera label on screen and the point in the scene it hangs from. */
-interface PlacedLabel {
-  el: HTMLDivElement
-  anchor: Vec3
-}
-
-/**
- * Every camera, with their labels kept apart: two cameras standing close drew their labels on top of each other,
- * so each frame the labels that would overlap are stacked, the lowest staying in place, and stacked labels keep
- * their places from frame to frame while they still overlap (labelStack.ts).
- */
-function CameraMarkers({ cameras, goodPx, theme }: { cameras: ViewCamera[]; goodPx: number; theme: SceneTheme }) {
-  const labels = useRef(new Map<number, PlacedLabel>())
-  const point = useMemo(() => new Vector3(), [])
-
-  // last frame's placing order, by camera number, so stacked labels keep their places (labelOrder)
-  const previousOrder = useRef<number[]>([])
-
-  useFrame(({ camera, size }) => {
-    const shown: { el: HTMLDivElement; box: LabelBox }[] = []
-    // camera order, so labels at the same height settle the same way every frame
-    for (const camIndex of [...labels.current.keys()].sort((a, b) => a - b)) {
-      const { el, anchor } = labels.current.get(camIndex)!
-      point.set(anchor[0], anchor[1], anchor[2]).project(camera)
-      // behind the viewer: the library hides it, so it takes no room
-      if (point.z > 1) continue
-      const width = el.offsetWidth
-      const height = el.offsetHeight
-      const x = ((point.x + 1) / 2) * size.width
-      const y = ((1 - point.y) / 2) * size.height
-      // the label is centred on its point, then raised by 60% of its height (.results__camlabel)
-      shown.push({ el, box: { left: x - width / 2, top: y - 1.1 * height, width, height, id: camIndex } })
-    }
-    const boxes = shown.map((s) => s.box)
-    const order = labelOrder(boxes, 4, previousOrder.current)
-    previousOrder.current = order.map((i) => boxes[i].id ?? i)
-    // a label stops at the top of the view rather than going off it
-    const up = stackLabels(boxes, 4, 0, order)
-    shown.forEach(({ el }, i) => {
-      const value = `${Math.round(up[i])}px`
-      // only touch the page when a label really moves
-      if (el.style.getPropertyValue('--stack-up') !== value) el.style.setProperty('--stack-up', value)
-    })
-  })
-
-  return (
-    <>
-      {cameras.map((camera) => (
-        <CameraMarker
-          key={camera.index}
-          camera={camera}
-          goodPx={goodPx}
-          theme={theme}
-          onLabel={(el, anchor) => {
-            if (el) labels.current.set(camera.index, { el, anchor })
-            else labels.current.delete(camera.index)
-          }}
-        />
-      ))}
-    </>
-  )
-}
-
 /** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
-function CameraMarker({
-  camera,
-  goodPx,
-  theme,
-  onLabel,
-}: {
-  camera: ViewCamera
-  goodPx: number
-  theme: SceneTheme
-  /** the label's element and the point it hangs from, so CameraMarkers can keep labels apart */
-  onLabel: (el: HTMLDivElement | null, anchor: Vec3) => void
-}) {
+function CameraMarker({ camera, goodPx, theme }: { camera: ViewCamera; goodPx: number; theme: SceneTheme }) {
   const colours = cameraColours(theme)
   const mark = cameraMark(camera)
   const check = mark === 'check'
@@ -464,21 +390,14 @@ function CameraMarker({
         <meshBasicMaterial color={check ? colours.check : colours.ok} />
       </mesh>
       <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+        {/* the camera's number in a small marker, orange when its calibration needs a check, dashed when its error
+            was never recorded (tab mock-ups, 2026-11-30); its name and verdict in words are in "Colours and cameras"
+            and beside it in the Setup tab */}
         <div
-          ref={(el) => onLabel(el, pyramid.upTick)}
-          className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}
+          className={`results__camnum${check ? ' results__camnum--check' : ''}${mark === 'unknown' ? ' results__camnum--unknown' : ''}`}
+          title={`${camera.label}: ${cameraNote(camera, goodPx)}`}
         >
-          {check && <span aria-hidden="true">⚠ </span>}
-          {/* on a phone only "Camera 1" shows; the camera list below has the rest */}
-          <span>
-            {camera.label.split(' · ')[0]}
-            {camera.label.includes(' · ') && (
-              <span className="results__camlabel-long"> · {camera.label.split(' · ').slice(1).join(' · ')}</span>
-            )}
-          </span>
-          {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
-          {/* never measured is not the same as good, so it says so */}
-          {mark === 'unknown' && <span className="results__camlabel-note">calibration error not recorded</span>}
+          {camera.index + 1}
         </div>
       </Html>
     </group>

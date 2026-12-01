@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { API_URL } from '@/lib/api'
-import { resolveLiveIngestWsUrl } from './streamingHelpers'
+import { cameraErrorText, resolveLiveIngestWsUrl } from './streamingHelpers'
 import './mobileCamera.css'
 
 export function MobileCameraPage() {
@@ -65,7 +65,11 @@ export function MobileCameraPage() {
       streamRef.current = stream
       if (videoRef.current) {
         videoRef.current.srcObject = stream
-        await videoRef.current.play()
+        // the camera is already open here, so a preview that will not play (an autoplay block) is not an access
+        // problem; it gets its own message, since frames are drawn from this video and would freeze
+        await videoRef.current.play().catch(() => {
+          throw new Error('The camera is on, but its picture did not start. Tap the screen, then try again.')
+        })
       }
       setHasCamera(true)
       setErrorMessage(null)
@@ -75,7 +79,7 @@ export function MobileCameraPage() {
     } catch (e) {
       setHasCamera(false)
       setStreaming(false)
-      setErrorMessage(e instanceof Error ? e.message : 'Could not access mobile camera')
+      setErrorMessage(cameraErrorText(e, 'The camera could not be opened. Try again.', 'phone'))
       setStatus('error')
     }
   }

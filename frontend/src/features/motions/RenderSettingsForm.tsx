@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import type { ReactNode } from 'react'
 import { POSE_LABEL, type ApiReusableCalibrations, type ApiVideoCheck } from '@/lib/motions'
 import {
   CLAP_LOUDNESS,
@@ -31,6 +32,7 @@ export function RenderSettingsForm({
   hasLens: lensFlags,
   calibrations,
   disabled = false,
+  before,
 }: {
   form: SettingsForm
   onChange: (form: SettingsForm) => void
@@ -44,6 +46,8 @@ export function RenderSettingsForm({
   /** the calibrations this motion can reuse (SPEC-wave2.md item 7); null while they load or could not be loaded */
   calibrations: ApiReusableCalibrations | null
   disabled?: boolean
+  /** at the top of the opened panel (the motion page's pose model, tab mock-ups 2026-11-30) */
+  before?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const id = useId()
@@ -70,6 +74,7 @@ export function RenderSettingsForm({
       </button>
       {open && (
         <div id={`${id}-panel`} className="rsettings__panel">
+          {before}
           <label className="field">
             <span className="field__label">Smoother</span>
             <select

@@ -45,10 +45,6 @@
   letter-spacing: 0;
   text-align: center;
 }
-/* the "Next:" note at the top of the left column, while a render is blocked */
-.ws__next {
-  padding: 16px 16px 0;
-}
 .ws__note {
   margin: 8px 0 0;
   color: var(--muted);

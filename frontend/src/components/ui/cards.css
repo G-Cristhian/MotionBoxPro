@@ -154,7 +154,7 @@
 .status-chip--queued,
 .status-chip--running {
   background: var(--blue-50);
-  color: var(--blue-strong);
+  color: var(--blue-text);
 }
 .status-chip--done {
   background: var(--green-50);

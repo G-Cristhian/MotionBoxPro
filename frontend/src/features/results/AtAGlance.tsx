@@ -38,12 +38,20 @@ export function AtAGlance({
       {glance ? (
         <dl ref={list} className="glance__list">
           {glanceRows(glance).map((row) => (
-            <div key={row.label} className={`glance__row${row.grade ? ` glance__row--${row.grade}` : ''}`}>
+            // label and value rows, as the tab mock-ups draw them (2026-11-30), with the grade as a tag; its rule is
+            // on hover over the row
+            <div
+              key={row.label}
+              className={`glance__row${row.grade ? ` glance__row--${row.grade}` : ''}`}
+              title={row.grade ? `${GRADE_WORD[row.grade]}: ${row.rule}` : undefined}
+            >
               <dt>{row.label}</dt>
               <dd>
-                <span className="mono">{row.value}</span>
+                <span className="glance__value">{row.value}</span>
+                {/* the grade as a small tag, the same shape as the Setup tab's calibration badges (option B, chosen
+                    2026-11-30); a word as well as a colour, with its rule on hover and for screen readers */}
                 {row.grade && (
-                  <span className="glance__grade" title={row.rule}>
+                  <span className={`glance__pill glance__pill--${row.grade}`}>
                     {GRADE_WORD[row.grade]}
                     <span className="sr-only"> ({row.rule})</span>
                   </span>

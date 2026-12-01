@@ -1,5 +1,7 @@
 import type { MutableRefObject } from 'react'
 import type { ViewControls } from './sceneSupport'
+import { GearIcon } from '@/components/ui/Icons'
+import { PopButton } from './PopButton'
 
 const TURN = Math.PI / 12 // 15 degrees
 
@@ -31,7 +33,22 @@ const ZoomOutIcon = () => (
  * Turn, zoom and reset buttons over the 3D view: a way to do what dragging and the wheel do with
  * single clicks or the keyboard (WCAG 2.2 success criterion 2.5.7, Dragging Movements).
  */
-export function ViewButtons({ controlsRef }: { controlsRef: MutableRefObject<ViewControls | null> }) {
+export function ViewButtons({
+  controlsRef,
+  viewer,
+}: {
+  controlsRef: MutableRefObject<ViewControls | null>
+  /**
+   * The gear's viewer settings (tab mock-ups, 2026-11-30): "Freeze the 3D viewport until I press play" (the site
+   * setting, also on the Settings page) and whether the cameras are drawn. Left out, there is no gear.
+   */
+  viewer?: {
+    freeze: boolean
+    onFreeze: (freeze: boolean) => void
+    showCameras: boolean
+    onShowCameras: (show: boolean) => void
+  }
+}) {
   const run = (action: (c: ViewControls) => void) => () => {
     if (controlsRef.current) action(controlsRef.current)
   }
@@ -53,6 +70,18 @@ export function ViewButtons({ controlsRef }: { controlsRef: MutableRefObject<Vie
       <button type="button" className="results__vbtn results__vbtn--text" onClick={run((c) => c.reset())}>
         Reset view
       </button>
+      {viewer && (
+        <PopButton label="Viewer settings" icon={<GearIcon size={18} />} className="results__vbtn" panelClassName="results__viewset">
+          <label className="check">
+            <input type="checkbox" checked={viewer.freeze} onChange={(e) => viewer.onFreeze(e.target.checked)} />
+            Freeze the 3D viewport until I press play
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={viewer.showCameras} onChange={(e) => viewer.onShowCameras(e.target.checked)} />
+            Show the cameras in the 3D view
+          </label>
+        </PopButton>
+      )}
     </div>
   )
 }

@@ -36,5 +36,10 @@ class SyncSoundTests(TestCase):
         # the file has half a second of silence before the sweep
         self.assertAlmostEqual(start, 1.5, delta=0.01)
 
-    def test_only_a_logged_in_user_gets_it(self):
-        self.assertIn(APIClient().get(reverse("sync_sound")).status_code, (401, 403))
+    def test_a_helpers_phone_without_an_account_can_play_the_sync_sound(self):
+        # issue #259: a spare phone used as the speaker is not signed in, and the sound is the same for everyone
+        response = APIClient().get(reverse("sync_sound"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "audio/wav")
+        with wave.open(io.BytesIO(response.content)) as w:
+            self.assertGreater(w.getnframes(), 0)

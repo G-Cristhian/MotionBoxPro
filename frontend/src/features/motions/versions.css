@@ -2,20 +2,32 @@
 .version {
   position: relative;
 }
+/* a select-like box with a chevron (tab mock-ups, 2026-11-30) */
 .version__link {
-  padding: 8px 14px;
-  border: 1.5px dashed var(--muted-2);
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
+.version__link > svg {
+  color: var(--ink-2);
+}
 .version__link:hover {
-  color: var(--ink);
   border-color: var(--muted);
+}
+.version__link:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
 }
 .version__menu {
   position: absolute;
