@@ -10,7 +10,6 @@ import {
   deleteVersion,
   getMotion,
   getVersionResults,
-  MOTION_STATUS_LABEL,
   listReusableCalibrations,
   setCameraOrder,
   POSE_LABEL,
@@ -580,15 +579,18 @@ export function MotionPage() {
 
   const crumb = crumbProject(detail.projects, fromProject)
   // what the motion still needs before Start rendering works, said once at the top of the left column
-  const nextStep = nextStepText(renderBlockers(detail.recordings.length, renderHeight !== null, detail.performer?.full_name ?? null))
+  const nextStep = nextStepText(
+    renderBlockers(detail.recordings.length, renderHeight !== null, detail.performer?.full_name ?? null, locked),
+  )
 
   return (
     <>
       <div className="ws__bar">
         {/* the project it was opened from, else the first it is in, or none (issue #260) */}
         <Breadcrumbs items={motionCrumbs(detail.name, crumb)} />
-        {/* the same status chip as the motion's card on the Motions page, beside its name */}
-        <StatusChip status={detail.status} />
+        {/* the same status chip as the motion's card on the Motions page, beside its name; hidden while the server
+            is lost, since the status may be out of date (the left column says the connection is lost) */}
+        {!lost && <StatusChip status={detail.status} />}
         <span className="spacer" />
         <VersionPicker
           versions={versions}
@@ -631,10 +633,8 @@ export function MotionPage() {
             <h2 className="eyebrow ws__heading">
               Cameras <span className="ws__count">{detail.recording_count}</span>
             </h2>
+            {/* the status itself is the chip beside the motion's name */}
             {lost && <p className="ws__note">Lost connection with the server.</p>}
-            {!lost && detail.status !== 'draft' && (
-              <p className="ws__note">{MOTION_STATUS_LABEL[detail.status] ?? detail.status}</p>
-            )}
             <div className="takelist">
               {detail.recordings.map((r, i) => (
                 <div key={r.uuid} className="takelist__row takelist__row--order">

@@ -4,11 +4,19 @@
 /**
  * The steps left before Start rendering can work, in plain words and in the order to do them: at least two
  * cameras, then a height. Empty when nothing is missing. A performer without a height needs only the height
- * (scan 2, F3).
+ * (scan 2, F3). A `locked` motion (it has versions) cannot take more cameras until its versions are deleted, so
+ * that comes first.
  */
-export function renderBlockers(recordingCount: number, hasHeight: boolean, performerName: string | null): string[] {
+export function renderBlockers(
+  recordingCount: number,
+  hasHeight: boolean,
+  performerName: string | null,
+  locked = false,
+): string[] {
   const steps: string[] = []
-  if (recordingCount < 2) steps.push('add at least 2 recordings')
+  if (recordingCount < 2) {
+    steps.push(locked ? 'delete its versions to change its cameras, add at least 2 recordings' : 'add at least 2 recordings')
+  }
   if (!hasHeight) steps.push(performerName ? `add a height for ${performerName}` : 'set the performer (or a height)')
   return steps
 }

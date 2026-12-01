@@ -28,7 +28,8 @@ import { cameraColours, QUALITY_LOOK, qualityLook, sceneBackground, sideOf, SIDE
 import type { SceneTheme } from './appearance'
 import type { Marker } from './appearance'
 import { frameAt } from './playback'
-import { stackLabels } from './labelStack'
+import { labelOrder, stackLabels } from './labelStack'
+import type { LabelBox } from './labelStack'
 import type { Playback } from './playback'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
@@ -362,14 +363,18 @@ interface PlacedLabel {
 
 /**
  * Every camera, with their labels kept apart: two cameras standing close drew their labels on top of each other,
- * so each frame the labels that would overlap are stacked, the lowest staying in place (labelStack.ts).
+ * so each frame the labels that would overlap are stacked, the lowest staying in place, and stacked labels keep
+ * their places from frame to frame while they still overlap (labelStack.ts).
  */
 function CameraMarkers({ cameras, goodPx, theme }: { cameras: ViewCamera[]; goodPx: number; theme: SceneTheme }) {
   const labels = useRef(new Map<number, PlacedLabel>())
   const point = useMemo(() => new Vector3(), [])
 
+  // last frame's placing order, by camera number, so stacked labels keep their places (labelOrder)
+  const previousOrder = useRef<number[]>([])
+
   useFrame(({ camera, size }) => {
-    const shown: { el: HTMLDivElement; box: { left: number; top: number; width: number; height: number } }[] = []
+    const shown: { el: HTMLDivElement; box: LabelBox }[] = []
     // camera order, so labels at the same height settle the same way every frame
     for (const camIndex of [...labels.current.keys()].sort((a, b) => a - b)) {
       const { el, anchor } = labels.current.get(camIndex)!
@@ -381,14 +386,13 @@ function CameraMarkers({ cameras, goodPx, theme }: { cameras: ViewCamera[]; good
       const x = ((point.x + 1) / 2) * size.width
       const y = ((1 - point.y) / 2) * size.height
       // the label is centred on its point, then raised by 60% of its height (.results__camlabel)
-      shown.push({ el, box: { left: x - width / 2, top: y - 1.1 * height, width, height } })
+      shown.push({ el, box: { left: x - width / 2, top: y - 1.1 * height, width, height, id: camIndex } })
     }
+    const boxes = shown.map((s) => s.box)
+    const order = labelOrder(boxes, 4, previousOrder.current)
+    previousOrder.current = order.map((i) => boxes[i].id ?? i)
     // a label stops at the top of the view rather than going off it
-    const up = stackLabels(
-      shown.map((s) => s.box),
-      4,
-      0,
-    )
+    const up = stackLabels(boxes, 4, 0, order)
     shown.forEach(({ el }, i) => {
       const value = `${Math.round(up[i])}px`
       // only touch the page when a label really moves
