@@ -314,6 +314,8 @@ export function VersionResults({
     [quality, cameraLabelMap],
   )
   const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  // counts every pick, so picking the same camera again still shows it when another camera is enlarged
+  const [pickCount, setPickCount] = useState(0)
   // the page keeps this view mounted for the whole motion (one scene, scan 1 F4), so a different version
   // starts with nothing picked, as a fresh view would
   const [shownNumber, setShownNumber] = useState(number)
@@ -329,6 +331,7 @@ export function VersionResults({
     if (quality.kind !== 'ready') return
     jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
     setPickedCamera(mark.camera)
+    setPickCount((n) => n + 1)
     if (mark.camera) {
       // a stretch that names a camera opens the Cameras tab on that camera's view. The row pressed is now hidden,
       // so focus goes to the tab's panel, read from the top, and the camera's view is scrolled into sight
@@ -593,6 +596,7 @@ export function VersionResults({
                           retryingResults={retryingResults}
                           playback={skeleton.playback}
                           picked={pickedCamera}
+                          pickCount={pickCount}
                         />
                       ) : null,
                   },

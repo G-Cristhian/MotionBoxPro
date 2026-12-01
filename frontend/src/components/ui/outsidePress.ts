@@ -45,6 +45,8 @@ export function useOutsideClick(
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || !escapeTo) return
+      // this Escape is used: a page-wide Escape (Big view) leaves it alone
+      e.preventDefault()
       latest.current()
       escapeTo.current?.focus()
     }

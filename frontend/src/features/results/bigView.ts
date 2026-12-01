@@ -12,7 +12,13 @@ import type { RefObject } from 'react'
  * so its button can never be left behind out of reach.
  */
 export function useBigView(target: RefObject<HTMLElement | null>, available: boolean) {
-  const [big, setBig] = useState(false)
+  const [big, setBigState] = useState(false)
+  // the same, for a full-screen request that answers after a second click turned Big view off again (scan item 3)
+  const bigNow = useRef(false)
+  const setBig = useCallback((on: boolean) => {
+    bigNow.current = on
+    setBigState(on)
+  }, [])
   // the column went full screen this time (as opposed to the in-page layout)
   const wasFullscreen = useRef(false)
 
@@ -28,7 +34,7 @@ export function useBigView(target: RefObject<HTMLElement | null>, available: boo
     }
     wasFullscreen.current = false
     setBig(false)
-  }, [target])
+  }, [target, setBig])
 
   const toggle = useCallback(() => {
     if (big) {
@@ -40,6 +46,11 @@ export function useBigView(target: RefObject<HTMLElement | null>, available: boo
     if (!el || typeof el.requestFullscreen !== 'function') return
     el.requestFullscreen({ navigationUI: 'hide' }).then(
       () => {
+        // turned off while the browser was still going full screen (a quick double click): give the screen back
+        if (!bigNow.current) {
+          void document.exitFullscreen().catch(() => {})
+          return
+        }
         wasFullscreen.current = true
       },
       // refused (a browser setting, an iframe without permission): keep the in-page layout
@@ -47,7 +58,7 @@ export function useBigView(target: RefObject<HTMLElement | null>, available: boo
         wasFullscreen.current = false
       },
     )
-  }, [big, leave, target])
+  }, [big, leave, target, setBig])
 
   // the browser left full screen (its Escape, F11, another window): Big view ends with it
   useEffect(() => {
@@ -59,28 +70,41 @@ export function useBigView(target: RefObject<HTMLElement | null>, available: boo
     }
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [target])
+  }, [target, setBig])
 
   // in-page Big view: Escape leaves it, unless something else used that Escape (a menu, a dialog, a text field)
   useEffect(() => {
     if (!big) return
+    let timer: ReturnType<typeof setTimeout> | undefined
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      // only one that is showing: the site's phone menu sheet, for one, stays on the page with visibility: hidden
+      // only one that is showing: the site's phone menu sheet, for one, stays on the page with visibility: hidden.
+      // Read now, before this same Escape closes it
       const open = document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]')
+      const popupShowing = [...open].some(showing)
       const t = e.target as HTMLElement | null
-      const leaves = escapeLeavesBigView({
-        key: e.key,
-        defaultPrevented: e.defaultPrevented,
-        fullscreen: document.fullscreenElement !== null,
-        popupShowing: [...open].some(showing),
-        targetTag: t?.tagName ?? '',
-        targetEditable: t?.isContentEditable ?? false,
-      })
-      if (leaves) leave()
+      const fullscreen = document.fullscreenElement !== null
+      // decided once every other listener has seen this Escape, so one that used it (a camera's point read-out,
+      // a popover) has marked it with preventDefault whatever order the listeners were added in (scan item 4)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const leaves = escapeLeavesBigView({
+          key: e.key,
+          defaultPrevented: e.defaultPrevented,
+          fullscreen,
+          popupShowing,
+          targetTag: t?.tagName ?? '',
+          targetType: t instanceof HTMLInputElement ? t.type : '',
+          targetEditable: t?.isContentEditable ?? false,
+        })
+        if (leaves) leave()
+      }, 0)
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [big, leave])
 
   // no quality card any more (a rerun started, the version went away): leave Big view
@@ -117,11 +141,20 @@ export function escapeLeavesBigView(press: {
   fullscreen: boolean
   popupShowing: boolean
   targetTag: string
+  /** an input's type ('' otherwise): a time bar (range) or a checkbox does not keep Escape, a text box does */
+  targetType?: string
   targetEditable: boolean
 }): boolean {
   if (press.key !== 'Escape' || press.defaultPrevented || press.fullscreen || press.popupShowing) return false
-  return !press.targetEditable && !['INPUT', 'TEXTAREA', 'SELECT'].includes(press.targetTag.toUpperCase())
+  if (press.targetEditable) return false
+  const tag = press.targetTag.toUpperCase()
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return false
+  if (tag === 'INPUT') return NOT_TEXT_INPUTS.includes((press.targetType ?? '').toLowerCase())
+  return true
 }
+
+/** inputs that take no typing, so Escape is free for Big view */
+const NOT_TEXT_INPUTS = ['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']
 
 /** The camera shown alone (Enlarge), or null for all of them: one no longer in the file shows them all again. */
 export function cameraShownAlone(cameraIds: readonly string[], enlarged: string | null): string | null {
@@ -131,4 +164,9 @@ export function cameraShownAlone(cameraIds: readonly string[], enlarged: string 
 /** Enlarge on a camera: the same camera again goes back to all of them; another camera takes its place. */
 export function nextEnlarged(current: string | null, pressed: string): string | null {
   return current === pressed ? null : pressed
+}
+
+/** A flagged stretch picked a camera: an enlarged other camera gives way, so the picked one shows (scan item 2). */
+export function enlargedAfterPick(enlarged: string | null, picked: string | null): string | null {
+  return picked !== null && enlarged !== null && enlarged !== picked ? null : enlarged
 }

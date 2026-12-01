@@ -148,7 +148,6 @@ export function QualityTimeline({
             <button
               type="button"
               className={big ? 'btn btn--primary btn--sm' : 'btn btn--ghost btn--sm'}
-              aria-pressed={big}
               title={big ? 'Back to the normal page (Escape)' : 'Fill the screen with this card and the camera views'}
               onClick={onToggleBig}
             >

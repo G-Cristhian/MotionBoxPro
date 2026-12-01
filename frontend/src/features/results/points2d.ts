@@ -176,3 +176,21 @@ export function syncAction(s: {
   const rate = Math.abs(gap) <= halfFrame ? 1 : Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + gap * RATE_GAIN))
   return Math.abs(rate - s.rate) < 0.01 ? { kind: 'none' } : { kind: 'rate', rate }
 }
+
+/**
+ * Whether to send a camera's video to the moment syncAction asked for, and what to remember as the last one sent.
+ * Never past the video's end (an ended video restarts from 0 on play), and a paused video is not sent to the
+ * moment it was just sent to again (a browser may report a time a little off the one asked for). That memory
+ * lasts only while the player stays paused: once it plays, the video moves on, so the same moment asked for again
+ * later is a new jump (Big view scan, 2026-11-30, item 1: the videos stayed seconds behind after a repeated jump).
+ */
+export function seekToSend(
+  action: SyncAction,
+  s: { playing: boolean; lastSeek: number | null; end: number },
+): { send: number | null; lastSeek: number | null } {
+  const last = s.playing ? null : s.lastSeek
+  if (action.kind === 'seek' && action.time < s.end && !(!s.playing && last === action.time)) {
+    return { send: action.time, lastSeek: action.time }
+  }
+  return { send: null, lastSeek: last }
+}

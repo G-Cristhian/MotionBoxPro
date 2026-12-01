@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { cameraShownAlone, nextEnlarged } from './bigView'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { cameraShownAlone, enlargedAfterPick, nextEnlarged } from './bigView'
 import type { MouseEvent } from 'react'
 import { ApiError } from '@/lib/django'
 import { getVersionPoints2d, type ApiVersionResults } from '@/lib/motions'
@@ -9,7 +9,7 @@ import { QUALITY_LOOK } from './appearance'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
 import {
-  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointsAt, pointText, SURE, syncAction, videoTime,
+  checkPoints2dFile, containFit, jointLabel, nearestPoint, pointsAt, pointText, SURE, seekToSend, syncAction, videoTime,
 } from './points2d'
 import { clockText } from './Transport'
 import type { CameraPoints, DrawnPoint, Points2dFile } from './points2d'
@@ -44,6 +44,7 @@ export function CameraTiles({
   retryingResults = false,
   playback,
   picked = null,
+  pickCount = 0,
 }: {
   motionId: string
   number: number
@@ -56,6 +57,8 @@ export function CameraTiles({
   playback: Playback
   /** the camera a timeline mark picked (SPEC-wave2.md item 9), outlined; null for none */
   picked?: string | null
+  /** goes up on every pick, also of the same camera again */
+  pickCount?: number
 }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -65,6 +68,11 @@ export function CameraTiles({
   const [retrying, setRetrying] = useState(false)
   // the camera shown alone at full width (Enlarge), or null for all of them side by side
   const [enlarged, setEnlarged] = useState<string | null>(null)
+  // a flagged stretch that names a camera shows that camera: if another one is enlarged, all of them come back
+  // (scan item 2). A layout effect, so the camera is showing before the page scrolls to it in the next frame
+  useLayoutEffect(() => {
+    setEnlarged((id) => enlargedAfterPick(id, picked))
+  }, [picked, pickCount])
   const keep = useRef(false)
   const retryFocus = useRetryFocus()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -320,6 +328,8 @@ function CameraTile({
       if (v && !videoProblem && v.readyState >= 1) {
         if (!visible.current) {
           if (!v.paused) v.pause()
+          // a hidden or off-screen video does not follow the player, so its last jump no longer holds (scan item 1)
+          if (state.playing) lastSeek.current = null
         } else {
           const action = syncAction({
             playing: state.playing,
@@ -330,13 +340,10 @@ function CameraTile({
             seekDelay: seekDelay.current,
             rate: v.playbackRate,
           })
-          // never past the video's end (an ended video restarts from 0 on play), and a paused video is not sent
-          // to the moment it was just sent to again (a browser may report a time a little off the one asked for)
           const end = Number.isFinite(v.duration) ? v.duration - 0.05 : Infinity
-          if (action.kind === 'seek' && action.time < end && !(!state.playing && lastSeek.current === action.time)) {
-            lastSeek.current = action.time
-            v.currentTime = action.time
-          }
+          const seek = seekToSend(action, { playing: state.playing, lastSeek: lastSeek.current, end })
+          lastSeek.current = seek.lastSeek
+          if (seek.send !== null) v.currentTime = seek.send
           if (action.kind === 'rate') v.playbackRate = action.rate
           if (state.playing && v.paused && !v.ended) void v.play().catch(() => undefined)
           if (!state.playing && !v.paused) v.pause()
@@ -415,6 +422,8 @@ function CameraTile({
     if (!hover) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // this Escape is used: Big view stays (bigView.ts)
+        e.preventDefault()
         pointer.current = null
         setHover(null)
       }
@@ -458,21 +467,21 @@ function CameraTile({
       id={`ctile-${camera.id}`}
       hidden={hidden}
     >
-      <div className="ctile__top">
-        <figcaption className="ctile__name">
-          {title}
-          {picked && <span className="ctile__picked"> · picked from the timeline</span>}
-        </figcaption>
-        {onEnlarge && (
-          <button type="button" className="btn btn--ghost btn--sm ctile__enlarge" aria-pressed={enlarged} onClick={onEnlarge}>
-            {enlarged ? 'Show all cameras' : 'Enlarge'}
-          </button>
-        )}
-      </div>
+      {/* the caption stays the figure's first child (its name); the button sits beside it by CSS grid */}
+      <figcaption className="ctile__name">
+        {title}
+        {picked && <span className="ctile__picked"> · picked from the timeline</span>}
+      </figcaption>
+      {onEnlarge && (
+        <button type="button" className="btn btn--ghost btn--sm ctile__enlarge" onClick={onEnlarge}>
+          {enlarged ? 'Show all cameras' : 'Enlarge'}
+        </button>
+      )}
       <div
         className={onEnlarge ? 'ctile__screen ctile__screen--zoom' : 'ctile__screen'}
         ref={box}
-        style={{ aspectRatio: `${camera.width} / ${camera.height}` }}
+        // --ctile-ar lets Big view size the box from the window's height and the card's width (scan item 5)
+        style={{ aspectRatio: `${camera.width} / ${camera.height}`, ['--ctile-ar' as string]: camera.width / camera.height }}
         // a pointer shortcut for the Enlarge button above it
         onClick={onEnlarge}
         onMouseMove={onMove}
