@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { motionPath } from '@/features/motions/crumbs'
+import { motionPath, resultsCrumbs } from '@/features/motions/crumbs'
+import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
 import { AlertIcon } from '@/components/ui/Icons'
 import { ApiError } from '@/lib/django'
 import {
@@ -192,17 +193,8 @@ export function TakeResultsPage() {
   return (
     <>
       <div className="ws__bar">
-        <nav className="ws__crumbs" aria-label="Breadcrumb">
-          <Link to="/motions">Motions</Link>
-          <span className="results__sep" aria-hidden="true">
-            /
-          </span>
-          {detail ? <Link to={motionLink}>{detail.name}</Link> : <span>Motion</span>}
-          <span className="ws__crumbdiv" aria-hidden="true" />
-          <b className="ws__crumbtitle" aria-current="page">
-            {numberParam ? `Version ${numberParam} results` : 'Results'}
-          </b>
-        </nav>
+        {/* the motion it belongs to, then a divider and the version's results as the page's title */}
+        <Breadcrumbs items={resultsCrumbs(detail?.name ?? null, motionLink, numberParam ?? null)} titled />
         <span className="spacer" />
         {/* the version this page shows; other versions are picked on the motion page */}
         {version && <span className="ws__version">{versionLabel(version)}</span>}

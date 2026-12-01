@@ -6,9 +6,6 @@
   max-width: 1500px;
   margin: 0 auto;
 }
-.results__sep {
-  color: var(--muted-2);
-}
 .results__title {
   font-size: calc(22px * var(--font-scale));
   font-weight: 800;
@@ -997,33 +994,7 @@
 }
 
 /* ---------- header: crumbs | title, version, ⋮, Export take ---------- */
-.ws__crumbs a {
-  color: var(--purple);
-  text-decoration: none;
-}
-.ws__crumbs a:hover {
-  text-decoration: underline;
-}
-.ws__crumbdiv {
-  width: 1px;
-  height: 22px;
-  margin: 0 6px;
-  background: var(--line-card);
-}
-.ws__crumbtitle {
-  color: var(--ink);
-  font-size: calc(18px * var(--font-scale));
-  font-weight: 800;
-}
-/* phone width: the title on its own line under the crumbs, no divider left at a line's end */
-@media (max-width: 720px) {
-  .ws__crumbdiv {
-    display: none;
-  }
-  .ws__crumbtitle {
-    flex-basis: 100%;
-  }
-}
+/* the crumbs and the title are the shared breadcrumb (components/ui/Breadcrumbs.tsx, .crumbs in global.css) */
 .ws__iconbtn {
   display: inline-flex;
   align-items: center;

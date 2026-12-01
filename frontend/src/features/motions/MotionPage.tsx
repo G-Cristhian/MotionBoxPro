@@ -10,7 +10,6 @@ import {
   deleteVersion,
   getMotion,
   getVersionResults,
-  MOTION_STATUS_LABEL,
   listReusableCalibrations,
   setCameraOrder,
   POSE_LABEL,
@@ -44,10 +43,13 @@ import { RenderProgress } from './RenderProgress'
 import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults, type SideTab } from '@/features/results/VersionResults'
-import { crumbProject } from './crumbs'
+import { crumbProject, motionCrumbs } from './crumbs'
+import { nextStepText, renderBlockers } from './nextStep'
+import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
+import { StatusChip } from '@/components/ui/MotionCard'
 import { CalibrationBadge } from '@/features/results/CameraList'
 import { cameraSpec, camerasByRecording } from '@/features/results/cameras'
-import { ExportIcon } from '@/components/ui/Icons'
+import { ExportIcon, InfoIcon } from '@/components/ui/Icons'
 import { EXPORT_FORMAT_ID } from '@/lib/motions'
 import { MotionPageMenu } from './MotionPageMenu'
 import { useFitToWindow } from '@/lib/useFitToWindow'
@@ -421,7 +423,8 @@ export function MotionPage() {
     setTab('setup')
     requestAnimationFrame(() => {
       const panel = document.getElementById('processing')
-      panel?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      // when rendering is blocked, the Next note at the top of the tab says why, so it is what comes into view
+      ;(document.getElementById('setup-next') ?? panel)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       // the pose model when "More settings" is open, otherwise its button
       panel?.querySelector<HTMLElement>('select, .rsettings__toggle')?.focus({ preventScroll: true })
     })
@@ -613,6 +616,10 @@ export function MotionPage() {
 
 
   const crumb = crumbProject(detail.projects, fromProject)
+  // what the motion still needs before Start rendering works, said once at the top of the Setup tab
+  const nextStep = nextStepText(
+    renderBlockers(detail.recordings.length, renderHeight !== null, detail.performer?.full_name ?? null, locked),
+  )
 
   // each camera's calibration error in the shown version, by recording: the results name cameras by their video
   const calibrationFor = camerasByRecording(results)
@@ -630,15 +637,22 @@ export function MotionPage() {
     current !== null && renderHeight !== null && current.height_m !== null && Math.abs(renderHeight.height_m - current.height_m) > 0.005
   const setupPanel = (
     <>
+      {/* what the motion still needs before Start rendering works: the only place it is said, so a screen reader
+          hears it once; the button stays disabled until it is done */}
+      {nextStep && (
+        <p className="note setup__next" id="setup-next">
+          <InfoIcon />
+          <span>
+            <b>Next:</b> {nextStep}
+          </span>
+        </p>
+      )}
       <section className="tcard" aria-labelledby="setup-cameras">
         <h2 id="setup-cameras" className="tcard__title">
           Cameras
         </h2>
+        {/* the status itself is the chip beside the motion's name in the header */}
         {lost && <p className="ws__note">Lost connection with the server.</p>}
-        {/* a render waiting, running, failed or cancelled; a finished one needs no line */}
-        {!lost && detail.status !== 'draft' && detail.status !== 'done' && (
-          <p className="ws__note">{MOTION_STATUS_LABEL[detail.status] ?? detail.status}</p>
-        )}
         <div className="setup__cams">
           {detail.recordings.map((r, i) => (
             <div key={r.uuid} className="setup__cam">
@@ -831,14 +845,20 @@ export function MotionPage() {
         )}
       </section>
 
-      <button type="button" className="btn btn--primary btn--block setup__start" disabled={!canRender || !settingsCheck.ok} onClick={onStartRendering}>
+      {/* the reason it is disabled is the Next note at the top of this tab: read with the button, and pointed to here,
+          since the tab scrolls and the note can be out of view (scan of the page details change, F1) */}
+      <button
+        type="button"
+        className="btn btn--primary btn--block setup__start"
+        disabled={!canRender || !settingsCheck.ok}
+        aria-describedby={nextStep ? 'setup-next' : undefined}
+        onClick={onStartRendering}
+      >
         {rendering ? 'Starting…' : 'Start rendering'}
       </button>
-      {detail.recordings.length < 2 && <p className="ws__note">Add at least 2 recordings to render.</p>}
-      {renderHeight === null && (
-        <p className="ws__note">
-          {/* a performer without a height needs only the height (scan 2, F3) */}
-          {detail.performer ? `Add a height for ${detail.performer.full_name} to render.` : 'Set the performer (or a height) to render.'}
+      {nextStep && (
+        <p className="ws__note" aria-hidden="true">
+          Not ready yet: see Next at the top of this tab.
         </p>
       )}
       {busy && (
@@ -870,25 +890,12 @@ export function MotionPage() {
   return (
     <>
       <div className="ws__bar">
-        <nav className="ws__crumbs" aria-label="Breadcrumb">
-          {/* the project it was opened from, else the first it is in, or none (issue #260) */}
-          {crumb ? (
-            <>
-              <Link to="/motions">Motions</Link>
-              <span style={{ color: 'var(--muted-2)' }}>/</span>
-              <Link to={`/projects/${crumb.uuid}`}>{crumb.name}</Link>
-            </>
-          ) : (
-            <>
-              <Link to="/motions">Motions</Link>
-            </>
-          )}
-          {/* a divider, then the motion's name as the page's title (tab mock-ups, 2026-11-30) */}
-          <span className="ws__crumbdiv" aria-hidden="true" />
-          <b className="ws__crumbtitle" aria-current="page">
-            {detail.name}
-          </b>
-        </nav>
+        {/* the project it was opened from, else the first it is in, or none (issue #260); then a divider and the
+            motion's name as the page's title (tab mock-ups, 2026-11-30) */}
+        <Breadcrumbs items={motionCrumbs(detail.name, crumb)} titled />
+        {/* the same status chip as the motion's card on the Motions page, beside its name; hidden while the server
+            is lost, since the status may be out of date (the Setup tab and the player say the connection is lost) */}
+        {!lost && <StatusChip status={detail.status} />}
         <span className="spacer" />
         <VersionPicker
           versions={versions}

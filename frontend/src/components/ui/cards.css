@@ -229,30 +229,53 @@
   color: var(--purple);
 }
 
-/* a recording card with its "…" menu (RecordingCard `actions`): the button sits right of the name, under the frame */
+/* a recording card with its "…" menu (RecordingCard `actions`): the button sits right of the name, under the frame,
+   inside the card's white body, and lifts with the card */
 .rcard-holder {
   position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.rcard-holder > .rcard {
+  flex: 1;
 }
 .rcard-holder:has(.mactions__list) {
   z-index: 5;
 }
 .rcard-holder .rcard__name {
-  padding-right: 40px;
+  padding-right: 52px;
 }
 .rcard__actions {
   position: absolute;
-  top: 172px;
-  right: -4px;
+  top: 175px;
+  right: 8px;
+  transition: transform 0.18s ease;
 }
 
-/* ---- recording card: a video frame with a play button ---- */
+/* ---- recording card: the motion card's white body (.mcard) with the video frame on top ---- */
 .rcard {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
   color: inherit;
   text-align: left;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
-.rcard:hover {
+/* the whole card lifts on hover, so its name and tags need no underline as well (as on .mcard) */
+.rcard-holder a.rcard:hover {
   text-decoration: none;
+}
+/* the whole card lifts on hover, as a motion card does; the "…" button beside it goes up with it */
+.rcard:hover,
+.rcard-holder:hover .rcard {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+.rcard-holder:hover .rcard__actions {
+  transform: translateY(-3px);
 }
 .rcard__frame {
   position: relative;
@@ -262,10 +285,10 @@
   border-radius: var(--r-md);
   background: linear-gradient(135deg, #1d1d28, #0b0b12);
   overflow: hidden;
-  transition: transform 0.18s ease;
 }
-.rcard:hover .rcard__frame {
-  transform: translateY(-3px);
+/* on the card the frame fills the top, inside the border; the motion picker's frames keep their own corners */
+.rcard .rcard__frame {
+  border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0;
 }
 .rcard__play {
   position: relative;
@@ -307,13 +330,21 @@
   font-weight: 600;
 }
 .rcard__name {
-  margin-top: 12px;
+  margin: 0;
+  padding: 12px 16px 0;
   font-weight: 700;
   font-size: calc(16px * var(--font-scale));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .rcard__project {
   color: var(--muted);
   font-size: calc(13.5px * var(--font-scale));
+}
+/* the motion tags (or "Not in a motion yet") under the name, inside the card's padding */
+.rcard > .tags,
+.rcard > .rcard__project {
+  margin: 6px 16px 14px;
 }
 
 
@@ -330,21 +361,20 @@
   overflow-wrap: anywhere;
 }
 
-/* Select mode on the Recordings page: a card is a toggle */
+/* Select mode on the Recordings page: a card is a toggle, with the same white body; a picked card gets a purple
+   ring as well as the check on its frame */
 .rcard--select {
   width: 100%;
-  border: 0;
   padding: 0;
-  background: transparent;
   font: inherit;
   cursor: pointer;
+  justify-content: flex-start;
+  align-items: stretch;
 }
-.rcard--select .rcard__frame {
-  outline: 3px solid transparent;
-  outline-offset: 2px;
-}
-.rcard--on .rcard__frame {
-  outline-color: var(--purple);
+.rcard--on,
+.rcard--on:hover {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 2px var(--purple), var(--shadow-sm);
 }
 .rcard--select:focus-visible {
   outline: 2px solid var(--purple);
