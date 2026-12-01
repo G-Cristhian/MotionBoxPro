@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Tabs } from 'radix-ui'
+import { useScrollFade } from '@/lib/scrollFade'
 import './KeptTabs.css'
 
 export interface KeptTab {
@@ -29,9 +30,13 @@ export function KeptTabs({
   className?: string
   listClassName?: string
 }) {
+  // a row too wide for its box (a narrow phone, the largest text size) scrolls sideways; the right edge fades while
+  // more tabs are hidden there (motion page review, 2026-11-30)
+  const list = useRef<HTMLDivElement>(null)
+  useScrollFade(list)
   return (
     <Tabs.Root className={`ktabs ${className}`} value={value} onValueChange={onValueChange}>
-      <Tabs.List className={`ktabs__list ${listClassName}`} aria-label={label}>
+      <Tabs.List ref={list} className={`ktabs__list ${listClassName}`} aria-label={label}>
         {tabs.map((t) => (
           <Tabs.Trigger key={t.value} value={t.value} className="ktabs__tab">
             <span className="ktabs__label">{t.label}</span>

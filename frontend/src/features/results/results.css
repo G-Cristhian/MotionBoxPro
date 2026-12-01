@@ -490,6 +490,9 @@
 .jsummary__scroll {
   overflow-x: auto;
   max-width: 100%;
+  /* the place the table's screen-reader-only text is positioned from, so it stays inside this box and is clipped
+     with the table instead of making the whole page scroll sideways on a phone (motion page review, 2026-11-30) */
+  position: relative;
   border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
 }
@@ -1223,6 +1226,20 @@
 .qtimeline__tabs .ktabs__panel {
   padding-top: 10px;
 }
+/* on a phone the three tabs share the card's width and a long name wraps between words, so every name shows at any
+   width and text size (at 390 px "Cameras" was cut at the edge; motion page review, 2026-11-30) */
+@media (max-width: 720px) {
+  .qtimeline__tabs .ktabs__tab {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .qtimeline__tabs .ktabs__label {
+    justify-content: center;
+    padding: 4px 3px;
+    text-align: center;
+    line-height: 1.2;
+  }
+}
 .qtimeline__tabs .jsummary {
   margin-top: 0;
 }
@@ -1306,6 +1323,12 @@
 }
 .marktable__when {
   width: 9em;
+}
+/* on a phone the reason wraps, so the three columns fit the screen instead of scrolling sideways */
+@media (max-width: 720px) {
+  .marktable__table td.marktable__reason {
+    white-space: normal;
+  }
 }
 
 /* ---------- the side panel: one card with its tabs, small cards inside ---------- */
@@ -1442,6 +1465,30 @@
 }
 .setup__cam:last-child {
   border-bottom: 0;
+}
+/* the camera order arrows: 44 x 44 px, the tap target rule (docs/DESIGN.md "every interactive element at least
+   44×44px"); they had the browser's own 26 x 30 button (motion page review, 2026-11-30) */
+.setup__cam .takelist__move button.takelist__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(16px * var(--font-scale));
+  cursor: pointer;
+}
+.setup__cam .takelist__move button.takelist__action:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.setup__cam .takelist__move button.takelist__action:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .setup__camtext {
   flex: 1;

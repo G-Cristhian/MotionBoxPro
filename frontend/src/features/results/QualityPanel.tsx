@@ -223,7 +223,7 @@ export function QualityPanel({
         </p>
       )}
       {!ready ? (
-        <p className="results__muted">{missingReason}</p>
+        missingReason ? <p className="results__muted">{missingReason}</p> : null
       ) : (
         <>
           <div className="qpanel__scroll">
