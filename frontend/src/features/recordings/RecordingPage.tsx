@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { motionPath } from '@/features/motions/crumbs'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
@@ -48,6 +49,9 @@ function formatFrameRate(fps: number | null | undefined) {
  */
 export function RecordingPage() {
   const { recordingId } = useParams()
+  // the project the motion was opened from, passed back to it (issue #260); a motion not in it falls back as usual
+  const [searchParams] = useSearchParams()
+  const fromProject = searchParams.get('project')
   const { user } = useAuth()
   const { recordings, recordingsLoading, recordingsError, refreshRecordings, refreshMotions } = useStudio()
   const navigate = useNavigate()
@@ -257,7 +261,7 @@ export function RecordingPage() {
                 <ul className="tags">
                   {inMotions.map((m) => (
                     <li key={m.id}>
-                      <Link className="tag" to={`/motions/${m.id}`} title={m.name}>
+                      <Link className="tag" to={motionPath(m.id, fromProject)} title={m.name}>
                         {m.name}
                       </Link>
                     </li>

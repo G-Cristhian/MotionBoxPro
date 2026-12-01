@@ -3,6 +3,7 @@ import { MOTION_STATUS_LABEL, motionStatusLabel } from '@/lib/motions'
 import type { Motion } from '@/types'
 import { MotionActions } from './MotionActions'
 import { StickFigure } from './StickFigure'
+import { motionPath } from '@/features/motions/crumbs'
 import './cards.css'
 
 /** The motion's status as a tinted chip: Draft, Queued, Running, Done, Failed or Cancelled. */
@@ -37,14 +38,15 @@ export function MotionProjects({ motion }: { motion: Motion }) {
 
 /**
  * A motion on the Motions page: its thumbnail, name, project and status, and the "…" menu.
- * `projectId` is the project picked on the page, if any, so the menu can offer "Remove from project".
+ * `projectId` is the project picked on the page, if any, so the menu can offer "Remove from project" and the
+ * motion page's breadcrumb leads back to it (issue #260).
  */
 export function MotionCard({ motion, projectId, onGone }: { motion: Motion; projectId?: string; onGone?: () => void }) {
   return (
     <article className="mcard">
       {/* the thumbnail and name are one link; the project links and the menu sit outside it, since a link
           cannot hold another */}
-      <Link className="mcard__link" to={`/motions/${motion.id}`}>
+      <Link className="mcard__link" to={motionPath(motion.id, projectId)}>
         <div className="mcard__stage">
           <StickFigure pose={motion.pose} color={`var(--${motion.accent})`} size={112} strokeWidth={6} />
         </div>

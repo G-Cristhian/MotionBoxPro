@@ -11,6 +11,7 @@ import { MotionIdentity } from './MotionIdentity'
 import { MotionInfoDialog } from './MotionInfoDialog'
 import { RenameMotionDialog } from './RenameMotionDialog'
 import { useOutsideClick } from './outsidePress'
+import { motionPath } from '@/features/motions/crumbs'
 
 type Dialog = 'info' | 'rename' | 'add' | 'delete' | { error: string } | null
 
@@ -99,7 +100,7 @@ export function MotionActions({
               type="button"
               role="menuitem"
               className="pop-menu__item mactions__primary"
-              onClick={() => pick(() => navigate(`/motions/${motion.id}`))}
+              onClick={() => pick(() => navigate(motionPath(motion.id, projectId)))}
             >
               <OpenIcon />
               <span className="pop-menu__label">Open motion</span>
