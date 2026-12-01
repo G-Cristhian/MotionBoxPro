@@ -98,24 +98,45 @@
   background: transparent;
   padding: 0;
 }
+/* Theme and Text size: a segmented switch, the look of the sort menu's Ascending or Descending (.pop-seg in
+   popout.css): a rounded track, the chosen one white with purple text. They stay aria-pressed buttons. The track
+   stays one row: on a narrow screen or a large text size the segments shrink and their words wrap inside them,
+   rather than the track breaking into rows or running off the side. */
 .sizes {
-  display: flex;
-  gap: 10px;
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
   margin-top: 10px;
-  flex-wrap: wrap;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
 }
 .sizes button {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: var(--r-md);
-  padding: 11px 18px;
-  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-pill);
+  padding: 8px 14px;
+  line-height: 1.25;
+  color: var(--ink-2);
+  font-size: calc(14px * var(--font-scale));
   font-weight: 600;
+  cursor: pointer;
+}
+.sizes button:hover {
+  background: var(--purple-50);
 }
 .sizes button[aria-pressed='true'] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--on-ink);
+  background: var(--surface);
+  color: var(--purple);
+  box-shadow: var(--shadow-sm);
+}
+.sizes button:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 1px;
+  border-radius: var(--r-pill);
 }
 .devicerow {
   display: flex;
