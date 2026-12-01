@@ -192,3 +192,38 @@ export function resolvePhoneOrigin(
     return pageOrigin
   }
 }
+
+/**
+ * A plain sentence for a camera that would not open, from the error getUserMedia threw.
+ * The browser's own text ("Requested device not found") names no next step, so each common error name
+ * maps to what happened and what to do; an unknown browser error gets `fallback`. An Error this app threw
+ * itself (name "Error", e.g. "Browser camera capture requires HTTPS or localhost.") is already plain and kept.
+ * `device` is 'phone' on the phone camera page, where plugging in a webcam is not the fix.
+ */
+export function cameraErrorText(err: unknown, fallback: string, device: 'computer' | 'phone' = 'computer'): string {
+  const name = typeof err === 'object' && err !== null && 'name' in err ? String((err as { name: unknown }).name) : ''
+  switch (name) {
+    // the older names are what some browsers still throw for the same cases
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return device === 'phone'
+        ? 'No camera found on this phone. Allow camera access in the browser, then try again.'
+        : 'No camera found. Plug in a webcam or allow camera access in the browser, then try again.'
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+      return 'Camera access is blocked. Allow the camera for this site in the browser settings, then try again.'
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'The camera is busy. Close other apps or tabs that use it, such as a video call, then try again.'
+    case 'OverconstrainedError':
+    case 'ConstraintNotSatisfiedError':
+      return 'That camera could not be opened. It may have been unplugged: scan again and pick it from the list.'
+    // thrown when the page is not secure (plain http on another computer) or the site blocks cameras
+    case 'SecurityError':
+      return 'The browser blocks cameras on this page. Open it over https (or on this computer at localhost), then try again.'
+    case 'AbortError':
+      return 'The camera stopped before it started. Try again.'
+  }
+  if (err instanceof Error && err.name === 'Error' && err.message) return err.message
+  return fallback
+}

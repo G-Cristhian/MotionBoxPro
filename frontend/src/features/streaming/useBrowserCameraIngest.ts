@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_URL } from '@/lib/api'
-import { allocateBrowserCamId } from './streamingHelpers'
+import { allocateBrowserCamId, cameraErrorText } from './streamingHelpers'
 
 export interface BrowserVideoDevice {
   deviceId: string
@@ -165,9 +165,7 @@ export function useBrowserCameraIngest(sessionId = 'main') {
           videoList = rawList.filter((d) => d.kind === 'videoinput')
         } catch (err) {
           granted = false
-          setScanError(
-            err instanceof Error ? err.message : 'Camera access permission was denied.',
-          )
+          setScanError(cameraErrorText(err, 'The camera could not be opened. Try again.'))
         }
       }
 
@@ -188,7 +186,7 @@ export function useBrowserCameraIngest(sessionId = 'main') {
       return formatted
     } catch (e) {
       console.warn('Could not enumerate browser video devices:', e)
-      setScanError(e instanceof Error ? e.message : 'Could not enumerate browser video devices.')
+      setScanError(cameraErrorText(e, 'The list of cameras could not be read. Reload the page and try again.'))
       return []
     }
   }, [])
@@ -478,7 +476,7 @@ export function useBrowserCameraIngest(sessionId = 'main') {
             deviceId: item.deviceId,
             camId,
             success: false,
-            error: e instanceof Error ? e.message : 'Failed to start device stream',
+            error: cameraErrorText(e, 'The camera could not be started. Try again.'),
           })
         }
       }

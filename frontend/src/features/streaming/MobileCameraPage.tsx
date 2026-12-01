@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { API_URL } from '@/lib/api'
-import { resolveLiveIngestWsUrl } from './streamingHelpers'
+import { cameraErrorText, resolveLiveIngestWsUrl } from './streamingHelpers'
 import './mobileCamera.css'
 
 export function MobileCameraPage() {
@@ -75,7 +75,7 @@ export function MobileCameraPage() {
     } catch (e) {
       setHasCamera(false)
       setStreaming(false)
-      setErrorMessage(e instanceof Error ? e.message : 'Could not access mobile camera')
+      setErrorMessage(cameraErrorText(e, 'The camera could not be opened. Try again.', 'phone'))
       setStatus('error')
     }
   }
