@@ -531,9 +531,6 @@ export function RecordingsPage() {
             {motion ? (
               <>
                 <p>No videos in this motion yet.</p>
-                <p className="page-sub">
-                  Upload {MIN} to {MAX} videos of the same performance, one from each camera.
-                </p>
                 <button
                   type="button"
                   className="btn btn-project"

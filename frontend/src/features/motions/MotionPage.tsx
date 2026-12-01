@@ -46,6 +46,7 @@ import { VersionResults, type SideTab } from '@/features/results/VersionResults'
 import { crumbProject, motionCrumbs } from './crumbs'
 import { nextStepText, renderBlockers } from './nextStep'
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
+import { BackLink } from '@/components/ui/BackLink'
 import { StatusChip } from '@/components/ui/MotionCard'
 import { CalibrationBadge } from '@/features/results/CameraList'
 import { cameraSpec, camerasByRecording } from '@/features/results/cameras'
@@ -890,9 +891,12 @@ export function MotionPage() {
   return (
     <>
       <div className="ws__bar">
-        {/* the project it was opened from, else the first it is in, or none (issue #260); then a divider and the
-            motion's name as the page's title (tab mock-ups, 2026-11-30) */}
-        <Breadcrumbs items={motionCrumbs(detail.name, crumb)} titled />
+        <div>
+          <BackLink to="/motions" label="Back to projects" />
+          {/* the project it was opened from, else the first it is in, or none (issue #260); then a divider and the
+              motion's name as the page's title (tab mock-ups, 2026-11-30) */}
+          <Breadcrumbs items={motionCrumbs(detail.name, crumb)} titled />
+        </div>
         {/* the same status chip as the motion's card on the Motions page, beside its name; hidden while the server
             is lost, since the status may be out of date (the Setup tab and the player say the connection is lost) */}
         {!lost && <StatusChip status={detail.status} />}
