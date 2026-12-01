@@ -1,27 +1,77 @@
-/* the version button in the player: an outlined button with a chevron that opens the list of versions */
+/* the version link in the player: a dashed chip that opens the list of versions */
 .version {
   position: relative;
 }
-.version__btn {
-  gap: 6px;
+/* a select-like box with a chevron (tab mock-ups, 2026-11-30) */
+.version__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
 }
-/* the list takes the pop-out menu look (.pop-menu in popout.css); this only places it under the button. It opens
-   leftwards from the button, so it is capped to the screen and long labels wrap rather than run off the left edge
-   on a phone or at a large text size */
+.version__link > svg {
+  color: var(--ink-2);
+}
+.version__link:hover {
+  border-color: var(--muted);
+}
+.version__link:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+}
 .version__menu {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  min-width: min(240px, calc(100vw - 32px));
-  max-width: calc(100vw - 32px);
+  z-index: 5;
+  display: grid;
+  min-width: 240px;
+  padding: 6px;
+  border: 1px solid var(--line-card);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: 0 12px 30px -12px rgba(11, 11, 18, 0.45);
 }
-.version__menu .pop-menu__label {
-  overflow-wrap: anywhere;
+.version__menu button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.version__menu button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.version__menu button[aria-current='true'] {
+  font-weight: 700;
+}
+.version__menu .version__new {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  color: var(--muted);
 }
 .version__note {
   width: 260px;
   padding: 8px 10px;
   color: var(--muted);
-  font-size: calc(13.5px * var(--font-scale));
+  font-size: 13.5px;
   line-height: 1.45;
+}
+.version__menu button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }

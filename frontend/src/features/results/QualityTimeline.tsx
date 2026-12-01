@@ -11,7 +11,8 @@ import type { TimelineMark } from './marks'
 import { columnAt, columnBox, frameAtX, scaleTop, spikeBins, spikeHeight, worstSeries } from './timeline'
 import { clockText } from './Transport'
 
-const HEIGHT = 96
+// a low strip, as the tab mock-ups draw it, so the page fits one screen (2026-11-30; it was 96)
+const HEIGHT = 64
 /** px per column: narrow enough for detail, wide enough that each spike can be seen */
 const COLUMN_PX = 2
 /** the strip under the spikes where moments with a filled-in or untracked joint are marked */
@@ -33,9 +34,9 @@ export function QualityTimeline({
   onToggle,
   onJump,
   marks = [],
-  totalMarks = marks.length,
   onMark,
   children,
+  tabs,
 }: {
   table: QualityTable | null
   /** the skeleton file's joint names, by index */
@@ -47,13 +48,12 @@ export function QualityTimeline({
   onJump: (frame: number, jointIndex: number) => void
   /** stretches where a joint was lost or a camera disagreed (marks.ts, SPEC-wave2.md item 9) */
   marks?: TimelineMark[]
-  /** how many marks there were before the longest were kept (marks.ts MAX_MARKS) */
-  totalMarks?: number
   /** a mark was chosen: jump there and pick its joint (and camera) */
   onMark?: (mark: TimelineMark) => void
   children: ReactNode
+  /** under the graph and the per-joint rows: the card's tabs */
+  tabs?: ReactNode
 }) {
-  const [marksOpen, setMarksOpen] = useState(true)
   // light or dark with the site, like the 3D view above it (issue #258)
   const { theme } = useSettings()
   const graph = useRef<HTMLDivElement>(null)
@@ -129,13 +129,13 @@ export function QualityTimeline({
   }
 
   return (
-    <section className="qtimeline" aria-labelledby="qtimeline-title">
+    <section className="qtimeline tcard" aria-labelledby="qtimeline-title">
       <div className="qtimeline__head">
         <div>
           <h2 id="qtimeline-title" className="qtimeline__title">
-            Capture quality over the take
+            Capture quality
           </h2>
-          <p className="qtimeline__sub">Worst joint at each moment, in pixels off (log scale). Click a spike to jump there.</p>
+          <p className="qtimeline__sub">Worst joint at each moment, in pixels off (log scale). Select a spike to jump to that frame.</p>
         </div>
         <button
           type="button"
@@ -157,8 +157,8 @@ export function QualityTimeline({
                 {worst.over === 0
                   ? `No moment over ${bad} px.`
                   : `${worst.over.toLocaleString()} of ${series.frames.toLocaleString()} frames over ${bad} px.`}{' '}
-                <button type="button" className="jsummary__jump" onClick={() => onJump(worst.frame, worst.joint)}>
-                  Jump to the worst moment
+                <button type="button" className="jsummary__jump qtimeline__worst" onClick={() => onJump(worst.frame, worst.joint)}>
+                  Jump to worst moment
                 </button>
               </>
             ) : (
@@ -192,8 +192,8 @@ export function QualityTimeline({
                   ) : null,
                 )}
                 {[
-                  { px: good, label: `${good} px good` },
-                  { px: bad, label: `${bad} px bad` },
+                  { px: good, label: `${good} px` },
+                  { px: bad, label: `${bad} px` },
                 ].map((line) => (
                   <g key={line.label}>
                     <line x1={0} x2={width} y1={y(line.px)} y2={y(line.px)} className="qtimeline__rule" />
@@ -243,33 +243,6 @@ export function QualityTimeline({
               </>
             )}
           </p>
-          {marks.length > 0 ? (
-            <div className="qtimeline__marklist">
-              <button
-                type="button"
-                className="qtimeline__marktoggle"
-                aria-expanded={marksOpen}
-                aria-controls="qtimeline-marks"
-                onClick={() => setMarksOpen((o) => !o)}
-              >
-                {marksOpen ? '▾' : '▸'}{' '}
-                {totalMarks > marks.length
-                  ? `The ${marks.length} longest of ${totalMarks} stretches to look at`
-                  : `${marks.length} ${marks.length === 1 ? 'stretch' : 'stretches'} to look at`}
-              </button>
-              <ul id="qtimeline-marks" hidden={!marksOpen}>
-                {marks.map((m, i) => (
-                  <li key={i}>
-                    <button type="button" className={`qtimeline__markitem qtimeline__markitem--${m.kind}`} onClick={() => onMark?.(m)}>
-                      {m.sentence}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <p className="qtimeline__key">No stretch longer than 0.2 s where a joint was lost or a camera disagreed.</p>
-          )}
         </>
       ) : (
         <p className="results__muted" role="status">
@@ -280,6 +253,10 @@ export function QualityTimeline({
       <div id="qtimeline-joints" hidden={!open}>
         {open && children}
       </div>
+
+      {/* the flagged stretches, the whole-take table and the camera views, as tabs (tab mock-ups, 2026-11-30);
+          the marks' list moved there from here (MarkTable) */}
+      {tabs}
     </section>
   )
 }

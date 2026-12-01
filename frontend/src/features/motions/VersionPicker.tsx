@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react'
 import { POSE_LABEL, SOURCE_LABEL, type ApiMotionVersion } from '@/lib/motions'
-import { CheckIcon, ChevronDownIcon, PlusIcon } from '@/components/ui/Icons'
 import { useOutsideClick } from '@/components/ui/outsidePress'
-import '@/components/ui/popout.css'
+import { ChevronDownIcon } from '@/components/ui/Icons'
 import './versions.css'
 
 /**
@@ -13,7 +12,9 @@ import './versions.css'
 function versionName(v: ApiMotionVersion, lost: boolean) {
   const pose = v.source === 'pipeline' && POSE_LABEL[v.pose_model] ? ` · ${POSE_LABEL[v.pose_model]}` : ''
 
-  return `v${v.number} · ${SOURCE_LABEL[v.source] ?? v.source}${pose}${versionStatus(v, lost)}`
+  // a render reads "v1 · MediaPipe" (tab mock-ups, 2026-11-30); a manual edit still says so
+  const source = v.source === 'pipeline' && pose ? '' : ` · ${SOURCE_LABEL[v.source] ?? v.source}`
+  return `v${v.number}${source}${pose}${versionStatus(v, lost)}`
 }
 
 function versionStatus(v: ApiMotionVersion, lost: boolean) {
@@ -25,7 +26,7 @@ function versionStatus(v: ApiMotionVersion, lost: boolean) {
 }
 
 /**
- * The version the motion page shows. Its button opens the list to pick another one, or to
+ * The version the motion page shows. The dashed link opens the list to pick another one, or to
  * start a new version: that takes you to the processing settings, where the pose model is chosen.
  */
 export function VersionPicker({
@@ -55,7 +56,7 @@ export function VersionPicker({
       <button
         ref={buttonRef}
         type="button"
-        className="btn btn--ghost btn--sm version__btn"
+        className="version__link"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -64,49 +65,35 @@ export function VersionPicker({
         <ChevronDownIcon size={16} />
       </button>
 
-      {/* the pop-out menu look (popout.css), with a tick on the version shown */}
       {open && (
-        <div className="pop-menu version__menu" role="menu">
-          {versions.map((v) => {
-            const shown = v.uuid === current?.uuid
-
-            return (
-              <button
-                key={v.uuid}
-                type="button"
-                role="menuitem"
-                className="pop-menu__item"
-                aria-current={shown}
-                data-state={shown ? 'checked' : undefined}
-                onClick={() => {
-                  onSelect(v.uuid)
-                  setOpen(false)
-                }}
-              >
-                <span className="pop-menu__check">{shown && <CheckIcon size={16} />}</span>
-                <span className="pop-menu__label">{versionName(v, lost)}</span>
-              </button>
-            )
-          })}
+        <div className="version__menu" role="menu">
+          {versions.map((v) => (
+            <button
+              key={v.uuid}
+              type="button"
+              role="menuitem"
+              aria-current={v.uuid === current?.uuid}
+              onClick={() => {
+                onSelect(v.uuid)
+                setOpen(false)
+              }}
+            >
+              {versionName(v, lost)}
+            </button>
+          ))}
           {versions.length > 0 ? (
-            <>
-              <div className="pop-menu__sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="pop-menu__item"
-                title="Pick the pose model on the left, then press Start rendering"
-                onClick={() => {
-                  onNewVersion()
-                  setOpen(false)
-                }}
-              >
-                <span className="pop-menu__check">
-                  <PlusIcon size={16} />
-                </span>
-                <span className="pop-menu__label">New version</span>
-              </button>
-            </>
+            <button
+              type="button"
+              role="menuitem"
+              className="version__new"
+              title="Opens the Setup tab: pick the pose model, then press Start rendering"
+              onClick={() => {
+                onNewVersion()
+                setOpen(false)
+              }}
+            >
+              New version
+            </button>
           ) : (
             <p className="version__note">
               Start rendering to save the first result as version 1. After that you can render again, for example with

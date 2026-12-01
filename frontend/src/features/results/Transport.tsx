@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { PauseIcon, PlayIcon } from '@/components/ui/Icons'
 import { frameAt } from './playback'
 import type { Playback } from './playback'
@@ -23,7 +24,7 @@ function timeText(playback: Playback, time: number) {
  * (desktop/src/renderer/index.html, "3. Result"). The time bar and clock follow the playhead
  * directly, not through React, so playback never re-renders the page.
  */
-export function Transport({ playback }: { playback: Playback }) {
+export function Transport({ playback, end }: { playback: Playback; /** at the right end of the row (the keys button) */ end?: ReactNode }) {
   const [playing, setPlaying] = useState(playback.get().playing)
   const range = useRef<HTMLInputElement>(null)
   const clock = useRef<HTMLSpanElement>(null)
@@ -89,6 +90,7 @@ export function Transport({ playback }: { playback: Playback }) {
       />
       <span className="results__clock mono" ref={clock} />
       <span className="results__frame mono" ref={frameLabel} />
+      {end}
     </div>
   )
 }

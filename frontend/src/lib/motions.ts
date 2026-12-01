@@ -137,6 +137,13 @@ export function motionStatusLabel(status: string | null | undefined): string {
 export const SOURCE_LABEL: Record<string, string> = { pipeline: 'Pipeline', manual: 'Manual edit' }
 export const POSE_LABEL: Record<string, string> = { mediapipe: 'MediaPipe', rtmpose: 'RTMPose' }
 
+/** "v2 · MediaPipe" for a render (tab mock-ups, 2026-11-30); "v3 · Manual edit" for an edit */
+export function versionLabel(version: Pick<ApiMotionVersion, 'number' | 'source' | 'pose_model'>): string {
+  const pose = version.source === 'pipeline' && POSE_LABEL[version.pose_model] ? ` · ${POSE_LABEL[version.pose_model]}` : ''
+  const source = version.source === 'pipeline' && pose ? '' : ` · ${SOURCE_LABEL[version.source] ?? version.source}`
+  return `v${version.number}${source}${pose}`
+}
+
 const BASE = `${DJANGO_URL}/api/v1/motions/`
 const ACCENTS: Accent[] = ['purple', 'blue', 'pink', 'orange', 'amber']
 
@@ -570,6 +577,9 @@ export async function setMotionRecordings(motionUuid: string, recordingUuids: st
 }
 
 /** The files a finished version can be downloaded as (the server's export address). */
+/** the Export panel's format picker id: the page header's "Export take" button opens the Export tab and focuses it */
+export const EXPORT_FORMAT_ID = 'export-format'
+
 export const EXPORT_FORMATS = [
   // units and axes as the pipeline writes them: bvh_writer.py (centimetres) and io.save_pose3d_json (metres)
   { value: 'bvh', label: 'BVH: skeleton animation (cm, Y up)' },
