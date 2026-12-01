@@ -97,3 +97,13 @@ test('the Enlarge button is a 44 px touch target (docs/DESIGN.md) and the captio
   assert.match(css, /(^|\n)\.ctile__enlarge\s*\{\s*min-height:\s*44px/)
   assert.match(tiles, /id=\{`ctile-\$\{camera\.id\}`\}\s*hidden=\{hidden\}\s*>\s*<figcaption/)
 })
+
+test('the left column scrolls to the whole capture quality card instead of squeezing it (Gianni: "Give me scroll")', () => {
+  assert.match(css, /\.fitcols > \.vr__main > \.qtimeline\s*\{\s*flex:\s*none;?\s*\}/)
+  assert.match(css, /\.fitcols > \.vr__main > \.results__viewer\s*\{\s*flex:\s*none;?\s*\}/)
+  assert.match(css, /\.fitcols > \.vr__main,\s*\.fitcols > \.vr__side\s*\{[^}]*overflow-y:\s*auto/)
+})
+
+test('the button says Full screen (Gianni, 2026-11-30: "big view should be labeled full screen")', () => {
+  assert.match(card, /\{big \? 'Exit full screen' : 'Full screen'\}/)
+})
