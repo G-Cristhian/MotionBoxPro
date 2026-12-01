@@ -128,6 +128,21 @@
   font-weight: 600;
   white-space: nowrap;
 }
+/* a standard small button in a row (the motion page's performer "Change"): puts back the .btn look that
+   `.takelist button` above resets for full-width list rows */
+.takelist button.btn {
+  width: auto;
+  flex: none;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.takelist button.btn:hover {
+  background: var(--surface);
+  border-color: var(--muted-2);
+}
 .takelist button.takelist__action:hover {
   background: var(--surface-2);
 }

@@ -1,4 +1,5 @@
 import { useAuth } from '@/app/AuthProvider'
+import { UserIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 import { displayName } from '@/lib/auth'
 import { setMotionPerformer } from '@/lib/motions'
@@ -26,6 +27,7 @@ export function PerformerDialog({ motionId, performerId, performerHeight, onSave
     <Modal
       title="Performer"
       subtitle="Who is in this motion. The render uses their height for every camera."
+      icon={<UserIcon size={20} />}
       onClose={onClose}
     >
       <PerformerPanel
@@ -38,12 +40,13 @@ export function PerformerDialog({ motionId, performerId, performerHeight, onSave
         }}
         onSaved={onSaved}
         onDetailsSaved={onSaved}
+        // shares the panel's footer, so Done sits beside Save performer and Save stays the last, primary button
+        secondaryAction={
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
+            Done
+          </button>
+        }
       />
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-        <button type="button" className="btn btn--ghost btn--sm" onClick={onClose}>
-          Done
-        </button>
-      </div>
     </Modal>
   )
 }

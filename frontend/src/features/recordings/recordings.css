@@ -112,6 +112,10 @@
   display: flex;
   gap: 8px;
 }
+/* the panel's grid gap already spaces its footer from the fields above */
+.performer-panel .pop__foot {
+  margin-top: 0;
+}
 
 /* the motions this clip is in, under its facts */
 .recording__motions {

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { API_URL } from '@/lib/api'
+import { CameraIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 import { QRCodeView } from '@/components/ui/QRCodeView'
 import { isLoopbackHost, resolvePhoneOrigin } from './streamingHelpers'
@@ -237,8 +238,8 @@ export function AddCameraModal({
   const availableBrowserCams = browserDevices.filter((d) => !isStreamingDevice(d.deviceId))
 
   return (
-    <Modal onClose={onClose} title="Add Cameras to Studio">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <Modal onClose={onClose} title="Add Cameras to Studio" icon={<CameraIcon size={20} />}>
+      <div className="pop__outlined" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div
           className="record__tabs"
           role="tablist"
@@ -617,6 +618,7 @@ export function AddCameraModal({
               <input
                 type="text"
                 readOnly
+                aria-label="Link for the phone to open"
                 className="select mono"
                 value={phoneUrl}
                 style={{ fontSize: 12.5, background: 'var(--surface-inset)' }}
@@ -658,15 +660,18 @@ export function AddCameraModal({
         )}
 
         {(error || (tab === 'browser' && scanError)) && (
-          <div role="alert" style={{ color: 'var(--pink)', fontSize: 13, fontWeight: 600 }}>
+          <div role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, fontWeight: 600 }}>
             {error || scanError}
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Close
-          </button>
+        {/* the column's own gap already spaces the footer from the content above */}
+        <div className="pop__foot" style={{ marginTop: 0 }}>
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose}>
+              Close
+            </button>
+          </div>
         </div>
       </div>
     </Modal>

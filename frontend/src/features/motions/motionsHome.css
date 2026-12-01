@@ -140,7 +140,8 @@
   height: 44px;
   min-width: 156px;
   padding: 0 40px 0 16px;
-  border: 1px solid var(--line-card);
+  /* a form control's edge: --line-control (3:1 or more), not the decorative --line-card (tokens.css) */
+  border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
@@ -183,7 +184,7 @@
   height: 44px;
   min-width: 156px;
   padding: 0 40px 0 16px;
-  border: 1px solid var(--line-card);
+  border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);

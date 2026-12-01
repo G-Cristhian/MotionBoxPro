@@ -30,6 +30,8 @@ export function QRCodeView({ text, size = 180, className = '' }: Props) {
         border: '1.5px solid var(--line)',
         lineHeight: 0,
       }}
+      // role img: a label on a plain div is not read out (axe aria-prohibited-attr)
+      role="img"
       aria-label={`QR Code for ${text}`}
     >
       <svg
