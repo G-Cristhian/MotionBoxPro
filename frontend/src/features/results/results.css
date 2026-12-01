@@ -1197,7 +1197,8 @@
   color: var(--muted);
   font-size: calc(14px * var(--font-scale));
 }
-.qtimeline__head > .btn {
+.qtimeline__head > .btn,
+.qtimeline__actions > .btn {
   min-height: 36px;
   padding: 0 14px;
   border-color: var(--line-control);
@@ -1699,4 +1700,97 @@
     min-height: 0;
     max-height: none;
   }
+}
+
+/* ---------- Big view and Enlarge (local build for the 1 December demo, bigView.ts) ----------
+   Big view hides the 3D drawing (the play bar stays) and the side panel, so the quality card takes the rest of
+   the window; the browser normally shows the column full screen too. Camera pictures then take their height from
+   the window instead of their width, so several sit side by side as large as the screen allows. */
+.qtimeline__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vr__main.vr--bigq .results__scene {
+  display: none;
+}
+.vr__main.vr--bigq ~ .vr__side {
+  display: none;
+}
+.ws--two:has(> .vr__main.vr--bigq),
+.results__layout:has(> .vr__main.vr--bigq) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.vr__main.vr--bigq {
+  /* what is left for a camera picture under the header, the play bar and the card's own lines */
+  --ctile-h: max(240px, calc(100dvh - var(--fit-top, 141px) - 520px));
+}
+/* the help sentences under the card's and the cameras' titles stay on the normal page; Big view gives that room
+   to the pictures */
+.vr__main.vr--bigq .qtimeline__sub {
+  display: none;
+}
+.vr__main.vr--bigq:fullscreen {
+  --ctile-h: max(240px, calc(100dvh - 440px));
+  background: var(--page-bg);
+  padding: 12px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vr__main.vr--bigq:fullscreen > * {
+  flex: none;
+}
+.vr__main.vr--bigq:fullscreen > .qtimeline {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.vr--bigq .ctiles__grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+.vr--bigq .ctile {
+  flex: 1 1 0;
+  min-width: min(100%, 260px);
+}
+.vr--bigq .ctile__screen {
+  height: var(--ctile-h);
+  width: auto;
+  max-width: 100%;
+  max-height: none;
+  margin: 0 auto;
+}
+
+.ctile[hidden] {
+  display: none;
+}
+.ctile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ctile__enlarge {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: calc(13px * var(--font-scale));
+}
+.ctile__screen--zoom {
+  cursor: zoom-in;
+}
+.ctile--enlarged .ctile__screen--zoom {
+  cursor: zoom-out;
+}
+/* outside Big view, an enlarged camera takes the card's whole width */
+.ctiles__grid--alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ctiles__grid--alone .ctile__screen {
+  max-height: 75vh;
+  margin: 0 auto;
 }

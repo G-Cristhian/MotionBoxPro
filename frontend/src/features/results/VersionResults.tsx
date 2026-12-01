@@ -24,6 +24,7 @@ import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { QualityPanel } from './QualityPanel'
 import { QualityTimeline } from './QualityTimeline'
+import { useBigView } from './bigView'
 import { findAllMarks, skeletonJointFor, type TimelineMark } from './marks'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
@@ -252,6 +253,9 @@ export function VersionResults({
   // it is stamped with its take, so another version opened in place never starts on it (check round 1, flag A)
   const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number; take: Motion } | null>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
+  // the left column, which Big view shows full screen (bigView.ts)
+  const mainRef = useRef<HTMLDivElement>(null)
+  const bigView = useBigView(mainRef, skeleton.kind === 'ready')
   const showPlayer = () => {
     const viewer = viewerRef.current
     if (!viewer) return
@@ -371,7 +375,7 @@ export function VersionResults({
 
   return (
     <>
-      <div className={`${mainClassName} vr__main`}>
+      <div className={`${mainClassName} vr__main${bigView.big ? ' vr--bigq' : ''}`} ref={mainRef}>
         {notice && (
           <p className="results__notice" role="status">
             {notice}
@@ -532,6 +536,8 @@ export function VersionResults({
             onJump={jumpFromTimeline}
             marks={marks}
             onMark={jumpToMark}
+            big={bigView.big}
+            onToggleBig={bigView.toggle}
             tabs={
               <KeptTabs
                 className="qtimeline__tabs"

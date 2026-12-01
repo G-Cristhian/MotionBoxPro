@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { cameraShownAlone, nextEnlarged } from './bigView'
 import type { MouseEvent } from 'react'
 import { ApiError } from '@/lib/django'
 import { getVersionPoints2d, type ApiVersionResults } from '@/lib/motions'
@@ -62,6 +63,8 @@ export function CameraTiles({
   // Try again keeps the message and its button, as "Trying…", until the points come, then the section heading takes
   // keyboard focus (issue #247): `keep` stops the loading line from replacing the message meanwhile
   const [retrying, setRetrying] = useState(false)
+  // the camera shown alone at full width (Enlarge), or null for all of them side by side
+  const [enlarged, setEnlarged] = useState<string | null>(null)
   const keep = useRef(false)
   const retryFocus = useRetryFocus()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -120,6 +123,9 @@ export function CameraTiles({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrying])
 
+  // an enlarged camera that is no longer in the file (another version) shows them all again
+  const alone = load.kind === 'ready' ? cameraShownAlone(load.file.cameras.map((c) => c.id), enlarged) : null
+
   return (
     <section className="ctiles" aria-labelledby="ctiles-title">
       <h2 ref={heading} id="ctiles-title" className="qtimeline__title">
@@ -164,7 +170,7 @@ export function CameraTiles({
               <PointKey cls="unsure" /> Too unsure to be used (under {Math.round(load.file.min_confidence * 100)}%)
             </li>
           </ul>
-          <div className="ctiles__grid">
+          <div className={alone ? 'ctiles__grid ctiles__grid--alone' : 'ctiles__grid'}>
             {load.file.cameras.map((camera) => (
               <CameraTile
                 key={camera.id}
@@ -173,6 +179,12 @@ export function CameraTiles({
                 video={results?.video_cameras[camera.id] ?? null}
                 playback={playback}
                 picked={picked === camera.id}
+                // hidden, not removed, while another camera is enlarged: its video keeps its place in time
+                hidden={alone !== null && alone !== camera.id}
+                enlarged={alone === camera.id}
+                onEnlarge={
+                  load.file.cameras.length > 1 ? () => setEnlarged((id) => nextEnlarged(id, camera.id)) : undefined
+                }
               />
             ))}
           </div>
@@ -253,12 +265,21 @@ function CameraTile({
   video,
   playback,
   picked = false,
+  hidden = false,
+  enlarged = false,
+  onEnlarge,
 }: {
   file: Points2dFile
   camera: CameraPoints
   video: { recording: string; slot: number; label: string } | null
   playback: Playback
   picked?: boolean
+  /** another camera is enlarged */
+  hidden?: boolean
+  /** this camera is shown alone at full width */
+  enlarged?: boolean
+  /** Enlarge or Show all cameras; no button when there is only one camera */
+  onEnlarge?: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const videoEl = useRef<HTMLVideoElement>(null)
@@ -432,15 +453,28 @@ function CameraTile({
   const listed = listOpen ? pointsAt(file, camera, listFrame) : null
 
   return (
-    <figure className={picked ? 'ctile ctile--picked' : 'ctile'} id={`ctile-${camera.id}`}>
-      <figcaption className="ctile__name">
-        {title}
-        {picked && <span className="ctile__picked"> · picked from the timeline</span>}
-      </figcaption>
+    <figure
+      className={['ctile', picked && 'ctile--picked', enlarged && 'ctile--enlarged'].filter(Boolean).join(' ')}
+      id={`ctile-${camera.id}`}
+      hidden={hidden}
+    >
+      <div className="ctile__top">
+        <figcaption className="ctile__name">
+          {title}
+          {picked && <span className="ctile__picked"> · picked from the timeline</span>}
+        </figcaption>
+        {onEnlarge && (
+          <button type="button" className="btn btn--ghost btn--sm ctile__enlarge" aria-pressed={enlarged} onClick={onEnlarge}>
+            {enlarged ? 'Show all cameras' : 'Enlarge'}
+          </button>
+        )}
+      </div>
       <div
-        className="ctile__screen"
+        className={onEnlarge ? 'ctile__screen ctile__screen--zoom' : 'ctile__screen'}
         ref={box}
         style={{ aspectRatio: `${camera.width} / ${camera.height}` }}
+        // a pointer shortcut for the Enlarge button above it
+        onClick={onEnlarge}
         onMouseMove={onMove}
         onMouseLeave={() => {
           pointer.current = null
