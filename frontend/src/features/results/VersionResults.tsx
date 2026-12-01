@@ -24,6 +24,7 @@ import { buildQualityTable } from './quality'
 import { QualityLegend } from './QualityLegend'
 import { QualityPanel } from './QualityPanel'
 import { QualityTimeline } from './QualityTimeline'
+import { useBigView } from './bigView'
 import { findAllMarks, skeletonJointFor, type TimelineMark } from './marks'
 import { hasWebGL, SceneErrorBoundary } from './sceneSupport'
 import type { ViewControls } from './sceneSupport'
@@ -252,6 +253,9 @@ export function VersionResults({
   // it is stamped with its take, so another version opened in place never starts on it (check round 1, flag A)
   const [panelGoTo, setPanelGoTo] = useState<{ row: number; frame: number; seq: number; take: Motion } | null>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
+  // the left column, which Big view shows full screen (bigView.ts)
+  const mainRef = useRef<HTMLDivElement>(null)
+  const bigView = useBigView(mainRef, skeleton.kind === 'ready')
   const showPlayer = () => {
     const viewer = viewerRef.current
     if (!viewer) return
@@ -310,6 +314,8 @@ export function VersionResults({
     [quality, cameraLabelMap],
   )
   const [pickedCamera, setPickedCamera] = useState<string | null>(null)
+  // counts every pick, so picking the same camera again still shows it when another camera is enlarged
+  const [pickCount, setPickCount] = useState(0)
   // the page keeps this view mounted for the whole motion (one scene, scan 1 F4), so a different version
   // starts with nothing picked, as a fresh view would
   const [shownNumber, setShownNumber] = useState(number)
@@ -325,6 +331,7 @@ export function VersionResults({
     if (quality.kind !== 'ready') return
     jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
     setPickedCamera(mark.camera)
+    setPickCount((n) => n + 1)
     if (mark.camera) {
       // a stretch that names a camera opens the Cameras tab on that camera's view. The row pressed is now hidden,
       // so focus goes to the tab's panel, read from the top, and the camera's view is scrolled into sight
@@ -371,7 +378,7 @@ export function VersionResults({
 
   return (
     <>
-      <div className={`${mainClassName} vr__main`}>
+      <div className={`${mainClassName} vr__main${bigView.big ? ' vr--bigq' : ''}`} ref={mainRef}>
         {notice && (
           <p className="results__notice" role="status">
             {notice}
@@ -532,6 +539,8 @@ export function VersionResults({
             onJump={jumpFromTimeline}
             marks={marks}
             onMark={jumpToMark}
+            big={bigView.big}
+            onToggleBig={bigView.toggle}
             tabs={
               <KeptTabs
                 className="qtimeline__tabs"
@@ -587,6 +596,7 @@ export function VersionResults({
                           retryingResults={retryingResults}
                           playback={skeleton.playback}
                           picked={pickedCamera}
+                          pickCount={pickCount}
                         />
                       ) : null,
                   },

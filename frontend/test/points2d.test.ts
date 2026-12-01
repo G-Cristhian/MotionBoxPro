@@ -117,3 +117,46 @@ test('a video whose jumps take 2.5 s still lands ahead and settles (fix check: t
   assert.ok(jumps <= 3, `${jumps} jumps`)
   assert.ok(Math.abs(player - video) < 1, `ended ${(player - video).toFixed(2)} s off`)
 })
+
+// ---- Big view scan, 2026-11-30, item 1: jumping to the same moment twice left the videos behind ----
+// Reported as: "Jump to worst moment", play a few seconds, pause, "Jump to worst moment" again: the points were
+// drawn for the worst moment while every camera's video stayed seconds later.
+import { seekToSend } from '../src/features/results/points2d.ts'
+
+/** One camera's video driven through the same steps as CameraTiles' draw(), at 30 fps, clap 1.5 s. */
+function videoThrough(steps: { playing: boolean; player: number; videoMovedTo?: number }[]) {
+  let current = 0
+  let lastSeek: number | null = null
+  for (const step of steps) {
+    if (step.videoMovedTo !== undefined) current = step.videoMovedTo
+    const action = syncAction({
+      playing: step.playing, seeking: false, current, target: step.player + 1.5, fps: 30, seekDelay: 0, rate: 1,
+    })
+    const seek = seekToSend(action, { playing: step.playing, lastSeek, end: 100 })
+    lastSeek = seek.lastSeek
+    if (seek.send !== null) current = seek.send
+  }
+  return current
+}
+
+test('jumping back to the same moment after playing puts every camera video back on that moment', () => {
+  const at = videoThrough([
+    { playing: false, player: 0 }, // jump to the worst moment (0 s): the video goes to 1.5 s
+    { playing: true, player: 0.1 }, // play: in step, so no jump, the video just runs
+    { playing: true, player: 5.1, videoMovedTo: 6.6 },
+    { playing: false, player: 5.1 }, // pause
+    { playing: false, player: 0 }, // the same jump again
+  ])
+  assert.equal(at, 1.5)
+})
+
+test('a paused video is still not sent again to the moment it was just sent to', () => {
+  // the browser reports a time a little off the one asked for: no second jump, no endless re-seeking
+  let lastSeek: number | null = null
+  const action = { kind: 'seek', time: 2.5 } as const
+  const first = seekToSend(action, { playing: false, lastSeek, end: 100 })
+  lastSeek = first.lastSeek
+  assert.equal(first.send, 2.5)
+  assert.equal(seekToSend(action, { playing: false, lastSeek, end: 100 }).send, null)
+  assert.equal(seekToSend({ kind: 'seek', time: 99.99 }, { playing: false, lastSeek: null, end: 99.95 }).send, null)
+})

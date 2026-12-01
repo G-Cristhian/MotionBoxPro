@@ -37,6 +37,8 @@ export function QualityTimeline({
   onMark,
   children,
   tabs,
+  big = false,
+  onToggleBig,
 }: {
   table: QualityTable | null
   /** the skeleton file's joint names, by index */
@@ -53,6 +55,10 @@ export function QualityTimeline({
   children: ReactNode
   /** under the graph and the per-joint rows: the card's tabs */
   tabs?: ReactNode
+  /** Big view is on (bigView.ts) */
+  big?: boolean
+  /** turns Big view on or off; no button without it */
+  onToggleBig?: () => void
 }) {
   // light or dark with the site, like the 3D view above it (issue #258)
   const { theme } = useSettings()
@@ -137,15 +143,27 @@ export function QualityTimeline({
           </h2>
           <p className="qtimeline__sub">Worst joint at each moment, in pixels off (log scale). Select a spike to jump to that frame.</p>
         </div>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          aria-expanded={open}
-          aria-controls="qtimeline-joints"
-          onClick={onToggle}
-        >
-          {open ? 'Hide joints' : 'Show joints'}
-        </button>
+        <div className="qtimeline__actions">
+          {onToggleBig && (
+            <button
+              type="button"
+              className={big ? 'btn btn--primary btn--sm' : 'btn btn--ghost btn--sm'}
+              title={big ? 'Back to the normal page (Escape)' : 'Fill the screen with this card and the camera views'}
+              onClick={onToggleBig}
+            >
+              {big ? 'Exit big view' : 'Big view'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            aria-expanded={open}
+            aria-controls="qtimeline-joints"
+            onClick={onToggle}
+          >
+            {open ? 'Hide joints' : 'Show joints'}
+          </button>
+        </div>
       </div>
 
       {table && series ? (
