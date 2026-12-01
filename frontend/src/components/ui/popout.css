@@ -68,7 +68,11 @@
   color: var(--ink-2);
   cursor: pointer;
 }
-.pop__close:hover {
+.pop__close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pop__close:hover:not(:disabled) {
   background: var(--line);
   color: var(--ink);
 }
@@ -109,6 +113,15 @@
 }
 .modal--pop .btn--ghost:hover {
   background: var(--line);
+}
+/* Add Cameras: its secondary buttons sit on inset boxes and beside fields, where the soft grey one vanishes, so
+   they keep a white fill and a control edge. The footer's buttons keep the soft look. */
+.modal--pop .pop__outlined .btn--ghost:not(.pop__foot *) {
+  background: var(--surface);
+  border-color: var(--line-control);
+}
+.modal--pop .pop__outlined .btn--ghost:not(.pop__foot *):hover {
+  background: var(--surface-2);
 }
 .pop__link {
   border: 0;
@@ -404,12 +417,16 @@
 }
 .pop-seg .pop-menu__item {
   justify-content: center;
+  /* transparent until chosen, so choosing one doesn't shift the other */
+  border: 1.5px solid transparent;
   padding: 7px 10px;
   border-radius: var(--r-pill);
   color: var(--ink-2);
   font-size: calc(13.5px * var(--font-scale));
 }
+/* the purple edge shows the choice without relying on the fill, which is close to the track's in both themes */
 .pop-seg .pop-menu__item[data-state='checked'] {
+  border-color: var(--purple);
   background: var(--surface);
   color: var(--purple);
   box-shadow: var(--shadow-sm);

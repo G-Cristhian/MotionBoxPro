@@ -115,7 +115,8 @@
 .sizes button {
   flex: 0 1 auto;
   min-width: 0;
-  border: 0;
+  /* transparent until chosen, so choosing one doesn't shift the others */
+  border: 1.5px solid transparent;
   background: transparent;
   border-radius: var(--r-pill);
   padding: 8px 14px;
@@ -128,7 +129,9 @@
 .sizes button:hover {
   background: var(--purple-50);
 }
+/* the purple edge shows the choice without relying on the fill, which is close to the track's in both themes */
 .sizes button[aria-pressed='true'] {
+  border-color: var(--purple);
   background: var(--surface);
   color: var(--purple);
   box-shadow: var(--shadow-sm);

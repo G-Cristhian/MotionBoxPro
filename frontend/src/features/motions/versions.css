@@ -5,15 +5,18 @@
 .version__btn {
   gap: 6px;
 }
-/* the list takes the pop-out menu look (.pop-menu in popout.css); this only places it under the button */
+/* the list takes the pop-out menu look (.pop-menu in popout.css); this only places it under the button. It opens
+   leftwards from the button, so it is capped to the screen and long labels wrap rather than run off the left edge
+   on a phone or at a large text size */
 .version__menu {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  min-width: 240px;
+  min-width: min(240px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
 }
 .version__menu .pop-menu__label {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .version__note {
   width: 260px;

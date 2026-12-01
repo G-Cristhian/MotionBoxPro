@@ -315,7 +315,8 @@ textarea {
 }
 /* The red star after a required field's label; the input itself carries aria-required for screen readers */
 .field__required {
-  color: var(--pink);
+  /* --pink-strong: 5.8:1 on white (--pink is 4.46:1, under AA) */
+  color: var(--pink-strong);
   margin-left: 2px;
 }
 /* A field that failed its check: red until it holds a valid value (the hover rule below would win otherwise) */
@@ -343,12 +344,14 @@ textarea {
 }
 /* The browser's own dropdown keeps working as it does (keyboard, phones, screen readers) but takes the toolbar
    dropdown's look (.mselect select in motionsHome.css): its height, border, radius, chevron, hover and focus.
+   Keep the two alike.
    Only real <select>s: a few text fields carry .select too and must not show a chevron. The height is a minimum,
    so a larger text size grows the box instead of clipping the words. */
 select.select {
   min-height: 44px;
   padding: 8px 40px 8px 16px;
-  border-color: var(--line-card);
+  /* a form control's edge: --line-control (3:1 or more), not the decorative --line-card (tokens.css) */
+  border-color: var(--line-control);
   border-radius: var(--r-sm);
   color: var(--ink);
   font-size: calc(15px * var(--font-scale));

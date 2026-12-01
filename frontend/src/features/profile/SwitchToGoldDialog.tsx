@@ -52,6 +52,8 @@ export function SwitchToGoldDialog({
       title="Switch to Gold"
       subtitle={PLANS.gold.price}
       icon={<UserIcon size={20} />}
+      // while the card is being checked, as the footer's Cancel
+      closeDisabled={busy}
       onClose={onClose}
     >
       <form onSubmit={onSubmit}>

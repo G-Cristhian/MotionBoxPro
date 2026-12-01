@@ -239,7 +239,7 @@ export function AddCameraModal({
 
   return (
     <Modal onClose={onClose} title="Add Cameras to Studio" icon={<CameraIcon size={20} />}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="pop__outlined" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div
           className="record__tabs"
           role="tablist"

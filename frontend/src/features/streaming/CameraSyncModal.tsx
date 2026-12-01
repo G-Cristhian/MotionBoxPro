@@ -74,6 +74,8 @@ export function CameraSyncModal({
       title="Adjust Camera Sync & Offsets"
       subtitle={`Take: ${takeId} · Duration: ${duration}s`}
       icon={<ClockIcon size={20} />}
+      // while the take is processing, as the footer's Cancel
+      closeDisabled={processing}
       // wide, so a camera's five nudge buttons fit on one line
       wide
     >

@@ -125,6 +125,7 @@ export function AddRecordingDialog({
       // while a video uploads the dialog stays: closing or saving then would leave the clip out and hide a
       // refusal (scan 3, B-F1)
       onClose={uploading ? () => {} : onClose}
+      closeDisabled={uploading !== null}
       icon={<CameraIcon size={20} />}
       wide
     >
