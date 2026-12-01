@@ -390,18 +390,14 @@ function CameraMarker({ camera, goodPx, theme }: { camera: ViewCamera; goodPx: n
         <meshBasicMaterial color={check ? colours.check : colours.ok} />
       </mesh>
       <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-        <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>
-          {check && <span aria-hidden="true">⚠ </span>}
-          {/* on a phone only "Camera 1" shows; the camera list below has the rest */}
-          <span>
-            {camera.label.split(' · ')[0]}
-            {camera.label.includes(' · ') && (
-              <span className="results__camlabel-long"> · {camera.label.split(' · ').slice(1).join(' · ')}</span>
-            )}
-          </span>
-          {check && <span className="results__camlabel-note">{cameraNote(camera, goodPx)}</span>}
-          {/* never measured is not the same as good, so it says so */}
-          {mark === 'unknown' && <span className="results__camlabel-note">calibration error not recorded</span>}
+        {/* the camera's number in a small marker, orange when its calibration needs a check, dashed when its error
+            was never recorded (tab mock-ups, 2026-11-30); its name and verdict in words are in "Colours and cameras"
+            and beside it in the Setup tab */}
+        <div
+          className={`results__camnum${check ? ' results__camnum--check' : ''}${mark === 'unknown' ? ' results__camnum--unknown' : ''}`}
+          title={`${camera.label}: ${cameraNote(camera, goodPx)}`}
+        >
+          {camera.index + 1}
         </div>
       </Html>
     </group>
