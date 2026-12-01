@@ -164,7 +164,9 @@ export function useBrowserCameraIngest(sessionId = 'main') {
           rawList = await navigator.mediaDevices.enumerateDevices()
           videoList = rawList.filter((d) => d.kind === 'videoinput')
         } catch (err) {
-          granted = false
+          // no camera at all is not a permission problem: say so, so the list says "No webcams found", not "Allow access"
+          granted = err instanceof Error && (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError')
+          if (granted) videoList = []
           setScanError(cameraErrorText(err, 'The camera could not be opened. Try again.'))
         }
       }

@@ -65,7 +65,11 @@ export function MobileCameraPage() {
       streamRef.current = stream
       if (videoRef.current) {
         videoRef.current.srcObject = stream
-        await videoRef.current.play()
+        // the camera is already open here, so a preview that will not play (an autoplay block) is not an access
+        // problem; it gets its own message, since frames are drawn from this video and would freeze
+        await videoRef.current.play().catch(() => {
+          throw new Error('The camera is on, but its picture did not start. Tap the screen, then try again.')
+        })
       }
       setHasCamera(true)
       setErrorMessage(null)

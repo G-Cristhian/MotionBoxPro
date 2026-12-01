@@ -563,7 +563,8 @@
   text-align: left;
   min-height: 24px;
   font: inherit;
-  color: var(--purple);
+  /* --purple-strong: these sit on the grey page, where --purple is 4.3:1 */
+  color: var(--purple-strong);
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;

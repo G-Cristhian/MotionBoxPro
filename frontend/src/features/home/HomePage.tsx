@@ -9,7 +9,7 @@ import { StatusChip } from '@/components/ui/MotionCard'
 import { NewMotionDialog } from '@/components/ui/NewMotionDialog'
 import { NewProjectDialog } from '@/components/ui/NewProjectDialog'
 import { CameraIcon, FolderIcon, PlusIcon } from '@/components/ui/Icons'
-import { motionsInProject } from '@/lib/motions'
+import { motionsInProject, motionStatusLabel } from '@/lib/motions'
 import { fetchPlan, formatSize, PLANS, type PlanStatus } from '@/lib/plans'
 import { updatedText } from '@/lib/projects'
 import type { Motion, Recording } from '@/types'
@@ -247,10 +247,10 @@ export function HomePage() {
               <table className="w-full table-fixed border-collapse text-left">
                 <thead>
                   <tr className="border-b text-sm text-muted-foreground">
-                    <th scope="col" className={`${CELL} w-[34%] font-medium`}>Name</th>
-                    <th scope="col" className={`${CELL} w-[28%] font-medium`}>Project</th>
-                    <th scope="col" className={`${CELL} w-[16%] font-medium`}>Status</th>
-                    <th scope="col" className={`${CELL} w-[22%] text-right font-medium`}>Last edited</th>
+                    <th scope="col" className={`${CELL} w-[30%] font-medium`}>Name</th>
+                    <th scope="col" className={`${CELL} w-[26%] font-medium`}>Project</th>
+                    <th scope="col" className={`${CELL} w-[24%] font-medium`}>Status</th>
+                    <th scope="col" className={`${CELL} w-[20%] text-right font-medium`}>Last edited</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -279,7 +279,8 @@ export function HomePage() {
                           {more.length > 0 && <span className="ml-1 text-xs">+{more.length}</span>}
                         </td>
                         {/* the same status words and chip as the motion cards, so a motion reads the same everywhere */}
-                        <td className={`${CELL} truncate`}>
+                        {/* wide enough for the longest word (Cancelled) at mid-size windows; a chip cannot shorten with an ellipsis */}
+                        <td className={CELL} title={motionStatusLabel(m.status)}>
                           <StatusChip status={m.status} />
                         </td>
                         <td className={`${CELL} truncate text-right text-sm text-muted-foreground`}>

@@ -54,3 +54,9 @@ test('an OverconstrainedError object that is not a DOMException is still recogni
   const err = Object.assign(new Error('constraint'), { name: 'OverconstrainedError' })
   assert.match(cameraErrorText(err, FALLBACK), /^That camera could not be opened\./)
 })
+
+test('a blocked camera on the phone page does not tell the phone to use localhost', () => {
+  const err = Object.assign(new Error('blocked'), { name: 'SecurityError' })
+  assert.doesNotMatch(cameraErrorText(err, FALLBACK, 'phone'), /localhost/)
+  assert.match(cameraErrorText(err, FALLBACK, 'computer'), /localhost/)
+})

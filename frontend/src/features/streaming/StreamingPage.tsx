@@ -866,7 +866,9 @@ export function StreamingPage() {
           <div className="alert alert--info" role="status">
             <InfoIcon />
             <span>
-              <b>2 or more cameras recommended.</b> You have {activeCount} {activeCount === 1 ? 'camera' : 'cameras'} on. Add a phone or a second webcam so the motion can be measured in 3D.
+              <b>2 or more cameras recommended.</b> {activeCount === 0
+                ? 'No camera is on yet. Add two or more, such as a phone and a webcam, so the motion can be measured in 3D.'
+                : 'You have 1 camera on. Add a phone or a second webcam so the motion can be measured in 3D.'}
             </span>
             <span className="spacer" />
             <button

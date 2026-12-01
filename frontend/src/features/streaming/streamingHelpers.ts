@@ -220,7 +220,9 @@ export function cameraErrorText(err: unknown, fallback: string, device: 'compute
       return 'That camera could not be opened. It may have been unplugged: scan again and pick it from the list.'
     // thrown when the page is not secure (plain http on another computer) or the site blocks cameras
     case 'SecurityError':
-      return 'The browser blocks cameras on this page. Open it over https (or on this computer at localhost), then try again.'
+      return device === 'phone'
+        ? 'The browser blocks the camera on this page. Open the link from the QR code again, then try again.'
+        : 'The browser blocks cameras on this page. Open it over https (or on this computer at localhost), then try again.'
     case 'AbortError':
       return 'The camera stopped before it started. Try again.'
   }
