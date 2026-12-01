@@ -3,7 +3,10 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import { useSettings } from '@/app/SettingsProvider'
 import { loadVersionBvhText, type ApiVersionResults } from '@/lib/motions'
 import type { Motion } from '@/features/viewer/motion'
-import { AlertIcon } from '@/components/ui/Icons'
+import { KeyboardIcon } from '@/components/ui/Icons'
+import { KeptTabs } from '@/components/ui/KeptTabs'
+import { MarkTable } from './MarkTable'
+import { PopButton } from './PopButton'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { AtAGlance } from './AtAGlance'
 import { calibrationNoticeFor } from './calibrationWarning'
@@ -47,8 +50,17 @@ function wantsLessMotion(animation: string) {
 function keyTarget(target: EventTarget): KeyTarget {
   if (target instanceof HTMLButtonElement) return 'button'
   if (target instanceof HTMLInputElement && target.type === 'range') return 'range'
+  // the calibration banner's summary and the gear's checkboxes take Space themselves, as a button does
+  if (target instanceof HTMLInputElement && target.type === 'checkbox') return 'button'
+  if (target instanceof HTMLElement && target.tagName === 'SUMMARY') return 'button'
   return 'other'
 }
+
+const KEYS_TEXT =
+  'Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period step one frame, arrows on the time bar jump 5 seconds.'
+
+/** The side panel's tabs (tab mock-ups, 2026-11-30). */
+export type SideTab = 'overview' | 'setup' | 'export'
 
 /**
  * The results of one finished version: its skeleton playing in 3D with the cameras where they stood,
@@ -68,11 +80,15 @@ export function VersionResults({
   retryingResults,
   mainClassName,
   sideClassName,
-  sideTop,
-  sideBottom,
   notice,
-  above,
-  compactSide = false,
+  banner,
+  sideBelow,
+  tab,
+  onTabChange,
+  overviewTop,
+  overviewBottom,
+  setup,
+  exportPanel,
 }: {
   motionId: string
   /** the version shown; undefined when the motion has none yet */
@@ -91,20 +107,30 @@ export function VersionResults({
   retryingResults: boolean
   mainClassName: string
   sideClassName: string
-  /** what the side column starts with (the motion page's Export panel, the version page's facts) */
-  sideTop?: ReactNode
-  sideBottom?: ReactNode
   /** a line above the player, such as why a cancel did not stop this version */
   notice?: string | null
-  /** what the main column starts with, above the player (the motion page's version comparison) */
-  above?: ReactNode
+  /** between the 3D view and the transport, beside the calibration banner (the motion page's render progress) */
+  banner?: ReactNode
+  /** pinned under the side panel's tabs, always visible (the motion page's run log) */
+  sideBelow?: ReactNode
   /**
-   * The motion page's narrower side column: the joint quality note, the colour key and the camera list sit
-   * behind one closed "Colours and cameras" section (Gianni, 2026-11-29: the side bars are "very cluttered").
+   * The side panel's tab: Overview (this view's numbers), Setup and Export (tab mock-ups, 2026-11-30). The page
+   * keeps it, so "New version" can open Setup and the header's "Export take" can open Export.
    */
-  compactSide?: boolean
+  tab: SideTab
+  onTabChange: (tab: SideTab) => void
+  /** at the top of Overview (the version page's take facts) */
+  overviewTop?: ReactNode
+  /** at the bottom of Overview (the settings this version was made with, the version comparison) */
+  overviewBottom?: ReactNode
+  setup: ReactNode
+  exportPanel: ReactNode
 }) {
-  const { settings, theme: themeNow } = useSettings()
+  const { settings, theme: themeNow, update } = useSettings()
+  // the gear's "Show the cameras in the 3D view"; the camera list and the 2D views stay either way
+  const [showCameras, setShowCameras] = useState(true)
+  // the capture quality card's tab
+  const [qualityTab, setQualityTab] = useState<'stretches' | 'joints' | 'cameras'>('stretches')
   const [attempt, setAttempt] = useState(0)
   const [skeleton, setSkeleton] = useState<SkeletonLoad>({ kind: 'idle' })
   // Try again on the skeleton keeps its message and button ("Trying…") until the answer, so keyboard focus stays;
@@ -300,14 +326,20 @@ export function VersionResults({
     jumpFromTimeline(mark.start, skeletonJointFor(quality.file, jointNames, mark.joint))
     setPickedCamera(mark.camera)
     if (mark.camera) {
-      const tile = document.getElementById(`ctile-${mark.camera}`)
-      tile?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth', block: 'nearest' })
+      // a stretch that names a camera opens the Cameras tab on that camera's view. The row pressed is now hidden,
+      // so focus goes to the tab's panel, read from the top, and the camera's view is scrolled into sight
+      const camera = mark.camera
+      setQualityTab('cameras')
+      requestAnimationFrame(() => {
+        const tile = document.getElementById(`ctile-${camera}`)
+        tile?.closest<HTMLElement>('[role="tabpanel"]')?.focus({ preventScroll: true })
+        tile?.scrollIntoView({ behavior: lessMotion ? 'auto' : 'smooth', block: 'nearest' })
+      })
     }
   }
   const missingReason = quality.kind === 'missing' ? quality.reason : 'Loading the joint quality…'
 
-  // the joint quality note, the colour key and the camera list: open on the version page, behind
-  // "Colours and cameras" on the motion page (compactSide)
+  // the joint quality note, the colour key and the camera list, behind "Colours and cameras" in the Overview tab
   const sideDetails = () => (
     <>
         <h2 ref={qualityHeading} className="eyebrow">
@@ -339,26 +371,14 @@ export function VersionResults({
 
   return (
     <>
-      <div className={mainClassName}>
-        {above}
+      <div className={`${mainClassName} vr__main`}>
         {notice && (
           <p className="results__notice" role="status">
             {notice}
           </p>
         )}
-        {calibration && (
-          <div className="results__notice results__notice--problem" role="status">
-            <AlertIcon />
-            <div>
-              <p>
-                <b>{calibration.headline}</b>
-              </p>
-              <p>{calibration.detail}</p>
-            </div>
-          </div>
-        )}
         <div
-          className="results__viewer"
+          className="results__viewer tcard tcard--flush"
           ref={viewerRef}
           onKeyDown={onKeyDown}
           role="group"
@@ -402,7 +422,7 @@ export function VersionResults({
                       motion={skeleton.kind === 'ready' ? skeleton.motion : null}
                       playback={skeleton.kind === 'ready' ? skeleton.playback : null}
                       controlsRef={controlsRef}
-                      cameras={results?.cameras ?? null}
+                      cameras={showCameras ? (results?.cameras ?? null) : null}
                       calibrationGoodPx={results?.calibration_good_px ?? 3}
                       table={table}
                       selectedJoint={selectedJoint}
@@ -445,7 +465,17 @@ export function VersionResults({
                 />
               </div>
             )}
-            {webgl && !sceneCrashed && skeleton.kind !== 'error' && <ViewButtons controlsRef={controlsRef} />}
+            {webgl && !sceneCrashed && skeleton.kind !== 'error' && (
+              <ViewButtons
+                controlsRef={controlsRef}
+                viewer={{
+                  freeze: settings.freezeViewport,
+                  onFreeze: (freezeViewport) => update({ freezeViewport }),
+                  showCameras,
+                  onShowCameras: setShowCameras,
+                }}
+              />
+            )}
             {/* the number behind what the pointer is over; keyboard and screen-reader users get the same from the panel */}
             {pointed && <p ref={pointedText} className="results__pointed" aria-hidden="true" />}
             {skeleton.kind === 'ready' && cameraProblem && (
@@ -463,26 +493,34 @@ export function VersionResults({
               </div>
             )}
           </div>
-          {skeleton.kind === 'ready' && <Transport playback={skeleton.playback} />}
+          {/* a render kept with a calibration error over the limit (issue #191): a banner under the view that
+              opens to say more (tab mock-ups, 2026-11-30) */}
+          {calibration && (
+            <details className="calbanner">
+              <summary>
+                <span>{calibration.headline}</span>
+              </summary>
+              <p>{calibration.detail}</p>
+            </details>
+          )}
+          {banner}
           {skeleton.kind === 'ready' && (
-            <p className="results__keys" id="results-keys">
-              Keys while the player has focus: K or Space play and pause, J and L jump 10 seconds, comma and period step
-              one frame, arrows on the time bar jump 5 seconds.
+            <Transport
+              playback={skeleton.playback}
+              end={
+                <PopButton label="Keyboard shortcuts" icon={<KeyboardIcon size={18} />} className="results__tbtn" panelClassName="results__keyspop">
+                  <p aria-hidden="true">{KEYS_TEXT}</p>
+                </PopButton>
+              }
+            />
+          )}
+          {/* the keys stay in the page for screen readers (the player's description); sighted users open them above */}
+          {skeleton.kind === 'ready' && (
+            <p className="sr-only" id="results-keys">
+              {KEYS_TEXT}
             </p>
           )}
         </div>
-        {skeleton.kind === 'ready' && number !== undefined && (
-          <CameraTiles
-            motionId={motionId}
-            number={number}
-            results={results}
-            resultsProblem={resultsProblem}
-            onRetryResults={onRetryResults}
-            retryingResults={retryingResults}
-            playback={skeleton.playback}
-            picked={pickedCamera}
-          />
-        )}
         {skeleton.kind === 'ready' && (
           <QualityTimeline
             table={table}
@@ -493,8 +531,68 @@ export function VersionResults({
             onToggle={() => setJointsOpen((o) => !o)}
             onJump={jumpFromTimeline}
             marks={marks}
-            totalMarks={totalMarks}
             onMark={jumpToMark}
+            tabs={
+              <KeptTabs
+                className="qtimeline__tabs"
+                label="Capture quality details"
+                value={qualityTab}
+                onValueChange={(v) => setQualityTab(v as typeof qualityTab)}
+                tabs={[
+                  {
+                    value: 'stretches',
+                    label: 'Flagged stretches',
+                    content: (
+                      <MarkTable
+                        marks={marks}
+                        total={totalMarks}
+                        fps={skeleton.playback.fps}
+                        hasQuality={quality.kind === 'ready'}
+                        missingReason={missingReason}
+                        onMark={jumpToMark}
+                      />
+                    ),
+                  },
+                  {
+                    value: 'joints',
+                    label: 'Per-joint',
+                    content:
+                      table || (quality.kind === 'missing' && results?.quality_summary) ? (
+                        <JointSummary
+                          table={table}
+                          rows={rows}
+                          // the stored summary stands in only once the per-frame file is known to be missing
+                          summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
+                          fps={skeleton.playback.fps}
+                          onJump={jumpFromTable}
+                          onShowPlayer={showPlayer}
+                        />
+                      ) : (
+                        <p className="results__muted" role="status">
+                          {missingReason}
+                        </p>
+                      ),
+                  },
+                  {
+                    value: 'cameras',
+                    label: 'Cameras',
+                    content:
+                      number !== undefined ? (
+                        <CameraTiles
+                          motionId={motionId}
+                          number={number}
+                          results={results}
+                          resultsProblem={resultsProblem}
+                          onRetryResults={onRetryResults}
+                          retryingResults={retryingResults}
+                          playback={skeleton.playback}
+                          picked={pickedCamera}
+                        />
+                      ) : null,
+                  },
+                ]}
+              />
+            }
           >
             <QualityPanel
               rows={rows}
@@ -509,52 +607,78 @@ export function VersionResults({
             />
           </QualityTimeline>
         )}
-        {skeleton.kind === 'ready' && (
-          <JointSummary
-            table={table}
-            rows={rows}
-            // the stored summary stands in only once the per-frame file is known to be missing
-            summary={quality.kind === 'missing' ? (results?.quality_summary ?? null) : null}
-            fps={skeleton.playback.fps}
-            onJump={jumpFromTable}
-            onShowPlayer={showPlayer}
-          />
-        )}
       </div>
 
-      <aside className={sideClassName} aria-label="About this version">
-        {sideTop}
-        {!pending && (
-          <>
-        <AtAGlance
-          glance={results?.glance ?? null}
-          loading={!results && !resultsProblem}
-          failed={!results && !!resultsProblem}
-          onRetry={onRetryResults}
-          retrying={retryingResults}
+      {/* the side panel: Overview, Setup and Export (tab mock-ups, 2026-11-30). Every tab stays mounted, so a
+          half-filled form, a video check or a download keeps going while another tab is shown */}
+      <aside className={`${sideClassName} mside vr__side`} aria-label="About this version">
+        <KeptTabs
+          label="Version panels"
+          listClassName="ktabs__list--even"
+          value={tab}
+          onValueChange={(v) => onTabChange(v as SideTab)}
+          tabs={[
+            {
+              value: 'overview',
+              label: 'Overview',
+              content: (
+                <div className="mside__body">
+                  {overviewTop}
+                  {pending ? (
+                    <p className="tcard results__muted">
+                      The numbers for this motion show here once a version has finished rendering.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="tcard">
+                        <AtAGlance
+                          glance={results?.glance ?? null}
+                          loading={!results && !resultsProblem}
+                          failed={!results && !!resultsProblem}
+                          onRetry={onRetryResults}
+                          retrying={retryingResults}
+                        />
+                      </div>
+                      {skeleton.kind === 'ready' && (
+                        <section className="tcard" aria-labelledby="take-details-title">
+                          <h2 id="take-details-title" className="tcard__title">
+                            Take details
+                          </h2>
+                          <dl className="tcard__rows">
+                            <div>
+                              <dt>Length</dt>
+                              <dd className="mono">{clockText(skeleton.playback.duration)}</dd>
+                            </div>
+                            <div>
+                              <dt>Frames</dt>
+                              <dd className="mono">
+                                {skeleton.playback.frames.toLocaleString()} at {Math.round(skeleton.motion.fps)} fps
+                              </dd>
+                            </div>
+                          </dl>
+                        </section>
+                      )}
+                      {/* the joint quality note, the colour key and the camera list, closed until opened (Gianni,
+                          2026-11-29: the side bars are "very cluttered"); opened when the joint quality failed to
+                          load, so its Try again is in view (scan 3, A-F3) */}
+                      <details
+                        className="results__more tcard"
+                        open={quality.kind === 'missing' && quality.canRetry ? true : undefined}
+                      >
+                        <summary>Colours and cameras</summary>
+                        <div className="results__morebody">{sideDetails()}</div>
+                      </details>
+                    </>
+                  )}
+                  {overviewBottom}
+                </div>
+              ),
+            },
+            { value: 'setup', label: 'Setup', content: <div className="mside__body">{setup}</div> },
+            { value: 'export', label: 'Export', content: <div className="mside__body">{exportPanel}</div> },
+          ]}
         />
-        {skeleton.kind === 'ready' && (
-          <dl className="results__facts">
-            <dt>Length</dt>
-            <dd className="mono">{clockText(skeleton.playback.duration)}</dd>
-            <dt>Frames</dt>
-            <dd className="mono">
-              {skeleton.playback.frames.toLocaleString()} at {Math.round(skeleton.motion.fps)} fps
-            </dd>
-          </dl>
-        )}
-        {compactSide ? (
-          // opened when the joint quality failed to load, so its Try again is in view (scan 3, A-F3)
-          <details className="results__more" open={quality.kind === 'missing' && quality.canRetry ? true : undefined}>
-            <summary>Colours and cameras</summary>
-            <div className="results__morebody">{sideDetails()}</div>
-          </details>
-        ) : (
-          sideDetails()
-        )}
-          </>
-        )}
-        {sideBottom}
+        {sideBelow}
       </aside>
     </>
   )

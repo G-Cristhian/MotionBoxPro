@@ -2,7 +2,9 @@ import { useEffect, useId, useState } from 'react'
 import { ExportIcon } from '@/components/ui/Icons'
 import {
   downloadVersionExport,
+  EXPORT_FORMAT_ID,
   EXPORT_FORMATS,
+  versionLabel,
   type ApiMotionVersion,
   type ExportFormat,
 } from '@/lib/motions'
@@ -58,7 +60,8 @@ export function ExportPanel({
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const reasonId = useId()
-  const formatId = useId()
+  // fixed, so the header's "Export take" button can put focus here (one Export panel per page)
+  const formatId = EXPORT_FORMAT_ID
   const blocked = blockedReason(version, latestDone)
 
   // a message about one version doesn't carry over to another
@@ -67,14 +70,16 @@ export function ExportPanel({
     setSaved(null)
   }, [version?.uuid, version?.status])
 
-  const facts = version
+  // "330 at 30 fps (0:11.0)", as far as the version knows them (tab mock-ups, 2026-11-30)
+  const frames = version
     ? [
-        `Version ${version.number}`,
-        version.duration_s != null ? duration(version.duration_s) : null,
-        version.fps != null ? `${Math.round(version.fps * 10) / 10} fps` : null,
-        version.frame_count != null ? `${version.frame_count} frames` : null,
-      ].filter(Boolean)
-    : []
+        version.frame_count != null ? `${version.frame_count}` : null,
+        version.fps != null ? `at ${Math.round(version.fps * 10) / 10} fps` : null,
+        version.duration_s != null ? `(${duration(version.duration_s)})` : null,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : ''
 
   async function onExport() {
     if (!version || blocked) return
@@ -91,11 +96,26 @@ export function ExportPanel({
   }
 
   return (
-    <div className="stack" style={{ gap: 18 }}>
-      <h3 style={{ fontSize: 17 }}>Export take</h3>
-      <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-        {[motionName, ...facts].join(' · ')}
-      </p>
+    <div className="stack tcard exportp" style={{ gap: 14 }}>
+      <h2 className="tcard__title">Export take</h2>
+      <dl className="tcard__rows">
+        <div>
+          <dt>Take</dt>
+          <dd>{motionName}</dd>
+        </div>
+        {version && (
+          <div>
+            <dt>Version</dt>
+            <dd>{versionLabel(version)}</dd>
+          </div>
+        )}
+        {frames && (
+          <div>
+            <dt>Frames</dt>
+            <dd>{frames}</dd>
+          </div>
+        )}
+      </dl>
       <div className="field">
         <label className="field__label" htmlFor={formatId}>
           Format

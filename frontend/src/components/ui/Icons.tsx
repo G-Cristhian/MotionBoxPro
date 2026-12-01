@@ -143,6 +143,14 @@ export const MoreIcon = ({ size = 18 }: IconProps) => (
     <circle cx="19" cy="12" r="2" />
   </svg>
 )
+/** ⋮, the motion page header's menu (tab mock-ups, 2026-11-30) */
+export const MoreVerticalIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)} strokeWidth={0} fill="currentColor">
+    <circle cx="12" cy="5" r="2" />
+    <circle cx="12" cy="12" r="2" />
+    <circle cx="12" cy="19" r="2" />
+  </svg>
+)
 
 export const LogoMark = ({ size = 26 }: IconProps) => (
   <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">

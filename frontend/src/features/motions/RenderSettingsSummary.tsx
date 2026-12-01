@@ -34,8 +34,10 @@ export function RenderSettingsSummary({
   const other = SMOOTHER_LABEL[otherSmoother(settings.smoother)]
 
   return (
-    <section className="panel" aria-label="Render settings" style={{ marginTop: 16 }}>
-      <p className="eyebrow">Render settings</p>
+    <section className="tcard" aria-labelledby={`made-with-${version.uuid}`}>
+      <h2 id={`made-with-${version.uuid}`} className="tcard__title">
+        Version {version.number} was made with
+      </h2>
       <ul className="rsettings__summary">
         {lines.map((line) => (
           <li key={line}>{line}</li>

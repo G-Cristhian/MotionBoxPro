@@ -16,7 +16,6 @@ import {
   POSE_LABEL,
   startRendering,
   type ApiMotion,
-  type ApiMotionRecording,
   type ApiVersionResults,
   type ApiReusableCalibrations,
   type ApiVideoCheck,
@@ -25,7 +24,18 @@ import {
 import { CompareVersions } from './CompareVersions'
 import { RenderSettingsForm } from './RenderSettingsForm'
 import { RenderSettingsSummary } from './RenderSettingsSummary'
-import { checkSettings, followCameras, formFrom, rerunSettings, toRequest, type SettingsForm } from './renderSettings'
+import {
+  checkSettings,
+  followCameras,
+  formFrom,
+  loudnessLabel,
+  normalise,
+  otherSmoother,
+  rerunSettings,
+  SMOOTHER_LABEL,
+  toRequest,
+  type SettingsForm,
+} from './renderSettings'
 import { AddRecordingDialog } from './AddRecordingDialog'
 import { ExportPanel } from './ExportPanel'
 import { LogPanel } from './LogPanel'
@@ -33,8 +43,14 @@ import { PerformerDialog } from './PerformerDialog'
 import { RenderProgress } from './RenderProgress'
 import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
-import { VersionResults } from '@/features/results/VersionResults'
+import { VersionResults, type SideTab } from '@/features/results/VersionResults'
 import { crumbProject } from './crumbs'
+import { CalibrationBadge } from '@/features/results/CameraList'
+import { cameraSpec, camerasByRecording } from '@/features/results/cameras'
+import { ExportIcon } from '@/components/ui/Icons'
+import { EXPORT_FORMAT_ID } from '@/lib/motions'
+import { MotionPageMenu } from './MotionPageMenu'
+import { useFitToWindow } from '@/lib/useFitToWindow'
 import '@/features/projects/projects.css'
 
 /** What the 3D scene says before a finished take is in it: a status, and a failed render's last log lines. */
@@ -45,13 +61,6 @@ interface ViewerState {
 }
 
 
-/** One camera's device line under its recording: its size and frame rate, as far as the recording knows them. */
-function cameraSpec(r: ApiMotionRecording) {
-  const size = r.width && r.height ? `${r.width}×${r.height}` : 'size unknown'
-  const rate = r.fps ? ` · ${Math.round(r.fps)} fps` : ''
-
-  return `${size}${rate}`
-}
 
 // a running render is polled this often. With no successful reload for LOST_AFTER_MS the connection
 // counts as lost; matches STALE_AFTER_SECONDS in the backend's apps/motions/rendering.py
@@ -109,6 +118,9 @@ export function MotionPage() {
   const versions = detail?.versions ?? []
   // the Export tab's format, here so it survives the tab's reset when another version is shown
   const [exportFormat, setExportFormat] = useState<ExportFormat>('bvh')
+  // the side panel's tab (tab mock-ups, 2026-11-30): Overview once the motion has a finished version, Setup before
+  const [tab, setTab] = useState<SideTab>('setup')
+  const tabChosenFor = useRef<string | null>(null)
   const current = versions.find((v) => v.uuid === selectedVersion) ?? versions[versions.length - 1] ?? null
   // the version being rendered: queued or running. The server renders one per motion at a time
   const runningUuid = versions.find((v) => v.status === 'queued' || v.status === 'running')?.uuid ?? null
@@ -403,9 +415,35 @@ export function MotionPage() {
   }
 
   // "New version" renders nothing by itself: the pose model and the start button are in the processing panel
+  // it sits in the Setup tab, so that tab opens first; focus goes to the pose model, as the menu item that led here
+  // closes (and a render error said there is read from it)
   function showProcessing() {
-    document.getElementById('processing')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setTab('setup')
+    requestAnimationFrame(() => {
+      const panel = document.getElementById('processing')
+      panel?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      // the pose model when "More settings" is open, otherwise its button
+      panel?.querySelector<HTMLElement>('select, .rsettings__toggle')?.focus({ preventScroll: true })
+    })
   }
+
+  // the header's "Export take": the Export tab, with focus on the format (tab mock-ups, 2026-11-30)
+  function openExport() {
+    setTab('export')
+    requestAnimationFrame(() => document.getElementById(EXPORT_FORMAT_ID)?.focus())
+  }
+
+  // a motion opens on Overview when it has a finished version, otherwise on Setup, where a render starts; once per
+  // motion, so a poll or a finished render doesn't take the reader off the tab they chose
+  useEffect(() => {
+    if (!detail || tabChosenFor.current === detail.uuid) return
+    tabChosenFor.current = detail.uuid
+    setTab(detail.versions.some((v) => v.status === 'done') ? 'overview' : 'setup')
+  }, [detail])
+
+  // the two columns fill the window under the header, each scrolling inside itself (results.css, .fitcols)
+  const columnsRef = useRef<HTMLDivElement>(null)
+  useFitToWindow(columnsRef, detail !== null)
 
   async function onStartRendering() {
     if (!motionId) return
@@ -576,6 +614,259 @@ export function MotionPage() {
 
   const crumb = crumbProject(detail.projects, fromProject)
 
+  // each camera's calibration error in the shown version, by recording: the results name cameras by their video
+  const calibrationFor = camerasByRecording(results)
+  const calibrationGoodPx = results?.calibration_good_px ?? 3
+
+  // the Setup tab, laid out as the tab mock-ups draw it (2026-11-30): a Cameras card, a Performer card, a Render
+  // settings card with the next render's choices as rows, then Start rendering
+  const nextSmoother = SMOOTHER_LABEL[settingsForm.smoother] ?? settingsForm.smoother
+  const nextSync = `${settingsForm.syncSignal === 'chirp' ? 'Chirp' : 'Clap'} · ${loudnessLabel(settingsForm.clapLoudness)} loudness`
+  const typedTimes = settingsForm.clapTimes.some((t) => t.trim() !== '')
+  // "Rerun with <the other smoother>" on the shown finished render (SPEC-wave2.md item 4)
+  const canRerun = Boolean(current && showResults && current.source === 'pipeline')
+  const rerunWith = current ? SMOOTHER_LABEL[otherSmoother(normalise(current.settings).smoother)] : ''
+  const rerunHeightChanged =
+    current !== null && renderHeight !== null && current.height_m !== null && Math.abs(renderHeight.height_m - current.height_m) > 0.005
+  const setupPanel = (
+    <>
+      <section className="tcard" aria-labelledby="setup-cameras">
+        <h2 id="setup-cameras" className="tcard__title">
+          Cameras
+        </h2>
+        {lost && <p className="ws__note">Lost connection with the server.</p>}
+        {/* a render waiting, running, failed or cancelled; a finished one needs no line */}
+        {!lost && detail.status !== 'draft' && detail.status !== 'done' && (
+          <p className="ws__note">{MOTION_STATUS_LABEL[detail.status] ?? detail.status}</p>
+        )}
+        <div className="setup__cams">
+          {detail.recordings.map((r, i) => (
+            <div key={r.uuid} className="setup__cam">
+              <div className="setup__camtext">
+                <p className="setup__camname">
+                  {/* the project goes along, so the recording's link back to this motion keeps it (issue #260, scan F2) */}
+                  <Link
+                    to={
+                      fromProject
+                        ? `/recordings/${r.recording}?project=${encodeURIComponent(fromProject)}`
+                        : `/recordings/${r.recording}`
+                    }
+                  >
+                    Cam {r.camera_slot + 1} · {r.name || 'Untitled recording'}
+                  </Link>
+                  {i === 0 && detail.recordings.length > 1 && <span> (Reference)</span>}
+                </p>
+                <p className="setup__camspec">{cameraSpec(r)}</p>
+              </div>
+              {/* the shown version's calibration error for this camera */}
+              <CalibrationBadge camera={calibrationFor.get(r.recording)} goodPx={calibrationGoodPx} versionNumber={currentNumber} />
+              {/* the order is locked with the recordings once a version exists */}
+              {!locked && detail.recordings.length > 1 && (
+                <div className="takelist__move">
+                  <button
+                    type="button"
+                    id={`cam-${r.recording}-up`}
+                    className="takelist__action"
+                    disabled={i === 0 || ordering}
+                    aria-label={`Move Cam ${r.camera_slot + 1} up${i === 1 ? ', making it the reference camera' : ''}`}
+                    onClick={() => void moveCamera(i, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    id={`cam-${r.recording}-down`}
+                    className="takelist__action"
+                    disabled={i === detail.recordings.length - 1 || ordering}
+                    aria-label={`Move Cam ${r.camera_slot + 1} down`}
+                    onClick={() => void moveCamera(i, 1)}
+                  >
+                    ↓
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {detail.recordings.length === 0 && <p className="ws__note">No recordings in this motion yet.</p>}
+        {recordingError && (
+          <p role="alert" className="setup__error">
+            {recordingError}
+          </p>
+        )}
+        <button type="button" className="btn btn--ghost btn--block setup__btn" disabled={locked} onClick={() => setAddingRecording(true)}>
+          Choose recordings
+        </button>
+        {locked ? (
+          // the way to unlock it stays visible, not only in a hover title (scan 3, A-F6)
+          <p className="ws__note">Locked while this motion has versions (delete them from the ⋮ menu to change it)</p>
+        ) : (
+          detail.recordings.length > 1 && (
+            <p className="ws__note">Cam 1 is the reference the others are placed from. The arrows change the order.</p>
+          )
+        )}
+        {motionId && (
+          <VideoCheck
+            motionId={motionId}
+            recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
+            count={detail.recordings.length}
+            settings={forCheck.settings}
+            partial={forCheck.partial}
+            onResult={(result) => {
+              setCheckResult(result)
+              setCheckedOrder(result ? order : null)
+            }}
+          />
+        )}
+      </section>
+
+      {/* one performer for every camera (Gianni, 2026-11-29: "It should be a performer per motion") */}
+      <section className="tcard" aria-labelledby="setup-performer">
+        <h2 id="setup-performer" className="tcard__title">
+          Performer
+        </h2>
+        <div className="setup__performer">
+          <p title={detail.performer?.full_name ?? undefined}>
+            {detail.performer?.full_name ?? (detail.performer_height !== null ? 'Height only' : 'No performer yet')}
+            {renderHeight !== null ? ` · ${renderHeight.height_m.toFixed(2)} m` : ''}
+            {renderHeight === null && <span className="setup__camspec"> · height not set</span>}
+          </p>
+          {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
+          <button
+            type="button"
+            className="btn btn--ghost setup__btn"
+            // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
+            aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
+            onClick={() => setChoosingPerformer(true)}
+          >
+            {detail.performer || detail.performer_height !== null ? 'Change' : 'Set performer'}
+          </button>
+        </div>
+      </section>
+
+      {/* the next render's settings as rows; "More settings" opens the form. The shown version's own settings are in
+          Overview ("was made with") */}
+      <section id="processing" className="tcard" aria-labelledby="setup-render">
+        <h2 id="setup-render" className="tcard__title">
+          Render settings
+        </h2>
+        <dl className="tcard__rows" aria-describedby="setup-render-note">
+          <div>
+            <dt>Pose model</dt>
+            <dd>{POSE_LABEL[poseModel] ?? poseModel}</dd>
+          </div>
+          <div>
+            <dt>Smoother</dt>
+            <dd>{nextSmoother}</dd>
+          </div>
+          <div>
+            <dt>Sync</dt>
+            <dd>{nextSync}</dd>
+          </div>
+          {typedTimes && (
+            <div>
+              <dt>{settingsForm.syncSignal === 'chirp' ? 'Chirp' : 'Clap'} times</dt>
+              <dd>Typed</dd>
+            </div>
+          )}
+          {settingsForm.calibrationFrom && (
+            <div>
+              <dt>Calibration</dt>
+              <dd>Reused</dd>
+            </div>
+          )}
+        </dl>
+        <p id="setup-render-note" className="sr-only">
+          The settings the next version you render will use.
+        </p>
+        <RenderSettingsForm
+          form={settingsForm}
+          onChange={(next) => {
+            if (settingsFor.current) settingsFor.current = { ...settingsFor.current, edited: true }
+            setSettingsForm(next)
+          }}
+          cameraNames={cameraNames}
+          check={checkResult}
+          checkedCameras={checkResult ? checkedOrder : null}
+          hasLens={hasLens}
+          calibrations={calibrations}
+          before={
+            <label className="field">
+              <span className="field__label">Pose model</span>
+              <select className="select" value={poseModel} onChange={(e) => setPoseModel(e.target.value)}>
+                {Object.entries(POSE_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+        />
+        {canRerun && current && (
+          <>
+            <button
+              type="button"
+              className="btn btn--ghost btn--block setup__btn"
+              aria-label={`Rerun version ${current.number} with ${rerunWith}`}
+              disabled={busy || lost || rendering}
+              onClick={() => void onRerunOtherSmoother()}
+            >
+              {rendering ? 'Starting…' : `Rerun with ${rerunWith}`}
+            </button>
+            {rerunHeightChanged && renderHeight && (
+              <p className="ws__note">
+                The rerun uses the height set now, {renderHeight.height_m.toFixed(2)} m, not this render&apos;s{' '}
+                {current.height_m?.toFixed(2)} m.
+              </p>
+            )}
+          </>
+        )}
+        {!settingsCheck.ok && (
+          <ul role="alert" className="setup__error">
+            {settingsCheck.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <button type="button" className="btn btn--primary btn--block setup__start" disabled={!canRender || !settingsCheck.ok} onClick={onStartRendering}>
+        {rendering ? 'Starting…' : 'Start rendering'}
+      </button>
+      {detail.recordings.length < 2 && <p className="ws__note">Add at least 2 recordings to render.</p>}
+      {renderHeight === null && (
+        <p className="ws__note">
+          {/* a performer without a height needs only the height (scan 2, F3) */}
+          {detail.performer ? `Add a height for ${detail.performer.full_name} to render.` : 'Set the performer (or a height) to render.'}
+        </p>
+      )}
+      {busy && (
+        <p className="ws__note">
+          {runningQueuePosition
+            ? 'A render is waiting for a free slot; rerun or render again once it has finished.'
+            : 'A render is running; rerun or render again once it has finished.'}
+        </p>
+      )}
+      {lostNotice && (
+        <p role="alert" className="setup__error">
+          Lost connection with server.
+        </p>
+      )}
+      {renderError && (
+        <p role="alert" className="setup__error">
+          {renderError}
+        </p>
+      )}
+    </>
+  )
+
+  // lines above the player: a lost connection (the Setup tab may not be open to say so) and a cancel that came late
+  const notices = [
+    lost ? "Lost connection with the server. The render's progress is unknown until it answers again." : null,
+    current?.cancel_requested ? 'Cancel arrived after this render had finished, so its result is kept.' : null,
+  ].filter(Boolean)
+
   return (
     <>
       <div className="ws__bar">
@@ -592,8 +883,11 @@ export function MotionPage() {
               <Link to="/motions">Motions</Link>
             </>
           )}
-          <span style={{ color: 'var(--muted-2)' }}>/</span>
-          <b>{detail.name}</b>
+          {/* a divider, then the motion's name as the page's title (tab mock-ups, 2026-11-30) */}
+          <span className="ws__crumbdiv" aria-hidden="true" />
+          <b className="ws__crumbtitle" aria-current="page">
+            {detail.name}
+          </b>
         </nav>
         <span className="spacer" />
         <VersionPicker
@@ -603,256 +897,48 @@ export function MotionPage() {
           onSelect={setSelectedVersion}
           onNewVersion={showProcessing}
         />
-        {/* any render that is not waiting or running can go (SPEC-wave2.md item 1) */}
-        {current && current.status !== 'queued' && current.status !== 'running' && (
-          <button
-            type="button"
-            className="btn btn--danger btn--sm"
-            style={{ marginLeft: 8 }}
-            onClick={() => setConfirming('version')}
-          >
-            Delete v{current.number}
-          </button>
-        )}
+        {/* Delete version, Delete motion and the run log (tab mock-ups, 2026-11-30) */}
+        <MotionPageMenu
+          versionNumber={current?.number ?? null}
+          // any render that is not waiting or running can go (SPEC-wave2.md item 1)
+          canDeleteVersion={current !== null && current.status !== 'queued' && current.status !== 'running'}
+          onDeleteVersion={() => setConfirming('version')}
+          deleteMotionBlocked={busy ? 'A render is waiting or running. Cancel it first to delete the motion.' : null}
+          onDeleteMotion={() => setConfirming('motion')}
+        />
+        {/* opens the Export tab, where the format is chosen and any reason it can't export is shown */}
+        <button type="button" className="btn btn--primary btn--sm" onClick={openExport}>
+          <ExportIcon />
+          Export take
+        </button>
       </div>
 
-      <div className="ws">
-        {/* ---------------- cameras / performer / render ----------------
-            Kept short (Gianni, 2026-11-29: "The left side bar is too busy right now"): one line per camera, one
-            performer row, the render controls; long explanations are one line each */}
-        <aside className="ws__left">
-          <section>
-            <h2 className="eyebrow ws__heading">
-              Cameras <span className="ws__count">{detail.recording_count}</span>
-            </h2>
-            {lost && <p className="ws__note">Lost connection with the server.</p>}
-            {!lost && detail.status !== 'draft' && (
-              <p className="ws__note">{MOTION_STATUS_LABEL[detail.status] ?? detail.status}</p>
-            )}
-            <div className="takelist">
-              {detail.recordings.map((r, i) => (
-                <div key={r.uuid} className="takelist__row takelist__row--order">
-                  <div className="takelist__text">
-                    <p className="takelist__name">
-                      <span className="ws__cam">Cam {r.camera_slot + 1}</span>{' '}
-                      {/* the project goes along, so the recording's link back to this motion keeps it (issue #260, scan F2) */}
-                      <Link to={fromProject ? `/recordings/${r.recording}?project=${encodeURIComponent(fromProject)}` : `/recordings/${r.recording}`}>
-                        {r.name || 'Untitled recording'}
-                      </Link>
-                    </p>
-                    <p className="takelist__specs">
-                      {i === 0 && detail.recordings.length > 1 ? 'Reference · ' : ''}
-                      {cameraSpec(r)}
-                    </p>
-                  </div>
-                  {/* the order is locked with the recordings once a version exists */}
-                  {!locked && detail.recordings.length > 1 && (
-                    <div className="takelist__move">
-                      <button
-                        type="button"
-                        id={`cam-${r.recording}-up`}
-                        className="takelist__action"
-                        disabled={i === 0 || ordering}
-                        aria-label={`Move Cam ${r.camera_slot + 1} up${i === 1 ? ', making it the reference camera' : ''}`}
-                        onClick={() => void moveCamera(i, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        id={`cam-${r.recording}-down`}
-                        className="takelist__action"
-                        disabled={i === detail.recordings.length - 1 || ordering}
-                        aria-label={`Move Cam ${r.camera_slot + 1} down`}
-                        onClick={() => void moveCamera(i, 1)}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            {detail.recordings.length === 0 && (
-              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
-                No recordings in this motion yet.
-              </p>
-            )}
-            {recordingError && (
-              <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, marginTop: 10 }}>
-                {recordingError}
-              </p>
-            )}
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              style={{ marginTop: 12 }}
-              disabled={locked}
-              onClick={() => setAddingRecording(true)}
-            >
-              Choose recordings
-            </button>
-            {locked ? (
-              // the way to unlock it stays visible, not only in a hover title (scan 3, A-F6)
-              <p className="ws__note">Locked while this motion has versions: delete them to change its cameras.</p>
-            ) : (
-              detail.recordings.length > 1 && (
-                <p className="ws__note">Cam 1 is the reference the others are placed from. The arrows change the order.</p>
-              )
-            )}
-            {motionId && (
-              <VideoCheck
-                motionId={motionId}
-                recordingKey={detail.recordings.map((r) => r.uuid).join(',')}
-                count={detail.recordings.length}
-                settings={forCheck.settings}
-                partial={forCheck.partial}
-                onResult={(result) => {
-                  setCheckResult(result)
-                  setCheckedOrder(result ? order : null)
-                }}
-              />
-            )}
-          </section>
-
-          {/* one performer for every camera (Gianni, 2026-11-29: "It should be a performer per motion") */}
-          <section className="ws__performers">
-            <h2 className="eyebrow ws__heading">Performer</h2>
-            <div className="takelist">
-              <div className="takelist__row takelist__row--action">
-                <div className="takelist__text">
-                  <p className="takelist__name" title={detail.performer?.full_name ?? undefined}>
-                    {detail.performer?.full_name ?? (detail.performer_height !== null ? 'Height only' : 'No performer yet')}
-                  </p>
-                  <p className="takelist__specs">
-                    {renderHeight !== null ? `${renderHeight.height_m.toFixed(2)} m, used for every camera` : 'height not set'}
-                  </p>
-                </div>
-                {/* stays enabled when the motion is locked: each version keeps the height it rendered with */}
-                <button
-                  type="button"
-                  className="takelist__action"
-                  // the visible word alone says nothing to a screen reader (scan 2 check, flag A)
-                  aria-label={detail.performer || detail.performer_height !== null ? 'Change performer' : 'Set performer'}
-                  onClick={() => setChoosingPerformer(true)}
-                >
-                  {detail.performer || detail.performer_height !== null ? 'Change' : 'Set performer'}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <section id="processing">
-            <h2 className="eyebrow ws__heading">Render</h2>
-            <div className="stack" style={{ gap: 12, marginTop: 10 }}>
-              <>
-                  <label className="field">
-                    <span className="field__label">Pose model</span>
-                    <select className="select" value={poseModel} onChange={(e) => setPoseModel(e.target.value)}>
-                      {Object.entries(POSE_LABEL).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <RenderSettingsForm
-                    form={settingsForm}
-                    onChange={(next) => {
-                      if (settingsFor.current) settingsFor.current = { ...settingsFor.current, edited: true }
-                      setSettingsForm(next)
-                    }}
-                    cameraNames={cameraNames}
-                    check={checkResult}
-                    checkedCameras={checkResult ? checkedOrder : null}
-                    hasLens={hasLens}
-                    calibrations={calibrations}
-                  />
-                  {!settingsCheck.ok && (
-                    <ul role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, margin: 0, paddingLeft: 18 }}>
-                      {settingsCheck.problems.map((p) => (
-                        <li key={p}>{p}</li>
-                      ))}
-                    </ul>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={!canRender || !settingsCheck.ok}
-                    onClick={onStartRendering}
-                  >
-                    {rendering ? 'Starting…' : 'Start rendering'}
-                  </button>
-                  {(detail.recordings.length < 2) && (
-                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>Add at least 2 recordings to render.</p>
-                  )}
-                  {renderHeight === null && (
-                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      {/* a performer without a height needs only the height (scan 2, F3) */}
-                      {detail.performer
-                        ? `Add a height for ${detail.performer.full_name} to render.`
-                        : 'Set the performer (or a height) to render.'}
-                    </p>
-                  )}
-                  {busy && (
-                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      {runningQueuePosition ? 'A render is waiting for a free slot.' : 'A render is running.'}
-                    </p>
-                  )}
-                  {lostNotice && (
-                    <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
-                      Lost connection with server.
-                    </p>
-                  )}
-                  {renderError && (
-                    <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13 }}>
-                      {renderError}
-                    </p>
-                  )}
-              </>
-            </div>
-          </section>
-
-          <section>
-            <button
-              type="button"
-              className="btn btn--danger btn--sm"
-              disabled={busy}
-              onClick={() => setConfirming('motion')}
-            >
-              Delete motion
-            </button>
-            {busy && (
-              <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 8 }}>
-                A render is waiting or running. Cancel it first to delete the motion.
-              </p>
-            )}
-          </section>
-        </aside>
-
+      <div className="ws ws--two fitcols" ref={columnsRef}>
         {motionId && (
           // one 3D scene for every state: before a render finishes it shows the empty floor and the status,
           // and the finished skeleton loads into the same scene (Gianni, 2026-11-29: "Get rid of the preview")
-            <VersionResults
-              // keyed on the motion only, so the scene stays through a first render, a rerun, a switch to
-              // another version or a deletion; VersionResults resets its per-version state itself (scan 1, F4)
-              key={motionId}
-              motionId={motionId}
-              number={currentNumber}
-              stage={showResults ? null : { message: viewer.message ?? '', details: viewer.details }}
-              results={results}
-              resultsProblem={resultsProblem}
-              onRetryResults={() => {
-                keepResultsProblem.current = true
-                setRetryingResults(true)
-                setResultsAttempt((n) => n + 1)
-              }}
-              retryingResults={retryingResults}
-              mainClassName="ws__center results__inpage"
-              above={
-                <>
-              {/* where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4); a finished one shows its results instead */}
-              {!showResults && current && (current.status === 'queued' || current.status === 'running' || current.progress) && (
+          <VersionResults
+            // keyed on the motion only, so the scene stays through a first render, a rerun, a switch to
+            // another version or a deletion; VersionResults resets its per-version state itself (scan 1, F4)
+            key={motionId}
+            motionId={motionId}
+            number={currentNumber}
+            stage={showResults ? null : { message: viewer.message ?? '', details: viewer.details }}
+            results={results}
+            resultsProblem={resultsProblem}
+            onRetryResults={() => {
+              keepResultsProblem.current = true
+              setRetryingResults(true)
+              setResultsAttempt((n) => n + 1)
+            }}
+            retryingResults={retryingResults}
+            mainClassName="ws__center results__inpage"
+            sideClassName="ws__right results__side"
+            notice={notices.length > 0 ? notices.join(' ') : null}
+            // where a render has got, or where it stopped (desktop port SPEC done checks 3 and 4), under the view; a
+            // finished one shows its results instead
+            banner={
+              !showResults && current && (current.status === 'queued' || current.status === 'running' || current.progress) ? (
                 <RenderProgress
                   key={current.uuid}
                   lost={lost}
@@ -862,59 +948,50 @@ export function MotionPage() {
                   waitingText={current.status === 'queued' && currentQueuePosition ? waitingMessage(currentQueuePosition) : null}
                   onCancel={onCancelRender}
                 />
-              )}
-                <CompareVersions
-                  motionId={motionId}
-                  doneCount={doneCount}
-                  doneKey={doneKey}
-                  currentUuid={current?.uuid ?? null}
-                  onSelect={setSelectedVersion}
-                />
-                </>
-              }
-              notice={
-                current?.cancel_requested
-                  ? 'Cancel arrived after this render had finished, so its result is kept.'
-                  : null
-              }
-              sideClassName="ws__right results__side"
-              compactSide
-              sideTop={
-                <>
-                  {motionId && (
-                    // keyed on the version, so a download still running for another version can't leave its
-                    // message or its busy button on this one
-                    <ExportPanel
-                      key={current?.uuid ?? 'none'}
-                      motionUuid={motionId}
-                      motionName={motionName}
-                      version={current}
-                      latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
-                      format={exportFormat}
-                      onFormatChange={setExportFormat}
-                    />
-                  )}
-                </>
-              }
-              // the version's render settings and its rerun button sit below the glance and the details
-              sideBottom={
-                current && showResults ? (
-                  <RenderSettingsSummary
-                    version={current}
-                    cameraNames={cameraNames}
-                    onRerun={() => void onRerunOtherSmoother()}
-                    currentHeight={renderHeight?.height_m ?? null}
-                    rerunDisabled={busy || lost}
-                    rerunning={rendering}
+              ) : null
+            }
+            tab={tab}
+            onTabChange={setTab}
+            // the settings the shown version was made with and its rerun, then the comparison of finished versions
+            overviewBottom={
+              <>
+                {current && showResults && (
+                  // what the shown version was made with; its rerun is in the Setup tab, as the mock-ups draw it
+                  <RenderSettingsSummary version={current} cameraNames={cameraNames} />
+                )}
+                {motionId && (
+                  <CompareVersions
+                    motionId={motionId}
+                    doneCount={doneCount}
+                    doneKey={doneKey}
+                    currentUuid={current?.uuid ?? null}
+                    onSelect={setSelectedVersion}
                   />
-                ) : null
-              }
-            />
+                )}
+              </>
+            }
+            // the run's log, pinned at the bottom of the right column under the side panel, always on the page once there
+            // is a version (desktop port SPEC done check 6; tab mock-ups follow-up, 2026-11-30: "keep that visible", and
+            // out of the left column so it fits one screen)
+            sideBelow={<LogPanel motionId={motionId} version={current} />}
+            setup={setupPanel}
+            exportPanel={
+              // keyed on the version, so a download still running for another version can't leave its message or its
+              // busy button on this one
+              <ExportPanel
+                key={current?.uuid ?? 'none'}
+                motionUuid={motionId}
+                motionName={motionName}
+                version={current}
+                latestDone={[...versions].reverse().find((v) => v.status === 'done') ?? null}
+                format={exportFormat}
+                onFormatChange={setExportFormat}
+              />
+            }
+          />
         )}
       </div>
 
-      {/* the run's log, closed until opened (desktop port SPEC done check 6) */}
-      {motionId && <LogPanel motionId={motionId} version={current} />}
 
       {confirming === 'version' && current && motionId && (
         <ConfirmDeleteDialog
