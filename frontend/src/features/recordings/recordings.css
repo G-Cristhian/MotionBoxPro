@@ -1,15 +1,3 @@
-.recording__crumbs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.recording__crumbs a {
-  color: var(--muted);
-}
-
 .recording__layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 280px;

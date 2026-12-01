@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { motionPath } from '@/features/motions/crumbs'
+import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
@@ -193,11 +194,7 @@ export function RecordingPage() {
   return (
     <div className="page">
       {recordingsStatus}
-      <nav className="recording__crumbs" aria-label="Breadcrumb">
-        <Link to="/recordings">Recordings</Link>
-        <span style={{ color: 'var(--muted-2)' }}>/</span>
-        <b>{title}</b>
-      </nav>
+      <Breadcrumbs items={[{ label: 'Recordings', to: '/recordings' }, { label: title }]} />
 
       <div className="page-head" style={{ marginTop: 16 }}>
         <div>

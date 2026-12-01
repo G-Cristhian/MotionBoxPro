@@ -9,17 +9,6 @@
   background: var(--surface);
   flex-wrap: wrap;
 }
-.ws__crumbs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  overflow-wrap: anywhere;
-  font-size: calc(15px * var(--font-scale));
-}
-.ws__crumbs b {
-  font-weight: 800;
-}
 .ws {
   display: grid;
   grid-template-columns: 270px 1fr 360px;
@@ -55,6 +44,10 @@
   font-size: calc(11px * var(--font-scale));
   letter-spacing: 0;
   text-align: center;
+}
+/* the "Next:" note at the top of the left column, while a render is blocked */
+.ws__next {
+  padding: 16px 16px 0;
 }
 .ws__note {
   margin: 8px 0 0;

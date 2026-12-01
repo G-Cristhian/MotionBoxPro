@@ -6,9 +6,6 @@
   max-width: 1500px;
   margin: 0 auto;
 }
-.results__sep {
-  color: var(--muted-2);
-}
 .results__title {
   font-size: calc(22px * var(--font-scale));
   font-weight: 800;
@@ -229,7 +226,8 @@
   color: #f2f3f6;
   font-size: calc(12px * var(--font-scale));
   font-weight: 700;
-  transform: translateY(-60%);
+  /* --stack-up lifts a label clear of another camera's label (CameraMarkers in ResultsScene.tsx) */
+  transform: translateY(calc(-60% - var(--stack-up, 0px)));
 }
 .results__camlabel--check {
   border: 2px solid #d55e00;

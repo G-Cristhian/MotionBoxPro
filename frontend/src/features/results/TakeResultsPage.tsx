@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { motionPath } from '@/features/motions/crumbs'
+import { motionPath, resultsCrumbs } from '@/features/motions/crumbs'
+import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
 import { AlertIcon } from '@/components/ui/Icons'
 import { ApiError } from '@/lib/django'
 import {
@@ -170,17 +171,7 @@ export function TakeResultsPage() {
   return (
     <>
       <div className="ws__bar">
-        <nav className="ws__crumbs" aria-label="Breadcrumb">
-          <Link to="/motions">Motions</Link>
-          <span className="results__sep" aria-hidden="true">
-            /
-          </span>
-          {detail ? <Link to={motionLink}>{detail.name}</Link> : <span>Motion</span>}
-          <span className="results__sep" aria-hidden="true">
-            /
-          </span>
-          <b aria-current="page">{numberParam ? `Version ${numberParam} results` : 'Results'}</b>
-        </nav>
+        <Breadcrumbs items={resultsCrumbs(detail?.name ?? null, motionLink, numberParam ?? null)} />
       </div>
 
       <div className="results">

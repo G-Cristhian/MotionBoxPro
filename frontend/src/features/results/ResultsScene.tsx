@@ -28,6 +28,7 @@ import { cameraColours, QUALITY_LOOK, qualityLook, sceneBackground, sideOf, SIDE
 import type { SceneTheme } from './appearance'
 import type { Marker } from './appearance'
 import { frameAt } from './playback'
+import { stackLabels } from './labelStack'
 import type { Playback } from './playback'
 import { Q } from './quality'
 import type { QualityClass, QualityTable } from './quality'
@@ -102,9 +103,7 @@ export function ResultsScene({
       {motion && playback && (
         <Skeleton motion={motion} playback={playback} table={table} selectedJoint={selectedJoint} onPoint={onPoint} theme={theme} />
       )}
-      {cameras?.map((camera) => (
-        <CameraMarker key={camera.index} camera={camera} goodPx={calibrationGoodPx} theme={theme} />
-      ))}
+      {cameras && <CameraMarkers cameras={cameras} goodPx={calibrationGoodPx} theme={theme} />}
     </Canvas>
   )
 }
@@ -355,8 +354,79 @@ function Skeleton({
   )
 }
 
+/** A camera label on screen and the point in the scene it hangs from. */
+interface PlacedLabel {
+  el: HTMLDivElement
+  anchor: Vec3
+}
+
+/**
+ * Every camera, with their labels kept apart: two cameras standing close drew their labels on top of each other,
+ * so each frame the labels that would overlap are stacked, the lowest staying in place (labelStack.ts).
+ */
+function CameraMarkers({ cameras, goodPx, theme }: { cameras: ViewCamera[]; goodPx: number; theme: SceneTheme }) {
+  const labels = useRef(new Map<number, PlacedLabel>())
+  const point = useMemo(() => new Vector3(), [])
+
+  useFrame(({ camera, size }) => {
+    const shown: { el: HTMLDivElement; box: { left: number; top: number; width: number; height: number } }[] = []
+    // camera order, so labels at the same height settle the same way every frame
+    for (const camIndex of [...labels.current.keys()].sort((a, b) => a - b)) {
+      const { el, anchor } = labels.current.get(camIndex)!
+      point.set(anchor[0], anchor[1], anchor[2]).project(camera)
+      // behind the viewer: the library hides it, so it takes no room
+      if (point.z > 1) continue
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      const x = ((point.x + 1) / 2) * size.width
+      const y = ((1 - point.y) / 2) * size.height
+      // the label is centred on its point, then raised by 60% of its height (.results__camlabel)
+      shown.push({ el, box: { left: x - width / 2, top: y - 1.1 * height, width, height } })
+    }
+    // a label stops at the top of the view rather than going off it
+    const up = stackLabels(
+      shown.map((s) => s.box),
+      4,
+      0,
+    )
+    shown.forEach(({ el }, i) => {
+      const value = `${Math.round(up[i])}px`
+      // only touch the page when a label really moves
+      if (el.style.getPropertyValue('--stack-up') !== value) el.style.setProperty('--stack-up', value)
+    })
+  })
+
+  return (
+    <>
+      {cameras.map((camera) => (
+        <CameraMarker
+          key={camera.index}
+          camera={camera}
+          goodPx={goodPx}
+          theme={theme}
+          onLabel={(el, anchor) => {
+            if (el) labels.current.set(camera.index, { el, anchor })
+            else labels.current.delete(camera.index)
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
 /** One camera: its view pyramid (dashed and vermillion when its calibration needs checking) and its name. */
-function CameraMarker({ camera, goodPx, theme }: { camera: ViewCamera; goodPx: number; theme: SceneTheme }) {
+function CameraMarker({
+  camera,
+  goodPx,
+  theme,
+  onLabel,
+}: {
+  camera: ViewCamera
+  goodPx: number
+  theme: SceneTheme
+  /** the label's element and the point it hangs from, so CameraMarkers can keep labels apart */
+  onLabel: (el: HTMLDivElement | null, anchor: Vec3) => void
+}) {
   const colours = cameraColours(theme)
   const mark = cameraMark(camera)
   const check = mark === 'check'
@@ -390,7 +460,10 @@ function CameraMarker({ camera, goodPx, theme }: { camera: ViewCamera; goodPx: n
         <meshBasicMaterial color={check ? colours.check : colours.ok} />
       </mesh>
       <Html position={pyramid.upTick} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-        <div className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}>
+        <div
+          ref={(el) => onLabel(el, pyramid.upTick)}
+          className={`results__camlabel${check ? ' results__camlabel--check' : ''}`}
+        >
           {check && <span aria-hidden="true">⚠ </span>}
           {/* on a phone only "Camera 1" shows; the camera list below has the rest */}
           <span>

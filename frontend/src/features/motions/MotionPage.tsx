@@ -34,7 +34,11 @@ import { RenderProgress } from './RenderProgress'
 import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults } from '@/features/results/VersionResults'
-import { crumbProject } from './crumbs'
+import { crumbProject, motionCrumbs } from './crumbs'
+import { nextStepText, renderBlockers } from './nextStep'
+import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
+import { StatusChip } from '@/components/ui/MotionCard'
+import { InfoIcon } from '@/components/ui/Icons'
 import '@/features/projects/projects.css'
 
 /** What the 3D scene says before a finished take is in it: a status, and a failed render's last log lines. */
@@ -575,26 +579,16 @@ export function MotionPage() {
 
 
   const crumb = crumbProject(detail.projects, fromProject)
+  // what the motion still needs before Start rendering works, said once at the top of the left column
+  const nextStep = nextStepText(renderBlockers(detail.recordings.length, renderHeight !== null, detail.performer?.full_name ?? null))
 
   return (
     <>
       <div className="ws__bar">
-        <nav className="ws__crumbs" aria-label="Breadcrumb">
-          {/* the project it was opened from, else the first it is in, or none (issue #260) */}
-          {crumb ? (
-            <>
-              <Link to="/motions">Motions</Link>
-              <span style={{ color: 'var(--muted-2)' }}>/</span>
-              <Link to={`/projects/${crumb.uuid}`}>{crumb.name}</Link>
-            </>
-          ) : (
-            <>
-              <Link to="/motions">Motions</Link>
-            </>
-          )}
-          <span style={{ color: 'var(--muted-2)' }}>/</span>
-          <b>{detail.name}</b>
-        </nav>
+        {/* the project it was opened from, else the first it is in, or none (issue #260) */}
+        <Breadcrumbs items={motionCrumbs(detail.name, crumb)} />
+        {/* the same status chip as the motion's card on the Motions page, beside its name */}
+        <StatusChip status={detail.status} />
         <span className="spacer" />
         <VersionPicker
           versions={versions}
@@ -621,6 +615,18 @@ export function MotionPage() {
             Kept short (Gianni, 2026-11-29: "The left side bar is too busy right now"): one line per camera, one
             performer row, the render controls; long explanations are one line each */}
         <aside className="ws__left">
+          {/* the only place these steps are said, so a screen reader hears them once; Start rendering stays disabled
+              until they are done */}
+          {nextStep && (
+            <div className="ws__next">
+              <p className="note">
+                <InfoIcon />
+                <span>
+                  <b>Next:</b> {nextStep}
+                </span>
+              </p>
+            </div>
+          )}
           <section>
             <h2 className="eyebrow ws__heading">
               Cameras <span className="ws__count">{detail.recording_count}</span>
@@ -783,17 +789,6 @@ export function MotionPage() {
                   >
                     {rendering ? 'Starting…' : 'Start rendering'}
                   </button>
-                  {(detail.recordings.length < 2) && (
-                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>Add at least 2 recordings to render.</p>
-                  )}
-                  {renderHeight === null && (
-                    <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                      {/* a performer without a height needs only the height (scan 2, F3) */}
-                      {detail.performer
-                        ? `Add a height for ${detail.performer.full_name} to render.`
-                        : 'Set the performer (or a height) to render.'}
-                    </p>
-                  )}
                   {busy && (
                     <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
                       {runningQueuePosition ? 'A render is waiting for a free slot.' : 'A render is running.'}

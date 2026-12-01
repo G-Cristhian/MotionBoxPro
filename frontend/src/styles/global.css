@@ -488,6 +488,37 @@ textarea {
   color: var(--ink);
 }
 
+/* A page's breadcrumb (components/ui/Breadcrumbs.tsx), the same on the motion, results and recording pages:
+   purple links, a grey "/" between them, the page itself in bold */
+.crumbs__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  font-size: calc(15px * var(--font-scale));
+}
+.crumbs__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* the stronger purple reads at 4.5:1 on the grey page as well as on the white bar (WCAG 1.4.3) */
+.crumbs a {
+  color: var(--purple-strong);
+}
+.crumbs__sep {
+  color: var(--muted-2);
+}
+.crumbs b {
+  font-weight: 800;
+  color: var(--ink);
+}
+
 /* A button that looks like a link; it keeps the global :focus-visible outline */
 .linkbtn {
   border: 0;
