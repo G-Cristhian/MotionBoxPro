@@ -95,8 +95,8 @@ One scale. Use nothing else.
 
 ### Inputs and selects
 
-- Height: 48px. Padding: 12px horizontal.
-- Border: 1px `--line`. Radius: `--r-md` (12px).
+- Height: 48px (selects: 44px minimum). Padding: 12px horizontal.
+- Border: 1px `--line`. Radius: `--r-md` (12px) (selects: `--r-sm`, 8px).
 - Focus: 2px outline `--purple`, offset 2px.
 - Error state: border `--orange`, error message in 14px `--orange` below the field.
 - File picker: styled as a secondary button with a dashed border (`--line-soft`) and a drop-zone area.
@@ -191,8 +191,8 @@ Three-panel layout at desktop. Stacked on phone (viewer → take list → export
 - 3D skeleton viewer (dark `--viewport` background). Playback bar at bottom: play/pause, scrubber, timestamp.
 - Motion/version results at desktop sizes (width ≥1081px, height ≥600px): the scene targets
   `clamp(320px, 50dvh, 640px)`, shrinking when banners or larger text need room for the playback bar.
-  The capture quality chart and flagged stretches stay open in a keyboard-focusable scrolling card
-  below it (at least 96px tall), so reviewing quality does not scroll the player away. The right panel
+  The capture quality chart and flagged stretches stay open in a keyboard-focusable card at its full
+  height below it, and the left column scrolls as one to reach its tabs and camera videos. The right panel
   stays within the window with its tab content scrolling and its run log pinned below. Smaller windows
   keep page scrolling.
 - "Take not found" empty state when no take is selected.
