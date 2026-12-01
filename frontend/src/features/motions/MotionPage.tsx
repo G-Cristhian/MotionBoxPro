@@ -423,7 +423,8 @@ export function MotionPage() {
     setTab('setup')
     requestAnimationFrame(() => {
       const panel = document.getElementById('processing')
-      panel?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      // when rendering is blocked, the Next note at the top of the tab says why, so it is what comes into view
+      ;(document.getElementById('setup-next') ?? panel)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       // the pose model when "More settings" is open, otherwise its button
       panel?.querySelector<HTMLElement>('select, .rsettings__toggle')?.focus({ preventScroll: true })
     })
@@ -639,7 +640,7 @@ export function MotionPage() {
       {/* what the motion still needs before Start rendering works: the only place it is said, so a screen reader
           hears it once; the button stays disabled until it is done */}
       {nextStep && (
-        <p className="note setup__next">
+        <p className="note setup__next" id="setup-next">
           <InfoIcon />
           <span>
             <b>Next:</b> {nextStep}
@@ -844,9 +845,22 @@ export function MotionPage() {
         )}
       </section>
 
-      <button type="button" className="btn btn--primary btn--block setup__start" disabled={!canRender || !settingsCheck.ok} onClick={onStartRendering}>
+      {/* the reason it is disabled is the Next note at the top of this tab: read with the button, and pointed to here,
+          since the tab scrolls and the note can be out of view (scan of the page details change, F1) */}
+      <button
+        type="button"
+        className="btn btn--primary btn--block setup__start"
+        disabled={!canRender || !settingsCheck.ok}
+        aria-describedby={nextStep ? 'setup-next' : undefined}
+        onClick={onStartRendering}
+      >
         {rendering ? 'Starting…' : 'Start rendering'}
       </button>
+      {nextStep && (
+        <p className="ws__note" aria-hidden="true">
+          Not ready yet: see Next at the top of this tab.
+        </p>
+      )}
       {busy && (
         <p className="ws__note">
           {runningQueuePosition
