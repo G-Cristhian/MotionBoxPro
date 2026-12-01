@@ -135,6 +135,7 @@ Radius: pill. Padding: 4px 10px. Font: 13px, weight 600.
 - **Page horizontal padding:** 64px at 1440px, 32px at 768px, 16px at 390px.
 - **Project grid:** 4 columns at ≥1024px, 2 columns at 768–1023px, 1 column at <768px. Gap: 24px.
 - **Tap targets:** every interactive element at least 44×44px. This applies to buttons, list rows, nav links, and delete icons.
+- **Detail navigation:** keep breadcrumbs and place a shared ghost-style `BackLink` above the title, with a decorative left arrow, a visible destination label, and the existing focus ring. Recording details return to `/recordings`; motion details return to Projects at `/motions`. Record mode (`/recordings/new`) keeps its existing navigation.
 - **Mobile stack order for Project detail:** viewer (full width) → take list → export panel.
 
 ---

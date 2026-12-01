@@ -3,6 +3,7 @@ import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { motionPath } from '@/features/motions/crumbs'
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs'
+import { BackLink } from '@/components/ui/BackLink'
 import { useAuth } from '@/app/AuthProvider'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
@@ -198,6 +199,7 @@ export function RecordingPage() {
 
       <div className="page-head" style={{ marginTop: 16 }}>
         <div>
+          {!isNew && <BackLink to="/recordings" label="Back to recordings" />}
           <h1 className="page-title">{title}</h1>
           <p className="page-sub">
             {isNew ? 'One camera.' : `${recording?.duration} · ${recording?.origin === 'stream' ? 'Streamed' : 'Uploaded'}`}
