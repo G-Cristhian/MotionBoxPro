@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSettings } from '@/app/SettingsProvider'
+import { useScrollFade } from '@/lib/scrollFade'
 import { QUALITY_LOOK, qualityLook } from './appearance'
 import type { PanelRow } from './panel'
 import { Q } from './quality'
@@ -61,6 +62,9 @@ export function JointSummary({
   // where the last jump went, said next to the table: the player and panel that moved are above it
   const [jumped, setJumped] = useState<string | null>(null)
   useEffect(() => setJumped(null), [table, summary])
+  const scroller = useRef<HTMLDivElement>(null)
+  // a fade on the right edge while the table goes on past it (a phone)
+  useScrollFade(scroller, lines.length > 0)
   if (lines.length === 0) return null
 
   const jump = (target: PanelRow, frame: number, what: string) => {
@@ -82,7 +86,7 @@ export function JointSummary({
           ? 'Select an error or gap to jump to the frame and highlight the joint.'
           : 'The share of frames each joint spent in each state, from the take’s stored summary. The per-frame data is not available, so there is nothing to jump to.'}
       </p>
-      <div className="jsummary__scroll" tabIndex={0} role="region" aria-labelledby="jsummary-title">
+      <div ref={scroller} className="jsummary__scroll" tabIndex={0} role="region" aria-labelledby="jsummary-title">
         <table className="jsummary__table" aria-labelledby="jsummary-title">
           <thead>
             <tr>

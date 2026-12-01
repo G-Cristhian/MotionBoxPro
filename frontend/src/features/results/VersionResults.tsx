@@ -548,7 +548,7 @@ export function VersionResults({
                         total={totalMarks}
                         fps={skeleton.playback.fps}
                         hasQuality={quality.kind === 'ready'}
-                        missingReason={missingReason}
+                        qualityMissing={quality.kind === 'missing'}
                         onMark={jumpToMark}
                       />
                     ),

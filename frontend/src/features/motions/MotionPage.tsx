@@ -51,6 +51,7 @@ import { CalibrationBadge } from '@/features/results/CameraList'
 import { cameraSpec, camerasByRecording } from '@/features/results/cameras'
 import { ExportIcon, InfoIcon } from '@/components/ui/Icons'
 import { EXPORT_FORMAT_ID } from '@/lib/motions'
+import { headerExportStyle } from './headerExport'
 import { MotionPageMenu } from './MotionPageMenu'
 import { useFitToWindow } from '@/lib/useFitToWindow'
 import '@/features/projects/projects.css'
@@ -913,8 +914,9 @@ export function MotionPage() {
           deleteMotionBlocked={busy ? 'A render is waiting or running. Cancel it first to delete the motion.' : null}
           onDeleteMotion={() => setConfirming('motion')}
         />
-        {/* opens the Export tab, where the format is chosen and any reason it can't export is shown */}
-        <button type="button" className="btn btn--primary btn--sm" onClick={openExport}>
+        {/* opens the Export tab, where the format is chosen and any reason it can't export is shown; plain until
+            there is a finished version, so Start rendering is the one purple button (headerExport.ts) */}
+        <button type="button" className={`btn ${headerExportStyle(detail.versions)} btn--sm`} onClick={openExport}>
           <ExportIcon />
           Export take
         </button>

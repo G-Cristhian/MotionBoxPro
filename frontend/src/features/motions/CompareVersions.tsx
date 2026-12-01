@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
 import { glanceRows, GRADE_WORD } from '@/features/results/glance'
 import { listCompareRows, POSE_LABEL, type ApiCompareRow } from '@/lib/motions'
+import { useScrollFade } from '@/lib/scrollFade'
 import { normalise, settingsWords, SMOOTHER_LABEL } from './renderSettings'
 import './renderPanels.css'
 
@@ -54,6 +55,8 @@ export function CompareVersions({
   const [retrying, setRetrying] = useState(false)
   const retryFocus = useRetryFocus()
   const region = useRef<HTMLDivElement>(null)
+  // a fade on the right edge while the table goes on past it (a phone)
+  useScrollFade(region, rows !== null)
 
   useEffect(() => {
     if (doneCount < 2) return
