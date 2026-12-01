@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
 import { ConfirmDeleteDialog } from '@/components/ui/ConfirmDeleteDialog'
 import { isNotFound } from '@/lib/django'
@@ -34,6 +34,7 @@ import { RenderProgress } from './RenderProgress'
 import { VideoCheck } from './VideoCheck'
 import { VersionPicker } from './VersionPicker'
 import { VersionResults } from '@/features/results/VersionResults'
+import { crumbProject } from './crumbs'
 import '@/features/projects/projects.css'
 
 /** What the 3D scene says before a finished take is in it: a status, and a failed render's last log lines. */
@@ -69,6 +70,9 @@ function waitingMessage(position: number) {
 
 export function MotionPage() {
   const { motionId } = useParams()
+  // the project it was opened from, for the breadcrumb (issue #260)
+  const [searchParams] = useSearchParams()
+  const fromProject = searchParams.get('project')
   const { refreshRecordings, refreshMotions } = useStudio()
   const navigate = useNavigate()
   // which delete is waiting for its confirmation (SPEC-wave2.md item 1)
@@ -570,16 +574,18 @@ export function MotionPage() {
   }
 
 
+  const crumb = crumbProject(detail.projects, fromProject)
+
   return (
     <>
       <div className="ws__bar">
         <nav className="ws__crumbs" aria-label="Breadcrumb">
-          {/* the first project it is in, or none */}
-          {detail.projects[0] ? (
+          {/* the project it was opened from, else the first it is in, or none (issue #260) */}
+          {crumb ? (
             <>
               <Link to="/motions">Motions</Link>
               <span style={{ color: 'var(--muted-2)' }}>/</span>
-              <Link to={`/projects/${detail.projects[0].uuid}`}>{detail.projects[0].name}</Link>
+              <Link to={`/projects/${crumb.uuid}`}>{crumb.name}</Link>
             </>
           ) : (
             <>
@@ -629,7 +635,10 @@ export function MotionPage() {
                   <div className="takelist__text">
                     <p className="takelist__name">
                       <span className="ws__cam">Cam {r.camera_slot + 1}</span>{' '}
-                      <Link to={`/recordings/${r.recording}`}>{r.name || 'Untitled recording'}</Link>
+                      {/* the project goes along, so the recording's link back to this motion keeps it (issue #260, scan F2) */}
+                      <Link to={fromProject ? `/recordings/${r.recording}?project=${encodeURIComponent(fromProject)}` : `/recordings/${r.recording}`}>
+                        {r.name || 'Untitled recording'}
+                      </Link>
                     </p>
                     <p className="takelist__specs">
                       {i === 0 && detail.recordings.length > 1 ? 'Reference · ' : ''}
@@ -943,7 +952,8 @@ export function MotionPage() {
             void refreshMotions()
             // the recording cards say which motions each recording is in
             void refreshRecordings()
-            navigate(detail.projects[0] ? `/projects/${detail.projects[0].uuid}` : '/motions', { replace: true })
+            const back = crumbProject(detail.projects, fromProject)
+            navigate(back ? `/projects/${back.uuid}` : '/motions', { replace: true })
           }}
         >
           <p>
