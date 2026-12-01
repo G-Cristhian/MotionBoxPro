@@ -726,8 +726,8 @@ a.tag:focus-visible {
 
 /* a table box that scrolls sideways fades out at its right edge while more of it is hidden there (scrollFade.ts,
    motion page review 2026-11-30), so on a phone it is clear the table goes on; not while it has keyboard focus,
-   since the mask would also hide its focus ring */
-[data-more-right]:not(:focus-visible) {
+   since the mask would also hide its focus ring (its own or that of a button inside it) */
+[data-more-right]:not(:focus-visible):not(:focus-within) {
   -webkit-mask-image: linear-gradient(to left, transparent, #000 40px);
   mask-image: linear-gradient(to left, transparent, #000 40px);
 }

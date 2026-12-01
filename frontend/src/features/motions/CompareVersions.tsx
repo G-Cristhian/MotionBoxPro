@@ -56,7 +56,8 @@ export function CompareVersions({
   const retryFocus = useRetryFocus()
   const region = useRef<HTMLDivElement>(null)
   // a fade on the right edge while the table goes on past it (a phone)
-  useScrollFade(region, rows !== null)
+  // ready follows the box itself: it unmounts below two finished versions and comes back as a new box
+  useScrollFade(region, rows !== null && doneCount >= 2)
 
   useEffect(() => {
     if (doneCount < 2) return

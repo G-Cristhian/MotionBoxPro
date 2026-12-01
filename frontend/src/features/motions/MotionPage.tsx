@@ -915,8 +915,8 @@ export function MotionPage() {
           onDeleteMotion={() => setConfirming('motion')}
         />
         {/* opens the Export tab, where the format is chosen and any reason it can't export is shown; plain until
-            there is a finished version, so Start rendering is the one purple button (headerExport.ts) */}
-        <button type="button" className={`btn ${headerExportStyle(detail.versions)} btn--sm`} onClick={openExport}>
+            the version on screen is finished, so Start rendering is the one purple button (headerExport.ts) */}
+        <button type="button" className={`btn ${headerExportStyle(current)} btn--sm`} onClick={openExport}>
           <ExportIcon />
           Export take
         </button>

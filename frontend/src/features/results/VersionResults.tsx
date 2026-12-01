@@ -567,11 +567,11 @@ export function VersionResults({
                           onJump={jumpFromTable}
                           onShowPlayer={showPlayer}
                         />
-                      ) : (
-                        <p className="results__muted" role="status">
-                          {missingReason}
-                        </p>
-                      ),
+                      ) : quality.kind === 'missing' ? (
+                        // the card says why above the tabs (QualityTimeline); this tab doesn't repeat it, and says
+                        // nothing while the file loads (motion page review, 2026-11-30)
+                        <p className="results__muted">No per-joint table to show.</p>
+                      ) : null,
                   },
                   {
                     value: 'cameras',
@@ -599,7 +599,8 @@ export function VersionResults({
               table={table}
               file={quality.kind === 'ready' ? quality.file : null}
               playback={skeleton.playback}
-              missingReason={missingReason}
+              // the card's line above already gives the reason, or says it is loading (motion page review, 2026-11-30)
+              missingReason={quality.kind === 'missing' ? 'No joint chart to show.' : ''}
               onJump={jumpTo}
               onPlaybackKey={onKeyDown}
               cameraLabels={Object.fromEntries((results?.cameras ?? []).map((c) => [c.camera_id, c.label]))}

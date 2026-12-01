@@ -1226,10 +1226,18 @@
 .qtimeline__tabs .ktabs__panel {
   padding-top: 10px;
 }
-/* on a phone the three tab names fit the card's width (at 390 px "Cameras" was cut at the edge) */
+/* on a phone the three tabs share the card's width and a long name wraps between words, so every name shows at any
+   width and text size (at 390 px "Cameras" was cut at the edge; motion page review, 2026-11-30) */
 @media (max-width: 720px) {
+  .qtimeline__tabs .ktabs__tab {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .qtimeline__tabs .ktabs__label {
-    padding: 0 8px;
+    justify-content: center;
+    padding: 4px 3px;
+    text-align: center;
+    line-height: 1.2;
   }
 }
 .qtimeline__tabs .jsummary {

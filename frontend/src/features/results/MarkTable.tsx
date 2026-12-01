@@ -31,7 +31,8 @@ export function MarkTable({
   useScrollFade(scroller, hasQuality && marks.length > 0)
   if (!hasQuality) {
     // while it loads, the card's own line above the tabs says so
-    return qualityMissing ? <p className="results__muted">No stretches to list without the quality file.</p> : null
+    // neutral: "missing" also covers a failed load or an ended sign-in, which the card's line names
+    return qualityMissing ? <p className="results__muted">No stretches to list.</p> : null
   }
   if (marks.length === 0) {
     return <p className="results__muted">No stretch longer than {MIN_MARK_S} s where a joint was lost or a camera disagreed.</p>

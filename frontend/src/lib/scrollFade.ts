@@ -8,7 +8,8 @@ export function hasMoreRight(scrollLeft: number, clientWidth: number, scrollWidt
 /**
  * Marks a box that scrolls sideways with `data-more-right` while part of it is hidden to the right, so CSS can fade
  * its right edge (global.css) and a reader can see the table goes on, on a phone (motion page review, 2026-11-30).
- * Checked on scroll and whenever the box or what is inside it changes size.
+ * Checked on scroll and whenever the box or anything directly inside it changes size (a table, or each tab of a row
+ * of tabs, whose width changes when it becomes the bold active one).
  */
 export function useScrollFade(ref: RefObject<HTMLElement | null>, ready = true) {
   useLayoutEffect(() => {
@@ -19,7 +20,7 @@ export function useScrollFade(ref: RefObject<HTMLElement | null>, ready = true) 
     el.addEventListener('scroll', set, { passive: true })
     const observer = new ResizeObserver(set)
     observer.observe(el)
-    if (el.firstElementChild) observer.observe(el.firstElementChild)
+    for (const child of el.children) observer.observe(child)
     return () => {
       el.removeEventListener('scroll', set)
       observer.disconnect()
