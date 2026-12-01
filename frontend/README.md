@@ -41,7 +41,7 @@ build), `npm run typecheck`. On Windows, type `npm.cmd` in place of `npm`.
 | `/projects` | 5 | Leads to `/motions`: projects live inside the Motions page. |
 | `/projects/:projectId` | — | The Motions page with that project picked: its description, Edit project, New motion, Delete project. |
 | `/motions/:motionId` | 6 | Motion workspace: its cameras and performer, the render panel, versions, the 3D view, transport bar, and the Export panel. |
-| `/motions` | — | Every motion, with the projects listed on the left (All motions, each project, New project). |
+| `/motions` | — | Every motion, with the projects listed on the left (Motion Library, each project, New project). |
 | `/recordings` | — | The user's recordings, with **Upload recording**. `/recordings/:recordingId` plays one. `/recordings/new` and `/record` redirect to `/recordings` (recording in the browser isn't built). |
 | `/profile` | — | The user's plan (Silver or Gold), its limits and the storage used; switch plan. |
 | `/settings/:section` | 8 | Settings: `accessibility`, the screen in the deck. Any other section opens it too. |

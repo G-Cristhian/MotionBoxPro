@@ -18,6 +18,8 @@ from rest_framework.views import APIView
 from mocap_pipeline.joints import MEDIAPIPE_JOINTS
 
 from . import points_files, quality_files
+from motionboxpro.apps.projects.models import ProjectMotion
+
 from .models import Motion, MotionVersion
 from .rendering import start_next_renders
 from .render_settings import normalised
@@ -27,6 +29,7 @@ from .serializers import (
     MotionPerformerSerializer,
     MotionProjectAddSerializer,
     MotionRecordingsSetSerializer,
+    MotionRenameSerializer,
     MotionSerializer,
     StartRenderingSerializer,
 )
@@ -97,6 +100,15 @@ class MotionDetailView(OwnMotionsMixin, generics.RetrieveDestroyAPIView):
             start_next_renders()
 
         return motion
+
+    def patch(self, request, *args, **kwargs):
+        """Renames the motion (only `name` can change here) and answers with the whole motion."""
+        motion = self.get_object()
+        serializer = MotionRenameSerializer(motion, data=request.data, partial=False)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(MotionSerializer(motion, context={"request": request}).data)
 
     def destroy(self, request, *args, **kwargs):
         with transaction.atomic():
@@ -213,6 +225,18 @@ class MotionProjectCreateView(OneMotionMixin, generics.CreateAPIView):
     """POST: put the motion into one of the logged-in user's projects. A motion can be in several."""
 
     serializer_class = MotionProjectAddSerializer
+
+
+class MotionProjectRemoveView(OneMotionMixin, APIView):
+    """DELETE: take the motion out of one of the user's projects. The motion itself stays, as do its other projects."""
+
+    def delete(self, request, motion_uuid, project_uuid):
+        link = get_object_or_404(
+            ProjectMotion, motion=self.get_motion(), project__uuid=project_uuid, project__owner=request.user
+        )
+        link.delete()
+
+        return Response(status=204)
 
 
 class StartRenderingView(OneMotionMixin, APIView):

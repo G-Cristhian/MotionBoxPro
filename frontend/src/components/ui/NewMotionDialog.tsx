@@ -1,13 +1,24 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStudio } from '@/app/StudioProvider'
+import type { Motion } from '@/types'
+import { RunnerIcon } from './Icons'
 import { Modal } from './Modal'
 
 /**
  * A motion can go into a project or into none. Opened from a project (projectId given), the motion goes
- * into that project; otherwise the user may pick one or leave it out.
+ * into that project; otherwise the user may pick one or leave it out. With onCreated (the Recordings page's
+ * motion folders), the caller decides where to go next instead of the motion's page.
  */
-export function NewMotionDialog({ projectId, onClose }: { projectId?: string; onClose: () => void }) {
+export function NewMotionDialog({
+  projectId,
+  onClose,
+  onCreated,
+}: {
+  projectId?: string
+  onClose: () => void
+  onCreated?: (motion: Motion) => void
+}) {
   const { createMotion, projects } = useStudio()
   const navigate = useNavigate()
   const [name, setName] = useState('')
@@ -23,7 +34,8 @@ export function NewMotionDialog({ projectId, onClose }: { projectId?: string; on
     try {
       const motion = await createMotion({ name: name.trim(), projectId: chosen || null })
       onClose()
-      navigate(`/motions/${motion.id}`)
+      if (onCreated) onCreated(motion)
+      else navigate(`/motions/${motion.id}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the motion.')
       setSaving(false)
@@ -33,13 +45,26 @@ export function NewMotionDialog({ projectId, onClose }: { projectId?: string; on
   return (
     <Modal
       title="New motion"
-      subtitle="A motion is one skeleton, built from two to four recordings of the same performance."
+      subtitle="One skeleton, built from two to four recordings of the same performance."
+      icon={<RunnerIcon size={20} />}
       onClose={onClose}
     >
       <form onSubmit={onSubmit}>
+        <label className="field">
+          <span className="field__label">Motion name</span>
+          <input
+            className="input"
+            value={name}
+            autoFocus
+            maxLength={100}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Untitled motion"
+          />
+        </label>
+
         {!projectId && (
-          <label className="field">
-            <span className="field__label">Project (optional)</span>
+          <label className="field" style={{ marginTop: 16 }}>
+            <span className="field__label">Project</span>
             <select className="select" value={chosen} onChange={(e) => setChosen(e.target.value)}>
               <option value="">No project</option>
               {projects.map((p) => (
@@ -51,31 +76,22 @@ export function NewMotionDialog({ projectId, onClose }: { projectId?: string; on
           </label>
         )}
 
-        <label className="field" style={{ marginTop: projectId ? 0 : 18 }}>
-          <span className="field__label">Motion name</span>
-          <input
-            className="input"
-            value={name}
-            autoFocus
-            maxLength={100}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Mario jumping"
-          />
-        </label>
-
         {error && (
-          <p role="alert" style={{ color: 'var(--pink)', fontSize: 14, marginTop: 14 }}>
+          <p role="alert" className="pop__error">
             {error}
           </p>
         )}
 
-        <div className="modal__actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
-            {saving ? 'Creating…' : 'Create motion'}
-          </button>
+        <div className="pop__foot">
+          <p className="pop__note">You can assign or move this motion later.</p>
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={!name.trim() || saving}>
+              {saving ? 'Creating…' : 'Create motion'}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

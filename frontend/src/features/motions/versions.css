@@ -25,7 +25,7 @@
   display: grid;
   min-width: 240px;
   padding: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: 0 12px 30px -12px rgba(11, 11, 18, 0.45);

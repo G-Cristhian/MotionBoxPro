@@ -1,0 +1,95 @@
+/* The "Motion information" dialog (MotionInfoDialog.tsx, popout concept 02); the shell is popout.css */
+.minfo__projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: calc(13.5px * var(--font-scale));
+}
+.minfo__projects a {
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.minfo__muted {
+  color: var(--muted);
+  font-size: calc(13.5px * var(--font-scale));
+  font-weight: 400;
+}
+.minfo__loading {
+  margin: 18px 0 0;
+}
+
+.minfo__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.minfo__grid > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  font-size: calc(13.5px * var(--font-scale));
+}
+.minfo__grid dt {
+  color: var(--muted);
+}
+.minfo__grid dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .minfo__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.minfo__section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.minfo__heading {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--font-scale));
+  font-weight: 600;
+}
+
+.minfo__cams {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(13.5px * var(--font-scale));
+}
+.minfo__cams li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.minfo__cam-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.minfo__tag {
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--purple-50);
+  color: var(--purple);
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 600;
+}

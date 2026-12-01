@@ -2,11 +2,11 @@
   display: grid;
   grid-template-columns: 420px 1fr;
   min-height: calc(100vh - var(--topnav-height, 72px));
-  background: var(--surface);
+  background: var(--page-bg);
 }
 
 .record__side {
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line-card);
   padding: 22px 24px 28px;
   display: flex;
   flex-direction: column;
@@ -18,8 +18,8 @@
 .record__tabs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
-  background: var(--surface-2);
-  border: 1px solid var(--line);
+  background: var(--surface-inset);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
   padding: 5px;
   gap: 5px;
@@ -69,7 +69,7 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  background: var(--surface);
+  background: var(--page-bg);
   overflow-y: auto;
 }
 
@@ -84,8 +84,8 @@
 .record__layout-group {
   display: inline-flex;
   align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
+  background: var(--surface);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
   padding: 3px;
   gap: 4px;
@@ -240,7 +240,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   background: var(--surface);
   border-radius: var(--r-md);
   padding: 12px 16px;
@@ -255,9 +255,9 @@
 /* Diagnostic Cards */
 .diag-card {
   padding: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--surface-inset);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -305,7 +305,7 @@
   }
   .record__side {
     border-right: 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--line-card);
   }
   .record__split-view {
     grid-template-columns: 1fr;

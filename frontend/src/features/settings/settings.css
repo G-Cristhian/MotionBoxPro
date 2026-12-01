@@ -23,7 +23,7 @@
   width: 100%;
 }
 .settings__navitem:hover {
-  background: var(--surface-2);
+  background: var(--surface);
   text-decoration: none;
 }
 .settings__navitem[aria-current='true'] {
@@ -74,7 +74,8 @@
   margin-top: 28px;
 }
 .settings__previewbox {
-  background: var(--surface-2);
+  background: var(--surface-inset);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
   padding: 22px 24px;
   margin-top: 10px;
@@ -121,7 +122,7 @@
   align-items: center;
   gap: 16px;
   padding: 16px 18px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
 }
 .keyrow {

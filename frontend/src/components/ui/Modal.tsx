@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { CloseIcon } from './Icons'
 import './Modal.css'
+import './popout.css'
 
 const FOCUSABLE = [
   'a[href]',
@@ -38,6 +40,8 @@ export function Modal({
   subtitle,
   onClose,
   wide = false,
+  icon,
+  tone,
   children,
 }: {
   title: string
@@ -45,6 +49,13 @@ export function Modal({
   onClose: () => void
   /** A wider box, for content like a grid of previews */
   wide?: boolean
+  /**
+   * The popout look (popout.css): this icon beside the title in a tinted header, with a close button. Without it
+   * the dialog keeps the plain look, so only the dialogs that opt in change.
+   */
+  icon?: ReactNode
+  /** with `icon`: a pink header, for a delete */
+  tone?: 'danger'
   children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -143,16 +154,34 @@ export function Modal({
     >
       <div
         ref={dialogRef}
-        className={wide ? 'modal modal--wide' : 'modal'}
+        className={['modal', wide && 'modal--wide', icon && 'modal--pop'].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
-        <h2>{title}</h2>
-        {subtitle && <p className="modal__sub">{subtitle}</p>}
-        {children}
+        {icon ? (
+          <>
+            <header className={tone === 'danger' ? 'pop__head pop__head--danger' : 'pop__head'}>
+              <span className="pop__icon">{icon}</span>
+              <div className="pop__titles">
+                <h2>{title}</h2>
+                {subtitle && <p className="pop__sub">{subtitle}</p>}
+              </div>
+              <button type="button" className="pop__close" aria-label="Close" onClick={onClose}>
+                <CloseIcon size={16} />
+              </button>
+            </header>
+            <div className="pop__body">{children}</div>
+          </>
+        ) : (
+          <>
+            <h2>{title}</h2>
+            {subtitle && <p className="modal__sub">{subtitle}</p>}
+            {children}
+          </>
+        )}
       </div>
     </div>,
     modalRoot(),

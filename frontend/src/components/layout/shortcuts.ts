@@ -1,7 +1,8 @@
 // Every keyboard shortcut the site has, for the help (?) button in the top bar. Gianni, 2026-11-29: "The help
 // button ... has only one keyboard shortcut and it is meaningless. It is only for the streaming page even though
 // we aren't on the streaming page." The group for the page you are on comes first and is marked as such.
-// Keep this in step with the handlers: StreamingPage.tsx (R), results/playbackKeys.ts (the take player),
+// Keep this in step with the handlers: StreamingPage.tsx (R), results/playbackKeys.ts (the take player, also
+// used by playground/PlaygroundPage.tsx),
 // results/panel.ts moveCursor and QualityPanel.tsx (the joint quality chart),
 // components/ui/Modal.tsx and TopNav.tsx (Escape).
 
@@ -30,7 +31,7 @@ const GROUPS: Omit<ShortcutGroup, 'here'>[] = [
   {
     id: 'player',
     title: 'Take player',
-    when: 'on a motion page, while the player has focus',
+    when: 'on a motion page or the Playground, while the player has focus',
     shortcuts: [
       { keys: 'K or Space', does: 'Play or pause' },
       { keys: 'J / L', does: 'Back or forward 10 seconds' },
@@ -55,7 +56,7 @@ const GROUPS: Omit<ShortcutGroup, 'here'>[] = [
     title: 'Everywhere',
     shortcuts: [
       { keys: 'Tab / Shift+Tab', does: 'Move to the next or previous control' },
-      { keys: 'Escape', does: 'Close a dialog or menu, or leave Select mode on Recordings' },
+      { keys: 'Escape', does: 'Close a dialog or menu, or leave Select mode on the Recordings page' },
     ],
   },
 ]
@@ -65,6 +66,8 @@ function groupFor(pathname: string): ShortcutGroup['id'] | null {
   if (pathname === '/streaming' || pathname.startsWith('/streaming/')) return 'streaming'
   // a motion page or a version's results page has the take player
   if (/^\/motions\/[^/]+/.test(pathname)) return 'player'
+  // the playground plays takes with the same player
+  if (pathname === '/playground' || pathname.startsWith('/playground/')) return 'player'
   return null
 }
 

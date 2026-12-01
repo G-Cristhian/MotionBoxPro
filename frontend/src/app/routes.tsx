@@ -15,6 +15,7 @@ import { ProfilePage } from '@/features/profile/ProfilePage'
 import { MobileCameraPage } from '@/features/streaming/MobileCameraPage'
 import { SyncSoundPage } from '@/features/motions/SyncSoundPage'
 import { NotFoundPage } from '@/features/home/NotFoundPage'
+import { HomePage } from '@/features/home/HomePage'
 
 const standaloneCrash = <CrashScreen standalone />
 
@@ -42,6 +43,8 @@ export const router = createBrowserRouter([
         // A page crash stays inside the shell and keeps the top nav
         errorElement: <CrashScreen />,
         children: [
+          // the overview: quick actions, renders in progress, recent motions, projects and recordings
+          { path: 'home', element: <HomePage /> },
           // projects live inside Motions (MotionsPage): the list is the Motions page, a project is it with one picked
           { path: 'projects', element: <Navigate to="/motions" replace /> },
           { path: 'projects/:projectId', element: <MotionsPage /> },
@@ -55,6 +58,13 @@ export const router = createBrowserRouter([
           { path: 'recordings/new', element: <Navigate to="/recordings" replace /> },
           { path: 'recordings/:recordingId', element: <RecordingPage /> },
           { path: 'streaming', element: <StreamingPage /> },
+          // drop a character and watch a take move it (docs/specs/rig-playground/SPEC.md); loaded on demand,
+          // since its 3D loaders are only needed here
+          {
+            path: 'playground',
+            hydrateFallbackElement: <p className="page-sub" role="status">Loading the playground…</p>,
+            lazy: async () => ({ Component: (await import('@/features/playground/PlaygroundPage')).PlaygroundPage }),
+          },
           { path: 'record', element: <Navigate to="/recordings" replace /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'settings/:section', element: <SettingsPage /> },

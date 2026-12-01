@@ -18,11 +18,15 @@
   --pink-50: #fdecf3;
   --orange-50: #fdefe2;
   --amber-50: #fdf3dc;
+  /* Success: the "Done" status chip */
+  --green-50: #e2f5e8;
+  --green-text: #1b7038;
 
   /* Neutrals */
   --ink: #0b0b12;
   --ink-2: #2b2b38;
-  --muted: #6b6b7b;
+  /* darkened from #6b6b7b so it keeps 4.5:1 on --page-bg (5.0:1) as well as on white */
+  --muted: #62626f;
   --muted-2: #9a9aa8;
   --line: #e4e4ec;
   /* Edges of form controls (inputs, selects, checkboxes). Meets WCAG 1.4.11 3:1. Use --line for decorative borders. */
@@ -30,6 +34,12 @@
   --line-soft: #f0f0f5;
   --surface: #ffffff;
   --surface-2: #f7f7fa;
+  /* Page surfaces: a cool grey page with white cards and navigation (--surface) on it */
+  --page-bg: #e6ebf3;
+  /* Inset empty states ("No projects yet") inside a card or on the page */
+  --surface-inset: #f7f9fc;
+  /* Borders of cards and panels. Decorative, like --line; use --line-control for form controls */
+  --line-card: #d2dae6;
   --viewport: #0a0a0c;
   --viewport-2: #15151c;
 
@@ -115,6 +125,8 @@
   --pink-50: #36152a;
   --orange-50: #33200f;
   --amber-50: #322811;
+  --green-50: #11301c;
+  --green-text: #84dca0;
 
   --ink: #f2f2f7;
   --ink-2: #d2d2dc;
@@ -125,6 +137,9 @@
   --line-soft: #1e1e27;
   --surface: #121218;
   --surface-2: #191921;
+  --page-bg: #0c0d12;
+  --surface-inset: #17181f;
+  --line-card: #2e3240;
   --viewport: #0a0a0c;
   --viewport-2: #15151c;
 

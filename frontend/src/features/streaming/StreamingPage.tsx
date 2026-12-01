@@ -637,8 +637,8 @@ export function StreamingPage() {
                 style={{
                   padding: 14,
                   borderRadius: 'var(--r-md)',
-                  border: '1px solid var(--line)',
-                  background: 'var(--surface-2)',
+                  border: '1px solid var(--line-card)',
+                  background: 'var(--surface-inset)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
@@ -711,8 +711,9 @@ export function StreamingPage() {
                   padding: '30px 20px',
                   textAlign: 'center',
                   color: 'var(--muted)',
-                  border: '1.5px dashed var(--line)',
+                  border: '1.5px dashed var(--line-card)',
                   borderRadius: 'var(--r-md)',
+                  background: 'var(--surface-inset)',
                 }}
               >
                 No cameras connected yet. Click <strong>Add Camera</strong> or scan the phone QR code to start streaming.

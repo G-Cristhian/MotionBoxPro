@@ -157,6 +157,8 @@ export function AddRecordingDialog({
           <div className="pick-grid">
             {recordings.map((r) => {
               const on = chosen.includes(r.id)
+              // a recording is a camera of one motion only (the server refuses a second); move it from Recordings
+              const elsewhere = on ? undefined : r.motions.find((m) => m.id !== motionId)
 
               return (
                 <button
@@ -164,7 +166,8 @@ export function AddRecordingDialog({
                   type="button"
                   className={on ? 'pick pick--on' : 'pick'}
                   aria-pressed={on}
-                  disabled={saving || (!on && full)}
+                  disabled={saving || (!on && full) || elsewhere !== undefined}
+                  title={elsewhere ? `In "${elsewhere.name}". Move it from the Recordings page.` : undefined}
                   onClick={() => toggle(r.id)}
                 >
                   <span className="rcard__frame pick__frame">
@@ -177,6 +180,9 @@ export function AddRecordingDialog({
                     <span className="rcard__time">{r.duration}</span>
                   </span>
                   <span className="pick__name">{r.name}</span>
+                  {elsewhere && (
+                    <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13 }}>In {elsewhere.name}</span>
+                  )}
                 </button>
               )
             })}

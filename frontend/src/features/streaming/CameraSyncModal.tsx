@@ -88,8 +88,8 @@ export function CameraSyncModal({
                 style={{
                   padding: 14,
                   borderRadius: 'var(--r-md)',
-                  border: '1px solid var(--line)',
-                  background: 'var(--surface-2)',
+                  border: '1px solid var(--line-card)',
+                  background: 'var(--surface-inset)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,

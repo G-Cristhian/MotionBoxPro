@@ -12,9 +12,9 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-lg);
-  background: var(--surface-2);
+  background: var(--surface);
   padding: 32px;
 }
 
