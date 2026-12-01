@@ -214,6 +214,8 @@ export function LandingPage() {
           <a href="#pricing">Pricing</a>
           <Link to="/login">Log in</Link>
           <Link to="/register">Sign up</Link>
+          {/* for a helper's phone at a recording, no account needed (issue #259, scan F3) */}
+          <Link to="/sync-sound">Sync sound</Link>
         </nav>
       </footer>
     </div>

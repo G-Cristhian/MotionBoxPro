@@ -57,6 +57,11 @@
   gap: 24px;
 }
 
+/* "Log in" and "Get started" each stay on one line; on a phone "Log in" broke onto two (walkthrough, 2026-11-30) */
+.landing__actions a {
+  white-space: nowrap;
+}
+
 /* :not(.btn) keeps the Get started button's own white text and hover colour */
 .landing__nav a:not(.btn) {
   color: var(--muted);
@@ -259,7 +264,8 @@
 
 .landing__footer nav {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 8px 20px;
 }
 
 .landing__footer a {
@@ -273,6 +279,41 @@
 @media (max-width: 991px) {
   .landing__links {
     display: none;
+  }
+}
+
+/* a phone: the logo, its name, Log in and Get started share about 340 px, so the gaps shrink and the
+   footer stacks instead of squeezing its links */
+@media (max-width: 480px) {
+  .landing__header {
+    gap: 12px;
+  }
+
+  .landing__actions {
+    gap: 16px;
+  }
+
+  .landing__footer {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 24px 16px;
+  }
+}
+
+/* phones: the name beside the logo would push Get started off the screen (at 320 px, and up to about 438 px with
+   Text size set to Extra large; scan of this fix, F1), so it is hidden from view but kept for screen readers (the
+   same rules as .sr-only), so the logo link keeps its name */
+@media (max-width: 439px) {
+  .landing__brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 
