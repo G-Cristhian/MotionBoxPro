@@ -182,9 +182,14 @@ export function CameraTiles({
   )
 }
 
+/**
+ * The key's symbols sit on a small dark chip, so in light mode they keep the exact colours of the points drawn
+ * over the (dark) video and still show on the page (scan 258, F3 and its check).
+ */
 function PointKey({ cls }: { cls: keyof typeof POINT_COLOUR }) {
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <rect width="14" height="14" rx="3" fill="#0e1116" />
       {cls === 'sure' && <circle cx="7" cy="7" r="5" fill={POINT_COLOUR.sure} stroke="#0e1116" strokeWidth="1" />}
       {cls === 'used' && <circle cx="7" cy="7" r="4.2" fill="none" stroke={POINT_COLOUR.used} strokeWidth="2.4" />}
       {cls === 'unsure' && <path d="M3 3 11 11M11 3 3 11" stroke={POINT_COLOUR.unsure} strokeWidth="2.6" />}
