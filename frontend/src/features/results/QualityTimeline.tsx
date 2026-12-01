@@ -129,7 +129,7 @@ export function QualityTimeline({
   }
 
   return (
-    <section className="qtimeline tcard" aria-labelledby="qtimeline-title">
+    <section className="qtimeline tcard" aria-labelledby="qtimeline-title" tabIndex={0}>
       <div className="qtimeline__head">
         <div>
           <h2 id="qtimeline-title" className="qtimeline__title">

@@ -1558,8 +1558,8 @@
 
 /* ---------- fit to one screen (tab mock-ups follow-up, 2026-11-30: "minimize scrolling") ----------
    When the window is wide and tall enough for two columns, they fill it under the header and scroll inside
-   themselves, as the mock-ups show: the player keeps its size and the capture quality card takes the rest of the
-   left column, its tables scrolling inside it; on the right the panel's tab scrolls and the run log stays pinned
+   themselves: the taller player gets priority and the capture quality card takes the rest of the
+   left column, its chart and tables scrolling together; on the right the panel's tab scrolls and the run log stays pinned
    under it. A narrower or shorter window scrolls the page as before. --fit-top comes from useFitToWindow. */
 @media (min-width: 1081px) and (min-height: 600px) {
   .ws.fitcols {
@@ -1590,7 +1590,7 @@
     position: relative;
   }
 
-  /* left: the player keeps its size, the capture quality card takes the rest */
+  /* left: reserve room for quality, shrinking only the drawing if banners or larger text need space */
   .fitcols > .vr__main {
     display: flex;
     flex-direction: column;
@@ -1598,10 +1598,18 @@
   .fitcols > .vr__main > * {
     flex: 0 0 auto;
   }
-  .fitcols > .vr__main > .results__viewer > .results__scene {
-    height: clamp(170px, 22vh, 360px);
+  .fitcols > .vr__main > .results__viewer {
+    flex: 0 1 auto;
+    min-height: 0;
   }
-  /* the mock-ups' tighter spacing, so the stretches table shows several rows on a laptop screen */
+  .fitcols .results__viewer > * {
+    flex: none;
+  }
+  .fitcols > .vr__main > .results__viewer > .results__scene {
+    height: clamp(320px, 50dvh, 640px);
+    flex: 1 1 auto;
+  }
+  /* compact spacing leaves more room for the drawing and the quality card */
   .ws.fitcols .ws__center {
     padding-top: 12px;
     padding-bottom: 12px;
@@ -1636,30 +1644,15 @@
   }
   .fitcols > .vr__main > .qtimeline {
     flex: 1 1 0;
-    min-height: 300px;
-    overflow: hidden;
-  }
-  .fitcols .qtimeline > #qtimeline-joints:not([hidden]) {
-    flex: 0 1 auto;
-    max-height: 40%;
+    min-height: 96px;
     overflow-y: auto;
+    overscroll-behavior: contain;
   }
-  .fitcols .qtimeline > .qtimeline__tabs {
-    flex: 1 1 0;
-    min-height: 120px;
-    display: flex;
-    flex-direction: column;
-  }
-  .fitcols .qtimeline__tabs > .ktabs__list {
+  .fitcols .qtimeline > * {
     flex: none;
   }
-  .fitcols .qtimeline__tabs > .ktabs__panel:not([hidden]) {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  /* the tab scrolls, so the table inside it no longer needs its own height limit */
-  .fitcols .marktable .jsummary__scroll {
+  /* one vertical scroll area for the chart and its tabs; tables retain horizontal scrolling */
+  .fitcols .qtimeline__tabs .jsummary__scroll {
     max-height: none;
     overflow-y: visible;
   }
