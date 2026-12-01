@@ -848,8 +848,8 @@ export function StreamingPage() {
 
           {viewportMode === 'grid' && (
             <select
-              className="select"
-              style={{ width: 'auto', marginTop: 0, padding: '4px 8px', fontSize: 12 }}
+              className="select select--sm"
+              style={{ width: 'auto', marginTop: 0 }}
               value={gridSubLayout}
               aria-label="Grid tile layout"
               onChange={(e) => setGridSubLayout(e.target.value as GridSubLayout)}
