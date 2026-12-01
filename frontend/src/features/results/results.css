@@ -1570,8 +1570,9 @@
 
 /* ---------- fit to one screen (tab mock-ups follow-up, 2026-11-30: "minimize scrolling") ----------
    When the window is wide and tall enough for two columns, they fill it under the header and scroll inside
-   themselves: the taller player gets priority and the capture quality card takes the rest of the
-   left column, its chart and tables scrolling together; on the right the panel's tab scrolls and the run log stays pinned
+   themselves: the player keeps its height and the capture quality card its full height under it, and the left
+   column scrolls as one (Gianni, 2026-11-30: "Give me scroll"; the card squeezed into what was left was about
+   135 px on a Surface, with the camera videos out of reach); on the right the panel's tab scrolls and the run log stays pinned
    under it. A narrower or shorter window scrolls the page as before. --fit-top comes from useFitToWindow. */
 @media (min-width: 1081px) and (min-height: 600px) {
   .ws.fitcols {
@@ -1611,8 +1612,7 @@
     flex: 0 0 auto;
   }
   .fitcols > .vr__main > .results__viewer {
-    flex: 0 1 auto;
-    min-height: 0;
+    flex: none;
   }
   .fitcols .results__viewer > * {
     flex: none;
@@ -1654,11 +1654,9 @@
   .fitcols .marktable {
     gap: 4px;
   }
+  /* its whole height, so the column's own scroll reaches the tabs and the camera videos */
   .fitcols > .vr__main > .qtimeline {
-    flex: 1 1 0;
-    min-height: 96px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    flex: none;
   }
   .fitcols .qtimeline > * {
     flex: none;
