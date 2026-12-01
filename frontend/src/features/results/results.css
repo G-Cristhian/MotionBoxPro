@@ -1606,7 +1606,7 @@
     flex: none;
   }
   .fitcols > .vr__main > .results__viewer > .results__scene {
-    height: clamp(320px, 50dvh, 640px);
+    height: clamp(280px, 38dvh, 540px);
     flex: 1 1 auto;
   }
   /* compact spacing leaves more room for the drawing and the quality card */
