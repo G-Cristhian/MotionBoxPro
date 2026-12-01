@@ -90,6 +90,22 @@ export function qualityLook(q: QualityClass, theme: SceneTheme): QualityLook {
   return theme === 'light' ? { ...QUALITY_LOOK[q], ...LIGHT_COLOURS[q] } : QUALITY_LOOK[q]
 }
 
+/**
+ * The quality charts under the 3D view (the timeline's spikes and the per-joint panel's cells) as drawn on the
+ * charts' background (issue #258).
+ */
+export function chartFill(q: QualityClass, theme: SceneTheme): string {
+  const look = qualityLook(q, theme)
+  return blendOver(look.colour, look.opacity, sceneBackground(theme))
+}
+
+/** A timeline spike's colour: bad above the bad line, so-so from the good line up, good below it. */
+export function spikeColour(error: number, good: number, bad: number, theme: SceneTheme): string {
+  if (error > bad) return chartFill(Q.Bad, theme)
+  if (error >= good) return chartFill(Q.SoSo, theme)
+  return chartFill(Q.Good, theme)
+}
+
 /** Camera outlines in the 3D view: fine, and to check (3:1 or more on the background). */
 export function cameraColours(theme: SceneTheme): { ok: string; check: string } {
   return theme === 'light' ? { ok: '#5B6070', check: '#B23C00' } : { ok: '#b8bfcc', check: '#d55e00' }
