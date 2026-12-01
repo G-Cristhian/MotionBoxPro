@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { AlertIcon, TrashIcon } from './Icons'
 import { Modal } from './Modal'
 
 /**
@@ -10,6 +11,8 @@ export function ConfirmDeleteDialog({
   title,
   children,
   confirmLabel = 'Delete',
+  preview,
+  irreversible = false,
   onConfirm,
   onClose,
 }: {
@@ -17,6 +20,10 @@ export function ConfirmDeleteDialog({
   /** what goes with it, in plain words */
   children: ReactNode
   confirmLabel?: string
+  /** what is being deleted, shown above the text (a motion's thumbnail and name) */
+  preview?: ReactNode
+  /** shows "This action cannot be undone." as a warning box; leave "can't be undone" out of the text then */
+  irreversible?: boolean
   /** does the delete; throws with a readable message when it fails */
   onConfirm: () => Promise<void>
   onClose: () => void
@@ -36,20 +43,29 @@ export function ConfirmDeleteDialog({
   }
 
   return (
-    <Modal title={title} onClose={busy ? () => {} : onClose}>
+    <Modal title={title} icon={<TrashIcon size={20} />} tone="danger" onClose={busy ? () => {} : onClose}>
+      {preview && <div style={{ marginBottom: 14 }}>{preview}</div>}
       <div style={{ color: 'var(--ink-2)', fontSize: 14, lineHeight: 1.5 }}>{children}</div>
+      {irreversible && (
+        <p className="pop__alert">
+          <AlertIcon size={18} />
+          This action cannot be undone.
+        </p>
+      )}
       {error && (
-        <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14, marginTop: 14 }}>
+        <p role="alert" className="pop__error">
           {error}
         </p>
       )}
-      <div className="modal__actions">
-        <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy} autoFocus>
-          Cancel
-        </button>
-        <button type="button" className="btn btn--pink" onClick={() => void confirm()} disabled={busy}>
-          {busy ? 'Deleting…' : confirmLabel}
-        </button>
+      <div className="pop__foot">
+        <div className="pop__btns">
+          <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy} autoFocus>
+            Cancel
+          </button>
+          <button type="button" className="btn btn--pink" onClick={() => void confirm()} disabled={busy}>
+            {busy ? 'Deleting…' : confirmLabel}
+          </button>
+        </div>
       </div>
     </Modal>
   )

@@ -6,7 +6,7 @@
   align-items: center;
   height: 72px;
   background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-card);
 }
 /* The measuring rows share the bar's spacing, so their width is the space the bar needs */
 .topnav,
@@ -106,7 +106,7 @@
   padding: 18px;
   border-radius: var(--r-lg);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   box-shadow: var(--shadow-lg);
   z-index: 50;
 }
@@ -353,7 +353,7 @@
   gap: 12px;
   margin: 12px;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-md);
 }
 .topnav__sheet-account .avatar {
@@ -470,4 +470,64 @@
 .topnav__menu--wide {
   max-height: calc(100vh - 80px);
   overflow-y: auto;
+}
+
+/* ---------- the panels as popouts (popout concepts 08–10; look in components/ui/popout.css) ---------- */
+.topnav__menu.pop-menu {
+  padding: 8px;
+}
+.topnav__menu .pop-panel__head h4 {
+  margin: 0;
+}
+.topnav__menu--help {
+  width: min(360px, calc(100vw - 24px));
+}
+.topnav__menu--help .topnav__shortcutgroups {
+  max-height: min(55vh, 420px);
+}
+.topnav__menu--help .pop-menu__caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.topnav__menu--account {
+  width: min(300px, calc(100vw - 24px));
+}
+.topnav__whoami {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px 8px;
+  min-width: 0;
+}
+.topnav__whoami-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--purple);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: calc(18px * var(--font-scale));
+}
+.topnav__whoami-text {
+  display: grid;
+  min-width: 0;
+}
+.topnav__whoami-text strong {
+  overflow-wrap: anywhere;
+}
+.topnav__whoami-text span {
+  color: var(--muted);
+  font-size: calc(13px * var(--font-scale));
+  overflow-wrap: anywhere;
+}
+.topnav__menu .pop-menu__item > svg:last-child:not(:first-child) {
+  color: var(--muted);
+}
+.topnav__signout,
+.topnav__signout > svg:first-child {
+  color: var(--ink-2);
 }

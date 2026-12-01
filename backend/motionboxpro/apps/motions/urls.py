@@ -12,6 +12,11 @@ urlpatterns = [
     path("motions/<uuid:motion_uuid>/calibrations/", views.MotionCalibrationsView.as_view(), name="motion_calibrations"),
     path("motions/<uuid:motion_uuid>/compare/", views.MotionCompareView.as_view(), name="motion_compare"),
     path("motions/<uuid:motion_uuid>/projects/", views.MotionProjectCreateView.as_view(), name="motion_project_add"),
+    path(
+        "motions/<uuid:motion_uuid>/projects/<uuid:project_uuid>/",
+        views.MotionProjectRemoveView.as_view(),
+        name="motion_project_remove",
+    ),
     path("motions/<uuid:motion_uuid>/versions/", views.StartRenderingView.as_view(), name="motion_version_start"),
     path("motions/<uuid:motion_uuid>/check/", views.MotionCheckVideosView.as_view(), name="motion_check_videos"),
     path(

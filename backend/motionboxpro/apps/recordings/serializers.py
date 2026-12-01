@@ -45,6 +45,8 @@ class RecordingSerializer(serializers.ModelSerializer):
     # The motions this recording is a camera of (motions.MotionRecording), oldest first, so the
     # recordings list and page can name and link them. Empty when it is in none
     motions = serializers.SerializerMethodField()
+    # How many bytes the video takes up, so Home can show what uses the most storage. 0 when the file is missing
+    size_bytes = serializers.SerializerMethodField()
 
     class Meta:
         model = Recording
@@ -61,12 +63,20 @@ class RecordingSerializer(serializers.ModelSerializer):
             "fps",
             "duration_s",
             "has_thumbnail",
+            "size_bytes",
             "created_at",
         )
         read_only_fields = ("uuid", "width", "height", "fps", "duration_s", "created_at")
 
     def get_has_thumbnail(self, obj):
         return bool(obj.thumbnail)
+
+    def get_size_bytes(self, obj):
+        # the same rule as quota.storage_used_bytes, so these add up to the total on Home
+        try:
+            return obj.video.size if obj.video else 0
+        except OSError:
+            return 0
 
     def get_motions(self, obj):
         # .all() so the list view's prefetch_related("motion_links__motion") is used; sorted here

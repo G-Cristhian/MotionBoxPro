@@ -61,7 +61,7 @@ export function LoginPage() {
   // Where RequireAuth sent the visitor from, or the projects page if they came here directly. The query is kept too,
   // so a shared motion link still names the project it was opened from after signing in (issue #260, scan F1)
   const saved = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from
-  const from = saved ? `${saved.pathname}${saved.search ?? ''}${saved.hash ?? ''}` : '/motions'
+  const from = saved ? `${saved.pathname}${saved.search ?? ''}${saved.hash ?? ''}` : '/home'
 
   if (user) return <Navigate to={from} replace />
 
@@ -112,7 +112,7 @@ export function RegisterPage() {
   // Set once the server has answered: the same answer for a new email and a taken one
   const [sent, setSent] = useState<string | null>(null)
 
-  if (user) return <Navigate to="/motions" replace />
+  if (user) return <Navigate to="/home" replace />
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
