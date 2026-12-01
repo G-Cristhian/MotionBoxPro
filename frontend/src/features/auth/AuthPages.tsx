@@ -9,7 +9,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Try again.'
 }
 
-function AuthLayout({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
+export function AuthLayout({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <main className="auth">
       <section className="card auth__card">
@@ -58,8 +58,10 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Where RequireAuth sent the visitor from, or the projects page if they came here directly
-  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/home'
+  // Where RequireAuth sent the visitor from, or the projects page if they came here directly. The query is kept too,
+  // so a shared motion link still names the project it was opened from after signing in (issue #260, scan F1)
+  const saved = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from
+  const from = saved ? `${saved.pathname}${saved.search ?? ''}${saved.hash ?? ''}` : '/home'
 
   if (user) return <Navigate to={from} replace />
 
