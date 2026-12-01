@@ -5,7 +5,7 @@ import { deleteMotion, removeMotionFromProject } from '@/lib/motions'
 import type { Motion } from '@/types'
 import { AddToProjectDialog } from './AddToProjectDialog'
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog'
-import { ArrowRightIcon, FolderIcon, InfoIcon, LayersIcon, MoreIcon, OpenIcon, PencilIcon, TrashIcon } from './Icons'
+import { AlertIcon, ArrowRightIcon, FolderIcon, InfoIcon, LayersIcon, MoreIcon, OpenIcon, PencilIcon, TrashIcon } from './Icons'
 import { Modal } from './Modal'
 import { MotionIdentity } from './MotionIdentity'
 import { MotionInfoDialog } from './MotionInfoDialog'
@@ -167,14 +167,16 @@ export function MotionActions({
         </ConfirmDeleteDialog>
       )}
       {dialog !== null && typeof dialog === 'object' && (
-        <Modal title={`Couldn't remove it from ${projectName}`} onClose={() => setDialog(null)}>
+        <Modal title={`Couldn't remove it from ${projectName}`} icon={<AlertIcon size={20} />} tone="danger" onClose={() => setDialog(null)}>
           <p role="alert" style={{ color: 'var(--ink-2)', fontSize: 14 }}>
             {dialog.error}
           </p>
-          <div className="modal__actions">
-            <button type="button" className="btn btn--ghost" onClick={() => setDialog(null)} autoFocus>
-              Close
-            </button>
+          <div className="pop__foot">
+            <div className="pop__btns">
+              <button type="button" className="btn btn--ghost" onClick={() => setDialog(null)} autoFocus>
+                Close
+              </button>
+            </div>
           </div>
         </Modal>
       )}

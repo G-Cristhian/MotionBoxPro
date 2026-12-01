@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useStudio } from '@/app/StudioProvider'
-import { CheckIcon, PlusIcon } from '@/components/ui/Icons'
+import { CameraIcon, CheckIcon, PlusIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 import { setMotionRecordings } from '@/lib/motions'
 import { fetchPlan, uploadProblem } from '@/lib/plans'
@@ -125,6 +125,7 @@ export function AddRecordingDialog({
       // while a video uploads the dialog stays: closing or saving then would leave the clip out and hide a
       // refusal (scan 3, B-F1)
       onClose={uploading ? () => {} : onClose}
+      icon={<CameraIcon size={20} />}
       wide
     >
       <form onSubmit={onSubmit}>
@@ -195,18 +196,20 @@ export function AddRecordingDialog({
         </p>
 
         {error && (
-          <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14, marginTop: 14 }}>
+          <p role="alert" className="pop__error">
             {error}
           </p>
         )}
 
-        <div className="modal__actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose} disabled={uploading !== null}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn--primary" disabled={!valid || saving || uploading !== null}>
-            {saving ? 'Adding…' : 'Add recordings'}
-          </button>
+        <div className="pop__foot">
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose} disabled={uploading !== null}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={!valid || saving || uploading !== null}>
+              {saving ? 'Adding…' : 'Add recordings'}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>
