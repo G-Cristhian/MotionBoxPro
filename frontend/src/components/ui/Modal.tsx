@@ -42,6 +42,7 @@ export function Modal({
   wide = false,
   icon,
   tone,
+  closeDisabled = false,
   children,
 }: {
   title: string
@@ -56,6 +57,11 @@ export function Modal({
   icon?: ReactNode
   /** with `icon`: a pink header, for a delete */
   tone?: 'danger'
+  /**
+   * While the dialog is busy (an upload, a check, a save its Cancel waits for): the header close button is off and
+   * Escape and the backdrop do nothing, so the dialog can't be closed some other way than its own buttons allow
+   */
+  closeDisabled?: boolean
   children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -65,10 +71,10 @@ export function Modal({
   const backdropUp = useRef(false)
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !closeDisabled && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, closeDisabled])
 
   // Moves focus into the dialog when it opens. The dialog box itself takes it, not its first control,
   // because some content arrives after it opens (a loading line becomes a form), so the first control
@@ -149,7 +155,7 @@ export function Modal({
         const whole = backdropDown.current && backdropUp.current && e.target === e.currentTarget
         backdropDown.current = false
         backdropUp.current = false
-        if (whole) onClose()
+        if (whole && !closeDisabled) onClose()
       }}
     >
       <div
@@ -169,7 +175,7 @@ export function Modal({
                 <h2>{title}</h2>
                 {subtitle && <p className="pop__sub">{subtitle}</p>}
               </div>
-              <button type="button" className="pop__close" aria-label="Close" onClick={onClose}>
+              <button type="button" className="pop__close" aria-label="Close" onClick={onClose} disabled={closeDisabled}>
                 <CloseIcon size={16} />
               </button>
             </header>

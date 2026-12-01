@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPerformer, listPerformers, updatePerformer, type Performer } from '@/lib/performers'
 
 const NONE = ''
@@ -30,6 +30,8 @@ interface Props {
   onSaved: () => void
   /** Called after the chosen performer's own details (name, height, contact) are saved, so a page that shows them can reload */
   onDetailsSaved?: () => void
+  /** A button shown before Save performer in the footer, such as the dialog's Done */
+  secondaryAction?: ReactNode
 }
 
 /**
@@ -56,7 +58,7 @@ function missingMessage(check: ReturnType<typeof checkPerformer>) {
 function SaveError({ message }: { message: string | null }) {
   if (!message) return null
   return (
-    <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+    <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
       {message}
     </p>
   )
@@ -72,7 +74,15 @@ function RequiredMark() {
 }
 
 /** Who performs in the motion: pick someone from your list, or add a new performer, then save. */
-export function PerformerPanel({ performerId, performerHeight, accountName, save, onSaved, onDetailsSaved }: Props) {
+export function PerformerPanel({
+  performerId,
+  performerHeight,
+  accountName,
+  save,
+  onSaved,
+  onDetailsSaved,
+  secondaryAction,
+}: Props) {
   const [performers, setPerformers] = useState<Performer[] | null>(null)
   const [choice, setChoice] = useState<string>(performerId != null ? String(performerId) : NONE)
   const [savedId, setSavedId] = useState<number | null>(performerId)
@@ -348,7 +358,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
             </p>
           )}
           {heightInvalid && (
-            <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+            <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
               Height must be between 1.00 and 2.50 m.
             </p>
           )}
@@ -394,12 +404,12 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
             />
           </label>
           {detailsChecked && detailsHeightUnreadable && (
-            <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+            <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
               Height must be a number of metres, like 1.75.
             </p>
           )}
           {detailsChecked && detailsCheck.heightOutOfRange && (
-            <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+            <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
               Height must be between 1.00 and 2.50 m.
             </p>
           )}
@@ -464,7 +474,7 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
             />
           </label>
           {newChecked && newCheck.heightOutOfRange && (
-            <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+            <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
               Height must be between 1.00 and 2.50 m.
             </p>
           )}
@@ -472,15 +482,22 @@ export function PerformerPanel({ performerId, performerHeight, accountName, save
       )}
 
       {error && (
-        <p role="alert" style={{ color: 'var(--pink)', fontSize: 14 }}>
+        <p role="alert" style={{ color: 'var(--pink-strong)', fontSize: 14 }}>
           {error}
         </p>
       )}
 
-      <button type="submit" className="btn btn--ghost btn--sm" disabled={!canSave} onClick={onSaveClick}>
-        {saving ? 'Saving…' : 'Save performer'}
-      </button>
       <SaveError message={choice === NEW && newChecked ? missingMessage(newCheck) : null} />
+
+      {/* the dialog footer (popout.css): the main action is the last, filled button */}
+      <div className="pop__foot">
+        <div className="pop__btns">
+          {secondaryAction}
+          <button type="submit" className="btn btn--primary" disabled={!canSave} onClick={onSaveClick}>
+            {saving ? 'Saving…' : 'Save performer'}
+          </button>
+        </div>
+      </div>
     </form>
   )
 }

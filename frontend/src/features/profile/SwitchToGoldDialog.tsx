@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { UserIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 import { PLANS, switchToGold, type PlanStatus } from '@/lib/plans'
 
@@ -50,6 +51,9 @@ export function SwitchToGoldDialog({
     <Modal
       title="Switch to Gold"
       subtitle={PLANS.gold.price}
+      icon={<UserIcon size={20} />}
+      // while the card is being checked, as the footer's Cancel
+      closeDisabled={busy}
       onClose={onClose}
     >
       <form onSubmit={onSubmit}>
@@ -125,18 +129,20 @@ export function SwitchToGoldDialog({
         </div>
 
         {error && (
-          <p role="alert" style={{ color: 'var(--pink)', fontSize: 14, marginTop: 14 }}>
+          <p role="alert" className="pop__error">
             {error}
           </p>
         )}
 
-        <div className="modal__actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>
-            {busy ? 'Checking…' : 'Switch to Gold'}
-          </button>
+        <div className="pop__foot">
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={busy}>
+              {busy ? 'Checking…' : 'Switch to Gold'}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

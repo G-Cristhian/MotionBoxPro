@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ClockIcon } from '@/components/ui/Icons'
 import { Modal } from '@/components/ui/Modal'
 
 interface Props {
@@ -72,6 +73,11 @@ export function CameraSyncModal({
       onClose={onClose}
       title="Adjust Camera Sync & Offsets"
       subtitle={`Take: ${takeId} · Duration: ${duration}s`}
+      icon={<ClockIcon size={20} />}
+      // while the take is processing, as the footer's Cancel
+      closeDisabled={processing}
+      // wide, so a camera's five nudge buttons fit on one line
+      wide
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         <p className="page-sub" style={{ margin: 0 }}>
@@ -89,7 +95,8 @@ export function CameraSyncModal({
                   padding: 14,
                   borderRadius: 'var(--r-md)',
                   border: '1px solid var(--line-card)',
-                  background: 'var(--surface-inset)',
+                  // white, so the dialog's soft grey buttons (popout.css) stand out from the card
+                  background: 'var(--surface)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
@@ -109,7 +116,7 @@ export function CameraSyncModal({
                 </div>
 
                 {/* Nudge Buttons */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
@@ -185,23 +192,26 @@ export function CameraSyncModal({
         </div>
 
         {error && (
-          <div role="alert" style={{ color: 'var(--pink)', fontSize: 13, fontWeight: 600 }}>
+          <div role="alert" style={{ color: 'var(--pink-strong)', fontSize: 13, fontWeight: 600 }}>
             {error}
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-          <button type="button" className="btn btn--ghost" onClick={onClose} disabled={processing}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={handleProcess}
-            disabled={processing}
-          >
-            {processing ? 'Processing Pipeline…' : 'Apply & Process 3D Motion'}
-          </button>
+        {/* the column's own gap already spaces the footer from the content above */}
+        <div className="pop__foot" style={{ marginTop: 0 }}>
+          <div className="pop__btns">
+            <button type="button" className="btn btn--ghost" onClick={onClose} disabled={processing}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleProcess}
+              disabled={processing}
+            >
+              {processing ? 'Processing Pipeline…' : 'Apply & Process 3D Motion'}
+            </button>
+          </div>
         </div>
       </div>
     </Modal>

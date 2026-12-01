@@ -157,6 +157,8 @@
 }
 .playground__table .select {
   width: 100%;
+  /* a compact row, under the dropdowns' usual 44px (global.css) */
+  min-height: 34px;
   padding-top: 4px;
   padding-bottom: 4px;
   font-size: calc(13px * var(--font-scale));
@@ -170,4 +172,9 @@
   .playground__layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* a dropdown beside its label on one line: no gap above it (the form fields' 10px in global.css) */
+.playground__option .select {
+  margin-top: 0;
 }
