@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { POSE_LABEL, SOURCE_LABEL, type ApiMotionVersion } from '@/lib/motions'
 import { useOutsideClick } from '@/components/ui/outsidePress'
+import { ChevronDownIcon } from '@/components/ui/Icons'
 import './versions.css'
 
 /**
@@ -11,7 +12,9 @@ import './versions.css'
 function versionName(v: ApiMotionVersion, lost: boolean) {
   const pose = v.source === 'pipeline' && POSE_LABEL[v.pose_model] ? ` · ${POSE_LABEL[v.pose_model]}` : ''
 
-  return `v${v.number} · ${SOURCE_LABEL[v.source] ?? v.source}${pose}${versionStatus(v, lost)}`
+  // a render reads "v1 · MediaPipe" (tab mock-ups, 2026-11-30); a manual edit still says so
+  const source = v.source === 'pipeline' && pose ? '' : ` · ${SOURCE_LABEL[v.source] ?? v.source}`
+  return `v${v.number}${source}${pose}${versionStatus(v, lost)}`
 }
 
 function versionStatus(v: ApiMotionVersion, lost: boolean) {
@@ -59,6 +62,7 @@ export function VersionPicker({
         onClick={() => setOpen((o) => !o)}
       >
         {current ? versionName(current, lost) : 'No version yet'}
+        <ChevronDownIcon size={16} />
       </button>
 
       {open && (
@@ -82,7 +86,7 @@ export function VersionPicker({
               type="button"
               role="menuitem"
               className="version__new"
-              title="Pick the pose model on the left, then press Start rendering"
+              title="Opens the Setup tab: pick the pose model, then press Start rendering"
               onClick={() => {
                 onNewVersion()
                 setOpen(false)

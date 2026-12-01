@@ -17,7 +17,14 @@ export interface TimelineMark {
   /** the camera's worst error in the stretch, px, for kind 'camera' */
   worstPx: number | null
   sentence: string
+  /** the sentence without its times, for the flagged stretches table ("Left ear and right hip lost on and off") */
+  reason: string
+  /** why, when there is more to say ("mostly because fewer than two cameras saw it"); '' when there is not */
+  why: string
 }
+
+/** "left ear lost" -> "Left ear lost" */
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** A stretch shorter than this many seconds is not marked: a frame or two lost is normal and the spikes show it. */
 export const MIN_MARK_S = 0.2
@@ -122,6 +129,8 @@ export function findAllMarks(file: QualityFile, cameraLabels: Record<string, str
     marks.push({
       kind: 'lost', start: a, end: b, joint: longest.joint, camera: null, worstPx: null,
       sentence: `${jointList(joints)} ${verb} ${span(a, b)}: ${joints.length > 1 ? 'mostly because ' : ''}${why}.`,
+      reason: capital(`${jointList(joints)} ${verb}`),
+      why: `${joints.length > 1 ? 'mostly because ' : ''}${why}`,
     })
   }
 
@@ -164,10 +173,14 @@ export function findAllMarks(file: QualityFile, cameraLabels: Record<string, str
           ? {
               kind: 'camera', start: a, end: b, joint: worstJoint, camera: null, worstPx: px,
               sentence: `The two cameras disagreed ${span(a, b)}, worst ${px.toFixed(1)} px at ${jointWords(worstJoint)} (with two cameras it can't be told which one is off).`,
+              reason: `The two cameras disagreed · ${px.toFixed(1)} px at ${jointWords(worstJoint)}`,
+              why: "with two cameras it can't be told which one is off",
             }
           : {
               kind: 'camera', start: a, end: b, joint: worstJoint, camera: cams[0], worstPx: px,
               sentence: `${cameraLabels[cams[0]] ?? cams[0]} disagreed with the others ${span(a, b)}, worst ${px.toFixed(1)} px at ${jointWords(worstJoint)}.`,
+              reason: `${cameraLabels[cams[0]] ?? cams[0]} disagreed with the others · ${px.toFixed(1)} px at ${jointWords(worstJoint)}`,
+              why: '',
             },
       )
     }

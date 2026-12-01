@@ -1,0 +1,58 @@
+/* KeptTabs: a row of tabs as the tab mock-ups draw them (2026-11-30): grey labels, the active one dark and bold with
+   a purple line under its label. Each tab is at least 44 px tall (DESIGN.md, tap targets). */
+/* the line under the row is drawn inside it (a shadow), so the active label's line can sit on it without the row
+   overflowing and showing a scrollbar */
+.ktabs__list {
+  display: flex;
+  box-shadow: inset 0 -1px 0 var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ktabs__tab {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 500;
+  cursor: pointer;
+}
+.ktabs__label {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 3px solid transparent;
+}
+.ktabs__tab:hover {
+  color: var(--ink);
+}
+.ktabs__tab[data-state='active'] {
+  color: var(--ink);
+  font-weight: 700;
+}
+.ktabs__tab[data-state='active'] .ktabs__label {
+  border-bottom-color: var(--purple);
+}
+.ktabs__tab:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: -3px;
+  border-radius: var(--r-sm);
+}
+/* the side panel's tabs share the width evenly */
+.ktabs__list--even .ktabs__tab {
+  flex: 1 1 0;
+}
+.ktabs__panel[hidden] {
+  display: none;
+}
+.ktabs__panel:focus-visible {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}

@@ -71,6 +71,22 @@ test('with two cameras the mark says the two disagreed and blames neither', () =
   assert.equal(marks[0].camera, null)
   assert.match(marks[0].sentence, /^The two cameras disagreed from 0:02\.0 to 0:02\.5/)
   assert.doesNotMatch(marks[0].sentence, /Side/)
+  // the flagged stretches table: the reason without the times, and why it can't be told which camera
+  assert.equal(marks[0].reason, 'The two cameras disagreed · 15.0 px at right knee')
+  assert.equal(marks[0].why, "with two cameras it can't be told which one is off")
+})
+
+// the flagged stretches table (tab mock-ups, 2026-11-30): each mark's reason without its times, and why
+test('a mark gives a short reason for the table, capitalised, with why apart from it', () => {
+  const lost = findMarks(file({ state: { LEFT_WRIST: states([[30, 59, 'u']]), RIGHT_KNEE: states([[35, 65, 'u']]) } }))
+  assert.equal(lost[0].reason, 'Left wrist and right knee lost')
+  assert.equal(lost[0].why, 'mostly because fewer than two cameras saw it')
+  const cam1 = { LEFT_WRIST: row(150), RIGHT_KNEE: row(150) }
+  for (let f = 60; f < 75; f++) cam1.RIGHT_KNEE[f] = f === 70 ? 2340 : 1500
+  const ok = () => ({ LEFT_WRIST: row(150), RIGHT_KNEE: row(150) })
+  const camera = findMarks(file({ cameras: ['cam0', 'cam1', 'cam2'], per_camera_cpx: { cam0: ok(), cam1, cam2: ok() } }), { cam1: 'Camera 2 · Side' })
+  assert.equal(camera[0].reason, 'Camera 2 · Side disagreed with the others · 23.4 px at right knee')
+  assert.equal(camera[0].why, '')
 })
 
 test('an error exactly on the bad line is not over it', () => {
