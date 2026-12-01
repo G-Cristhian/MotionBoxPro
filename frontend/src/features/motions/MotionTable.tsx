@@ -4,6 +4,7 @@ import { MotionProjects, StatusChip } from '@/components/ui/MotionCard'
 import { StickFigure } from '@/components/ui/StickFigure'
 import { updatedText } from '@/lib/projects'
 import type { Motion } from '@/types'
+import { motionPath } from './crumbs'
 
 /** The Motions page's list view: one row per motion, with the same "…" menu as the cards. */
 export function MotionTable({
@@ -41,7 +42,7 @@ export function MotionTable({
               </div>
             </td>
             <td>
-              <Link className="mtable__name" to={`/motions/${motion.id}`}>
+              <Link className="mtable__name" to={motionPath(motion.id, projectId)}>
                 {motion.name}
               </Link>
             </td>

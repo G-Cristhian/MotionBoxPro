@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RetryButton, useRetryFocus } from '@/components/ui/RetryButton'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { motionPath } from '@/features/motions/crumbs'
 import { AlertIcon } from '@/components/ui/Icons'
 import { ApiError } from '@/lib/django'
 import {
@@ -38,6 +39,7 @@ function camerasFailed(err: unknown) {
  */
 export function TakeResultsPage() {
   const { motionId, number: numberParam } = useParams()
+  const [searchParams] = useSearchParams()
   const [load, setLoad] = useState<MotionLoad>({ kind: 'loading' })
   const [detail, setDetail] = useState<ApiMotion | null>(null)
   // cameras and progress; the view still works without them, so a failure here is only a notice
@@ -162,7 +164,8 @@ export function TakeResultsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrying])
   const version = detail?.versions.find((v) => String(v.number) === numberParam) ?? null
-  const motionLink = motionId ? `/motions/${motionId}` : '/motions'
+  // keeps the project the motion was opened from, so its breadcrumb still leads back there (issue #260)
+  const motionLink = motionId ? motionPath(motionId, searchParams.get('project')) : '/motions'
 
   return (
     <>
