@@ -300,9 +300,10 @@
   }
 }
 
-/* the smallest phones (320 px): the name beside the logo would push Get started off the screen, so it is
-   hidden from view but kept for screen readers (the same rules as .sr-only), so the logo link keeps its name */
-@media (max-width: 374px) {
+/* phones: the name beside the logo would push Get started off the screen (at 320 px, and up to about 438 px with
+   Text size set to Extra large; scan of this fix, F1), so it is hidden from view but kept for screen readers (the
+   same rules as .sr-only), so the logo link keeps its name */
+@media (max-width: 439px) {
   .landing__brand span {
     position: absolute;
     width: 1px;
