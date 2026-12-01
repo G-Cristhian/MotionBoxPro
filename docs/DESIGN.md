@@ -95,8 +95,8 @@ One scale. Use nothing else.
 
 ### Inputs and selects
 
-- Height: 48px. Padding: 12px horizontal.
-- Border: 1px `--line`. Radius: `--r-md` (12px).
+- Height: 48px (selects: 44px minimum). Padding: 12px horizontal.
+- Border: 1px `--line`. Radius: `--r-md` (12px) (selects: `--r-sm`, 8px).
 - Focus: 2px outline `--purple`, offset 2px.
 - Error state: border `--orange`, error message in 14px `--orange` below the field.
 - File picker: styled as a secondary button with a dashed border (`--line-soft`) and a drop-zone area.
