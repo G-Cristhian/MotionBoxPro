@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useStudio } from '@/app/StudioProvider'
-import { setMotionRecordings } from '@/lib/motions'
+import { moveMotionRecordings, setMotionRecordings } from '@/lib/motions'
 import type { Motion, Recording } from '@/types'
 import { CheckIcon, RunnerIcon, SearchIcon } from './Icons'
 import { Modal } from './Modal'
@@ -12,9 +12,10 @@ const MAX = 4
 /**
  * Puts one or more recordings into one motion, laid out as Add to project (AddToProjectDialog.tsx). A recording is a
  * camera of one motion only (the server refuses a second), so a recording that is in another motion is moved: taken
- * out of that motion first, then added here. A recording whose motion has renders can't move (the server locks a
- * rendered motion's recordings). A motion is not offered when it already has every one of the recordings, has
- * renders, or has no room for them all. "Create a new motion" makes one and comes back here with it picked.
+ * out of that motion and added here in one transaction for the whole selection. A recording whose motion has
+ * renders can't move (the server locks a rendered motion's recordings). A motion is not offered when it already
+ * has every one of the recordings, has renders, or has no room for them all. "Create a new motion" makes one and
+ * comes back here with it picked.
  *
  * `all` is every recording the page knows, used to work out which videos each motion has now: the set a motion
  * is given replaces the old one, so it must list the videos already in it.
@@ -74,12 +75,15 @@ export function AddToMotionDialog({
     setSaving(true)
     setError(null)
     try {
-      // out of their old motions first: the server refuses a recording that is still in another motion
-      for (const sourceId of new Set(leaving.map((l) => l.from.id))) {
-        await setMotionRecordings(sourceId, videosIn(sourceId).filter((id) => !addingIds.includes(id)))
+      if (leaving.length > 0) {
+        await moveMotionRecordings(chosen.id, adding.map((recording) => ({
+          recording: recording.id,
+          source: recording.motions.find((motion) => motion.id !== chosen.id)?.id ?? null,
+        })))
+      } else {
+        const current = videosIn(chosen.id)
+        await setMotionRecordings(chosen.id, [...current, ...addingIds.filter((id) => !current.includes(id))])
       }
-      const current = videosIn(chosen.id)
-      await setMotionRecordings(chosen.id, [...current, ...addingIds.filter((id) => !current.includes(id))])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not put the recordings in this motion.')
       setSaving(false)

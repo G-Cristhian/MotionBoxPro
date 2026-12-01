@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
@@ -28,6 +28,7 @@ from .serializers import (
     CameraOrderSerializer,
     MotionPerformerSerializer,
     MotionProjectAddSerializer,
+    MotionRecordingsMoveSerializer,
     MotionRecordingsSetSerializer,
     MotionRenameSerializer,
     MotionSerializer,
@@ -137,7 +138,7 @@ class OneMotionMixin:
 
 
 class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
-    """PUT: set the recordings the motion uses, two to four. Returns the motion."""
+    """PUT: set the recordings the motion uses, zero to four. Returns the motion."""
 
     serializer_class = MotionRecordingsSetSerializer
 
@@ -151,6 +152,26 @@ class MotionRecordingsView(OneMotionMixin, generics.GenericAPIView):
             serializer.save()
 
         return Response(MotionSerializer(motion, context={"request": request}).data)
+
+
+class MotionRecordingsMoveView(OneMotionMixin, APIView):
+    """POST: move a batch into this motion in one transaction. Returns the destination motion."""
+
+    def post(self, request, motion_uuid):
+        try:
+            with transaction.atomic():
+                # Render startup, recording edits and deletions take this lock too. Take it
+                # before the ordered motion locks, so they cannot pass validation concurrently.
+                lock_user(request.user)
+                serializer = MotionRecordingsMoveSerializer(data=request.data, context={"request": request})
+                serializer.is_valid(raise_exception=True)
+                motion = serializer.save(destination_uuid=motion_uuid)
+                data = MotionSerializer(motion, context={"request": request}).data
+        except DatabaseError as exc:
+            # Outside atomic: every source removal and destination addition has rolled back.
+            raise APIException("Could not save the move. No recordings were moved. Try again.") from exc
+
+        return Response(data)
 
 
 class MotionPerformerView(OneMotionMixin, generics.GenericAPIView):

@@ -1369,7 +1369,8 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `projects/` | GET, POST | the user's projects; make one |
 | `motions/` | GET, POST | the user's motions; make one |
 | `motions/<uuid>/` | GET | one motion with its recordings, performers, the height a render would use, and versions |
-| `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 2 to 4, in camera order |
+| `motions/<uuid>/recordings/` | PUT | set which recordings the motion uses, 0 to 4; remaining cameras keep their slots and new ones fill free slots |
+| `motions/<uuid>/recordings/move/` | POST | atomically move a whole selection into this destination; body `{"items": [{"recording": "recording-uuid", "source": "source-motion-uuid"}]}`; source may be null or omitted for a loose recording or one already in the destination; returns the destination motion |
 | `motions/<uuid>/projects/` | POST | add the motion to a project |
 | `motions/<uuid>/versions/` | POST | start a render: one per motion and 2 per user at a time; it waits in line until the server has memory for it |
 | `motions/<uuid>/versions/<n>/bvh/` | GET | the rendered skeleton file |
@@ -1378,6 +1379,14 @@ The routes, all under `api/v1/`. Every one needs a logged-in user except the
 | `recordings/<uuid>/` | GET, PATCH, DELETE | one recording; set its performer or its own height; delete it |
 | `recordings/<uuid>/video/`, `recordings/<uuid>/thumbnail/` | GET | the file and its thumbnail |
 | `performers/`, `performers/<id>/` | GET, POST; GET, PATCH | performers |
+
+The move endpoint preserves the destination's existing recordings. It holds the user's render-start lock and
+locks all source/destination motions in primary-key order inside one transaction. Missing or unowned motions
+return 404; a missing source membership, locked source/destination (any render version), unowned recording,
+duplicate item, undeclared source or more than four destination cameras returns 400. Messages identify the
+affected motion or recording; validation and database failures roll back the entire batch. The dialog keeps
+open and refreshes after an error. If the network loses the response after commit, the complete move may have
+succeeded; refreshing resolves that uncertainty without a partially moved selection.
 
 ---
 
