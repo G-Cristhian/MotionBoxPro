@@ -24,11 +24,14 @@ semester; Snake must not build them now but may stub them with a visible placeho
 | `--orange-50` | `#FDEFE2` | Project thumbnail background (alt) |
 | `--ink` | `#0B0B12` | All body text, headings |
 | `--ink-2` | `#2B2B38` | Secondary text (take names in sidebar, labels) |
-| `--muted` | `#6B6B7B` | Supporting text (metadata: clip count, date) |
+| `--muted` | `#62626F` | Supporting text (metadata: clip count, date) |
 | `--muted-2` | `#9A9AA8` | Decorative only — never use for text the user must read (fails AA) |
 | `--line` | `#E4E4EC` | Borders, dividers |
 | `--line-soft` | `#F0F0F5` | Subtle row separators |
-| `--surface` | `#FFFFFF` | Page background |
+| `--page-bg` | `#E6EBF3` | Page background |
+| `--surface` | `#FFFFFF` | Cards and navigation |
+| `--surface-inset` | `#F7F9FC` | Inset empty states |
+| `--line-card` | `#D2DAE6` | Card borders |
 | `--surface-2` | `#F7F7FA` | Sidebar, secondary panels |
 | `--viewport` | `#0A0A0C` | 3D viewer background |
 | `--viewport-2` | `#15151C` | Viewer side panel background |
@@ -36,7 +39,7 @@ semester; Snake must not build them now but may stub them with a visible placeho
 **WCAG AA contract** (enforce on every new element):
 - Body text (≥16px, normal weight): minimum 4.5:1 contrast against its background.
 - Large text (≥24px, or ≥18.67px bold): minimum 3:1.
-- `--muted` (#6B6B7B) on white passes at ~4.8:1. Use freely for metadata.
+- `--muted` (#62626F) passes at ~5.0:1 on `--page-bg` and ~6.0:1 on white. Use freely for metadata.
 - `--muted-2` (#9A9AA8) on white is ~2.6:1 — **decorative only**, never for readable text.
 - White on `--purple` (#6D4AFF) passes at ~9:1. Use for primary button labels.
 

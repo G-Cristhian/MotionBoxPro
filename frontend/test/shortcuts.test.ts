@@ -26,6 +26,13 @@ test('a motion page and its results page put the take player first', () => {
   assert.equal(shortcutGroups('/motions')[0].here, false)
 })
 
+test('the playground puts the take player first: it plays takes with the same keys', () => {
+  const [first] = shortcutGroups('/playground')
+  assert.equal(first.id, 'player')
+  assert.equal(first.here, true)
+  assert.match(first.when ?? '', /Playground/)
+})
+
 test('the list names every key the handlers use', () => {
   const keys = shortcutGroups('/').flatMap((g) => g.shortcuts.map((s) => s.keys)).join(' ')
   for (const k of ['R', 'K', 'Space', 'J', 'L', ',', '.', 'Escape']) assert.ok(keys.includes(k), k)

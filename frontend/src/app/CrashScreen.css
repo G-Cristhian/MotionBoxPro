@@ -4,7 +4,7 @@
 .crash {
   min-height: calc(100vh - 72px); /* the top nav's height */
   padding: 56px 64px;
-  background: #fbfbfd;
+  background: #e6ebf3; /* --page-bg */
   color: #0b0b12;
   font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 16px;

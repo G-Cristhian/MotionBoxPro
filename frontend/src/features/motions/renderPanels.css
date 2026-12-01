@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-sm);
   background: var(--surface);
 }
@@ -85,7 +85,7 @@
   position: sticky;
   bottom: 0;
   z-index: 5;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-card);
   background: var(--surface);
 }
 .logpanel__bar {
@@ -174,7 +174,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-left-width: 4px;
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -254,7 +254,7 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-sm);
 }
 .rsettings__hint {
@@ -320,7 +320,7 @@
 }
 .compare__scroll {
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--r-sm);
 }
 .compare__scroll:focus-visible {
