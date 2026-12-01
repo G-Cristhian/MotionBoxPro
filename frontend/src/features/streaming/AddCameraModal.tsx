@@ -618,6 +618,7 @@ export function AddCameraModal({
               <input
                 type="text"
                 readOnly
+                aria-label="Link for the phone to open"
                 className="select mono"
                 value={phoneUrl}
                 style={{ fontSize: 12.5, background: 'var(--surface-inset)' }}
