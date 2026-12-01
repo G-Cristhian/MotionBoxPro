@@ -85,6 +85,9 @@ export function LoginPage() {
       footer={
         <>
           <Link to="/forgot-password">Forgot password?</Link> · <Link to="/register">Create account</Link>
+          {/* a helper's phone at a recording lands here too; the sync sound needs no account (issue #259, scan F3) */}
+          <br />
+          Helping record? <Link to="/sync-sound">Play the sync sound</Link>
         </>
       }
     >
