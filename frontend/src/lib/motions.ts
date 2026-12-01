@@ -246,13 +246,23 @@ export async function listReusableCalibrations(motionUuid: string): Promise<ApiR
   return djangoJson<ApiReusableCalibrations>(`${BASE}${motionUuid}/calibrations/`)
 }
 
+/** AbortSignal.timeout(ms), or the same made with an AbortController on browsers without it (before iOS 16). */
+function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms)
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), ms)
+  return controller.signal
+}
+
 /**
  * The sync sound (the chirp a render listens for when its sync signal is "chirp"), as a local object URL to play
  * or download. Free it when done.
  */
 export async function loadSyncSound(): Promise<string> {
   // a server that never answers must not leave "Loading..." up for good (scan 4, F3)
-  const signal = AbortSignal.timeout(30_000)
+  // AbortSignal.timeout only exists from iOS 16 (Safari 16), and the public /sync-sound page is often opened on an
+  // older spare phone (scan 259, F2), so build the same signal by hand where it is missing
+  const signal = timeoutSignal(30_000)
   const timedOut = () => new ApiError('The server did not answer within 30 seconds. Try again.')
   let response: Response
   try {
@@ -260,8 +270,8 @@ export async function loadSyncSound(): Promise<string> {
   } catch {
     throw signal.aborted ? timedOut() : new ApiError(SOMETHING_WENT_WRONG)
   }
+  // no sign-in needed (issue #259), so a 401 or 403 here does not mean the login has ended
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) reportSessionLost()
     throw new ApiError(`Could not load the sync sound (HTTP ${response.status})`, response.status)
   }
   // the body can fail too (a dropped connection): the same plain message, not the browser's own (scan 4, F5)
