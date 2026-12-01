@@ -15,6 +15,8 @@
   /* Tints used for thumbnails and row backgrounds */
   --purple-50: #eeebff;
   --blue-50: #e8effd;
+  /* Text on --blue-50 (the Queued and Running status chips): 6.7:1. --blue-strong there is only 3.9:1 */
+  --blue-text: #1f4ab8;
   --pink-50: #fdecf3;
   --orange-50: #fdefe2;
   --amber-50: #fdf3dc;
@@ -124,6 +126,7 @@
 
   --purple-50: #231d40;
   --blue-50: #172338;
+  --blue-text: #a9c2ff;
   --pink-50: #36152a;
   --orange-50: #33200f;
   --amber-50: #322811;

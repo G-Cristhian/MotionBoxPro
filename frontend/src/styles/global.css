@@ -270,7 +270,7 @@ textarea {
 }
 .badge--suit {
   background: var(--blue-50);
-  color: var(--blue-strong);
+  color: var(--blue-text);
 }
 .badge--review {
   background: var(--amber-50);
@@ -496,7 +496,8 @@ textarea {
   padding: 0;
   font: inherit;
   cursor: pointer;
-  color: var(--blue-strong);
+  /* --blue-text, not --blue-strong: a link-like button also sits on the grey page, where --blue-strong is under 4.5:1 */
+  color: var(--blue-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
